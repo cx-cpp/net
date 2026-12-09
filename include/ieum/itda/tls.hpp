@@ -1,0 +1,57 @@
+#pragma once
+#include "ieum/itda/http.hpp"
+#include <string>
+
+struct ssl_st;
+struct ssl_ctx_st;
+
+namespace ieum::itda {
+
+// TLS settings (TLS 1.2+); keep it alive while any TlsStream or serve_tls uses it. Sharing one context between threads is fine.
+class TlsContext {
+public:
+    struct ClientTag {};
+    static constexpr ClientTag client{};
+
+    TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem); // server side: file paths; throws std::runtime_error
+    // Client side: verifies the server certificate and name against the system trust store, or against ca_file (a PEM file) when given.
+    explicit TlsContext(ClientTag, const std::string &ca_file = {}); // throws std::runtime_error
+    TlsContext(const TlsContext &) = delete;
+    TlsContext &operator=(const TlsContext &) = delete;
+    ~TlsContext();
+    ssl_ctx_st *native() const noexcept { return ctx_; }
+
+private:
+    ssl_ctx_st *ctx_;
+};
+
+// One TLS connection over a TcpStream; same read/write contract as TcpStream. Do not move it.
+class TlsStream {
+public:
+    TlsStream(TcpStream tcp, TlsContext &context); // server side
+    TlsStream(TcpStream tcp, TlsContext &context, const std::string &server_name); // client side: sends server_name (SNI) and checks the certificate against it
+    TlsStream(const TlsStream &) = delete;
+    TlsStream &operator=(const TlsStream &) = delete;
+    ~TlsStream(); // sends close_notify once if the connection is healthy
+
+    Task<> handshake(Deadline deadline = no_deadline); // throws std::system_error on failure or timeout
+    Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
+    Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
+
+private:
+    Task<bool> next(int result, const char *what, Deadline deadline); // waits for the socket and returns true to retry, false on a clean close
+    TcpStream tcp_;
+    ssl_st *ssl_;
+    bool established_ = false, broken_ = false;
+};
+
+namespace http {
+// Like serve, but every connection is TLS; Timeouts::handshake limits the handshake and the context must outlive the loop.
+Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts = {}, Limits limits = {});
+namespace detail {
+void enable_https(); // lets http::get and friends open https:// URLs
+inline const bool https_enabled = (enable_https(), true); // including this header is what turns it on
+} // namespace detail
+} // namespace http
+
+} // namespace ieum::itda

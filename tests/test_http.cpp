@@ -1,0 +1,575 @@
+#include "ieum/itda/http.hpp"
+#include <arpa/inet.h>
+#include <array>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <netinet/in.h>
+#include <csignal>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+namespace itda = ieum::itda;
+
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
+
+using namespace ieum::itda;
+
+#define CHECK_THROWS(expr) do { bool threw = false; try { expr; } catch (const std::exception &) { threw = true; } CHECK(threw); } while (0)
+
+int error_of(const std::string &fields, const std::string &line = "GET / HTTP/1.1") { return http::parse_head(line + "\r\n" + fields + "\r\n").error; }
+
+void test_parser() {
+    const auto ok = http::parse_head("POST /a?b=1 HTTP/1.1\r\nHost: x\r\nContent-Length:  5 \r\n\r\n");
+    CHECK(ok.error == 0 && ok.request.method == "POST" && ok.request.target == "/a?b=1" && ok.content_length == 5 && ok.keep_alive);
+    CHECK(ok.request.header("content-length") == "5");
+    CHECK(!http::parse_head("GET / HTTP/1.0\r\n\r\n").keep_alive);
+    CHECK(http::parse_head("GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n").keep_alive);
+    CHECK(!http::parse_head("GET / HTTP/1.1\r\nHost: x\r\nConnection: foo, close\r\n\r\n").keep_alive);
+    CHECK(error_of("") == 400);
+    CHECK(error_of("Host: x\r\nHost: y\r\n") == 400);
+    CHECK(error_of("Host : x\r\n") == 400);
+    CHECK(error_of("Host: x\r\n folded\r\n") == 400);
+    CHECK(error_of("Host: x\nEvil: 1\r\n") == 400);
+    CHECK(error_of("Host: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n") == 400);
+    CHECK(error_of("Host: x\r\nContent-Length: +1\r\n") == 400);
+    CHECK(error_of("Host: x\r\nContent-Length: 1, 1\r\n") == 400);
+    CHECK(error_of("Host: x\r\nContent-Length: 99999999999999999999999\r\n") == 413);
+    CHECK(error_of("Host: x\r\nContent-Length: 1048577\r\n") == 413);
+    const auto chunked = http::parse_head("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n");
+    CHECK(chunked.error == 0 && chunked.chunked && chunked.content_length == 0);
+    CHECK(error_of("Host: x\r\nTransfer-Encoding: gzip\r\n") == 501);
+    CHECK(error_of("Host: x\r\nTransfer-Encoding: gzip, chunked\r\n") == 501);
+    CHECK(error_of("Host: x\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n") == 400);
+    CHECK(error_of("Host: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n") == 400);
+    CHECK(error_of("Host: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n") == 400);
+    CHECK(error_of("", "POST / HTTP/1.0\r\nTransfer-Encoding: chunked") == 400);
+    CHECK(error_of("Host: x\r\n", "GET / HTTP/2.0") == 505);
+    CHECK(error_of("Host: x\r\n", "GET /a b HTTP/1.1") == 400);
+    CHECK(error_of("Host: x\r\n", "GET HTTP/1.1") == 400);
+}
+
+using Status = http::ChunkedDecoder::Status;
+
+std::string encode_chunked(const std::string &body, std::mt19937 &rng, bool extensions, bool trailers) {
+    std::string out;
+    for (std::size_t at = 0; at < body.size();) {
+        const std::size_t n = std::min<std::size_t>(body.size() - at, 1 + rng() % 700);
+        char size[32];
+        std::snprintf(size, sizeof size, rng() % 2 ? "%zx" : "%zX", n);
+        out += size;
+        if (extensions && rng() % 2) out += ";name=value; flag";
+        out += "\r\n" + body.substr(at, n) + "\r\n";
+        at += n;
+    }
+    out += "0\r\n";
+    if (trailers) out += "X-Checksum: abc\r\nX-Other:  v \r\n";
+    return out + "\r\n";
+}
+
+// Decodes data fed in pieces; returns the status after all pieces, and what was decoded and left over.
+Status decode(const std::string &input, std::mt19937 &rng, std::string &body, std::string &rest, int *error = nullptr) {
+    http::ChunkedDecoder decoder;
+    std::string buffer;
+    Status status = Status::need_more;
+    std::size_t at = 0;
+    while (at < input.size() && status == Status::need_more) {
+        const std::size_t n = std::min<std::size_t>(input.size() - at, 1 + rng() % 40);
+        buffer.append(input, at, n);
+        at += n;
+        status = decoder.feed(buffer, body);
+    }
+    if (error) *error = decoder.error();
+    rest = buffer + input.substr(at); // bytes after the end of the body belong to the next request
+    return status;
+}
+
+void test_chunked_decoder() {
+    std::mt19937 rng(7);
+    std::string body, rest;
+    int error = 0;
+    CHECK(decode("5\r\nhello\r\n6;x=1\r\n world\r\n0\r\nT: v\r\n\r\nGET /", rng, body, rest) == Status::done && body == "hello world" && rest == "GET /");
+    for (int i = 0; i < 3000; ++i) {
+        std::string original(rng() % 3000, '\0');
+        for (auto &c : original) c = static_cast<char>(rng());
+        const std::string encoded = encode_chunked(original, rng, rng() % 2, rng() % 2);
+        body.clear();
+        CHECK(decode(encoded + "NEXT", rng, body, rest) == Status::done && body == original && rest == "NEXT");
+    }
+    const std::pair<std::string, int> bad[] = {{"zz\r\n", 400}, {"\r\n", 400}, {"+5\r\nhello\r\n", 400}, {"5\r\nhelloXX", 400}, {"5\nhello\r\n", 400}, {"5\r\nhel\nlo\r\n", 400},
+        {"1\r\na\r\n0\r\nbad header\r\n\r\n", 400}, {"200000\r\n", 413}, {"ffffffffffffffffffff\r\n", 413}, {"5;\x01\r\n", 400},
+        {std::string(2000, '1') + "\r\n", 400}, {"0\r\n" + std::string(9000, 'a') + ": b\r\n", 431}};
+    for (const auto &[input, expected] : bad) {
+        body.clear();
+        CHECK(decode(input, rng, body, rest, &error) == Status::error && error == expected);
+    }
+    body.clear();
+    CHECK(decode("5\r\nhel", rng, body, rest) == Status::need_more && body == "hel"); // incomplete input is not an error
+}
+
+// Corrupted encodings must never crash, hang or exceed the body limit; run under sanitizers.
+void test_chunked_decoder_mutations() {
+    std::mt19937 rng(11);
+    for (int i = 0; i < 20'000; ++i) {
+        std::string original(rng() % 200, 'x');
+        std::string input = encode_chunked(original, rng, true, true);
+        for (int k = 1 + static_cast<int>(rng() % 4); k > 0 && !input.empty(); --k) {
+            const auto at = rng() % input.size();
+            if (rng() % 2) input[at] = static_cast<char>(rng()); else input.erase(at, 1 + rng() % 6);
+        }
+        std::string body, rest;
+        (void)decode(input, rng, body, rest);
+        CHECK(body.size() <= http::max_body_size);
+    }
+}
+
+// Random corruption must never crash the parser; run under sanitizers.
+void test_parser_mutations() {
+    const std::string seed = "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nConnection: close\r\n\r\n";
+    std::mt19937 rng(1);
+    for (int i = 0; i < 100'000; ++i) {
+        std::string s = seed;
+        for (int k = 1 + static_cast<int>(rng() % 4); k > 0; --k) {
+            const auto at = rng() % s.size();
+            if (rng() % 2) s[at] = static_cast<char>(rng()); else s.erase(at, 1 + rng() % 8);
+            if (s.empty()) s = "\r\n";
+        }
+        (void)http::parse_head(s);
+    }
+}
+
+Task<http::Response> handle(const http::Request &r) {
+    if (r.target == "/throw") throw std::runtime_error("handler failed");
+    if (r.target == "/inject") co_return http::Response{.status = 200, .headers = {{"X", "a\r\nEvil: 1"}}};
+    co_return http::Response{.body = r.method + " " + r.target + " " + r.body};
+}
+
+int open_to(std::uint16_t port);
+
+// Sends the input in pieces of the given size and returns everything the server sends back.
+std::string exchange(std::uint16_t port, const std::string &input, std::size_t piece) {
+    const int fd = open_to(port);
+    for (std::size_t off = 0; off < input.size(); off += piece)
+        if (::send(fd, input.data() + off, std::min(piece, input.size() - off), MSG_NOSIGNAL) <= 0) break;
+    ::shutdown(fd, SHUT_WR);
+    std::string out;
+    std::array<char, 4096> buffer;
+    for (ssize_t n; (n = ::recv(fd, buffer.data(), buffer.size(), 0)) > 0;) out.append(buffer.data(), static_cast<std::size_t>(n));
+    ::close(fd);
+    return out;
+}
+
+std::size_t count(const std::string &s, const std::string &what) {
+    std::size_t n = 0;
+    for (auto at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) ++n;
+    return n;
+}
+
+int open_to(std::uint16_t port) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    CHECK(::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0);
+    return fd;
+}
+
+// Sends a prefix, then optionally one byte every 20 ms, and returns once the server closes.
+void expect_close(std::uint16_t port, const std::string &prefix, bool trickle) {
+    const int fd = open_to(port);
+    ::send(fd, prefix.data(), prefix.size(), MSG_NOSIGNAL);
+    const auto start = Clock::now();
+    char byte;
+    while (true) {
+        const ssize_t n = ::recv(fd, &byte, 1, MSG_DONTWAIT);
+        if (n == 0 || (n < 0 && errno != EAGAIN)) break;
+        CHECK(Clock::now() - start < std::chrono::seconds(5));
+        if (trickle) ::send(fd, "a", 1, MSG_NOSIGNAL);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ::close(fd);
+}
+
+void test_timeouts() {
+    using namespace std::chrono_literals;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, handle, {.idle = 200ms, .header = 200ms, .body = 200ms, .write = 200ms}));
+    std::thread client([&, port = listener.port()] {
+        expect_close(port, "", false);
+        expect_close(port, "GET / HTTP/1.1\r\nX: ", true);
+        expect_close(port, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n", true);
+        CHECK(exchange(port, "GET /ok HTTP/1.1\r\nHost: x\r\n\r\n", 100).starts_with("HTTP/1.1 200"));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
+// Reads one response with a Content-Length body; returns it, or an empty string on EOF or timeout.
+std::string read_response(int fd) {
+    timeval tv{.tv_sec = 5, .tv_usec = 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    std::string out;
+    char buffer[1024];
+    while (true) {
+        const auto end = out.find("\r\n\r\n");
+        if (end != std::string::npos) {
+            const auto at = out.find("Content-Length: ");
+            const std::size_t length = at == std::string::npos ? 0 : std::stoul(out.substr(at + 16));
+            if (out.size() >= end + 4 + length) return out;
+        }
+        const ssize_t n = ::recv(fd, buffer, sizeof buffer, 0);
+        if (n <= 0) return out;
+        out.append(buffer, static_cast<std::size_t>(n));
+    }
+}
+
+std::string get(int fd) {
+    const std::string request = "GET /ok HTTP/1.1\r\nHost: x\r\n\r\n";
+    ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
+    return read_response(fd);
+}
+
+void test_connection_limit() {
+    using namespace std::chrono_literals;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, handle, {}, {.max_connections = 2}));
+    std::thread client([&, port = listener.port()] {
+        const int a = open_to(port), b = open_to(port);
+        CHECK(get(a).starts_with("HTTP/1.1 200") && get(b).starts_with("HTTP/1.1 200"));
+        for (int i = 0; i < 2; ++i) {
+            const int extra = open_to(port);
+            const auto busy = read_response(extra);
+            CHECK(busy.starts_with("HTTP/1.1 503") && busy.find("Retry-After: 1") != std::string::npos);
+            ::close(extra);
+        }
+        ::close(a); // a slot frees up once the server notices the close
+        bool served = false;
+        for (int i = 0; i < 50 && !served; ++i) {
+            const int again = open_to(port);
+            served = get(again).starts_with("HTTP/1.1 200");
+            ::close(again);
+            if (!served) std::this_thread::sleep_for(50ms);
+        }
+        CHECK(served);
+        ::close(b);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
+// The server runs out of fds while clients in another process keep connecting; it must back off and recover.
+void test_accept_recovers_from_fd_exhaustion() {
+    constexpr int clients = 20, early = 6;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    const auto port = listener.port();
+    const pid_t child = ::fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        auto fail = [](const char *what, int index) { std::fprintf(stderr, "child: %s (connection %d)\n", what, index); ::_exit(1); };
+        std::vector<int> fds;
+        for (int i = 0; i < clients; ++i) fds.push_back(open_to(port));
+        for (int i = 0; i < early; ++i) if (!get(fds[i]).starts_with("HTTP/1.1 200")) fail("early request", i);
+        for (int i = 0; i < early; ++i) ::close(fds[i]); // frees fds in the server
+        for (int i = early; i < clients; ++i) {
+            if (!get(fds[i]).starts_with("HTTP/1.1 200")) fail("request after exhaustion", i);
+            ::close(fds[i]); // keeps the server within its fd limit so waiting connections can be accepted
+        }
+        ::_exit(0);
+    }
+    int status = -1;
+    std::thread waiter([&] { ::waitpid(child, &status, 0); loop.stop(); });
+    loop.spawn(http::serve(loop, listener, handle, {}, {.max_connections = 1000, .accept_backoff = std::chrono::milliseconds(20)}));
+    rlimit original{};
+    ::getrlimit(RLIMIT_NOFILE, &original);
+    std::size_t open_fds = 0;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc/self/fd")) { (void)entry; ++open_fds; }
+    rlimit lowered = original;
+    lowered.rlim_cur = open_fds + 10;
+    CHECK(::setrlimit(RLIMIT_NOFILE, &lowered) == 0);
+    loop.run();
+    ::setrlimit(RLIMIT_NOFILE, &original);
+    waiter.join();
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+// Destroying the loop while sessions wait (with and without deadlines) must not touch freed awaiters.
+void test_destroy_loop_with_waiting_sessions() {
+    using namespace std::chrono_literals;
+    for (const bool with_deadlines : {true, false}) {
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        const http::Timeouts timeouts = with_deadlines ? http::Timeouts{} : http::Timeouts{.idle = 1'000'000h, .header = 1'000'000h, .body = 1'000'000h, .write = 1'000'000h};
+        loop.spawn(http::serve(loop, listener, handle, timeouts));
+        std::thread client([&, port = listener.port()] {
+            const int idle = open_to(port);
+            const int half = open_to(port);
+            ::send(half, "GET / HTT", 9, MSG_NOSIGNAL);
+            std::this_thread::sleep_for(150ms);
+            loop.stop();
+            std::this_thread::sleep_for(100ms);
+            ::close(idle);
+            ::close(half);
+        });
+        loop.run();
+        client.join();
+    } // the loop is destroyed here with both sessions still waiting
+}
+
+void test_chunked_server() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, handle));
+    std::thread client([&, port = listener.port()] {
+        const std::string head = "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for (const std::size_t piece : {std::size_t{1}, std::size_t{7}, std::size_t{4096}}) {
+            const auto out = exchange(port, head + "5;x=y\r\nhello\r\n6\r\n world\r\n0\r\nT: v\r\n\r\n", piece);
+            CHECK(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("POST /c hello world"));
+        }
+        const auto pipelined = exchange(port, head + "3\r\nabc\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 5);
+        CHECK(count(pipelined, "HTTP/1.1 200 OK") == 2 && pipelined.find("POST /c abc") != std::string::npos && pipelined.ends_with("GET /next "));
+        const std::pair<std::string, const char *> bad[] = {
+            {head + "zz\r\nabc\r\n", "HTTP/1.1 400"}, {head + "3\r\nabcXX0\r\n\r\n", "HTTP/1.1 400"}, {head + "200000\r\n", "HTTP/1.1 413"},
+            {"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "HTTP/1.1 400"},
+            {"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n", "HTTP/1.1 501"}};
+        for (const auto &[input, status] : bad) CHECK(exchange(port, input, 100).starts_with(status));
+        CHECK(exchange(port, head + "5\r\nhel", 100).empty()); // truncated body: the connection just closes
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
+void test_server() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, handle));
+    std::thread client([&, port = listener.port()] {
+        const std::string two = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcGET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        for (std::size_t piece : {std::size_t{1}, two.size()}) {
+            const auto out = exchange(port, two, piece);
+            CHECK(count(out, "HTTP/1.1 200 OK") == 2 && out.find("POST /a abc") != std::string::npos && out.ends_with("GET /b "));
+        }
+        const auto head = exchange(port, "HEAD /h HTTP/1.1\r\nHost: x\r\n\r\n", 100);
+        CHECK(head.find("Content-Length: 8\r\n") != std::string::npos && head.ends_with("\r\n\r\n"));
+        CHECK(exchange(port, "bad\r\n\r\n", 100).starts_with("HTTP/1.1 400"));
+        CHECK(exchange(port, std::string(http::max_head_size + 1, 'a'), 65536).starts_with("HTTP/1.1 431"));
+        CHECK(exchange(port, "GET /throw HTTP/1.1\r\nHost: x\r\n\r\n", 100).starts_with("HTTP/1.1 500"));
+        const auto injected = exchange(port, "GET /inject HTTP/1.1\r\nHost: x\r\n\r\n", 100);
+        CHECK(injected.starts_with("HTTP/1.1 500") && injected.find("Evil") == std::string::npos);
+        CHECK(exchange(port, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabc", 100).empty());
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
+http::Request make_request(std::string method, std::string target) { return http::Request{.method = std::move(method), .target = std::move(target)}; }
+
+void test_response_helpers() {
+    const auto t = http::Response::text("hi", 201);
+    CHECK(t.status == 201 && t.body == "hi" && t.headers.size() == 1 && t.headers[0].value == "text/plain; charset=utf-8");
+    CHECK(http::Response::json("{}").headers[0].value == "application/json");
+    CHECK(http::Response::html("<p>").headers[0].value.starts_with("text/html"));
+    const auto js = http::Response::json(Json{{"a", 1}, {"b", Json::array({true})}}, 201);
+    CHECK(js.status == 201 && js.body == R"({"a":1,"b":[true]})" && js.header("content-type") == "application/json");
+    CHECK(http::Response::json("{}").body == "{}" && http::Response::json(std::string("[1]")).body == "[1]" && http::Response::json(Json::object()).body == "{}");
+    auto with_body = make_request("POST", "/j");
+    with_body.body = R"({"name":"amy","n":[1,2]})";
+    CHECK(with_body.json()["name"].as_string() == "amy" && with_body.json()["n"].size() == 2);
+    with_body.body = "not json";
+    CHECK_THROWS(with_body.json());
+    const auto r = http::Response::redirect("/x");
+    CHECK(r.status == 302 && r.headers[0].name == "Location" && r.headers[0].value == "/x" && r.body.empty());
+    CHECK(make_request("GET", "/a/b?x=1").path() == "/a/b");
+    const auto q = make_request("GET", "/s?name=a%20b&flag&plus=1+2&empty=&bad=%zz&n=%41");
+    CHECK(q.query("name") == "a b" && q.has_query("flag") && q.query("flag") == "" && q.query("plus") == "1 2");
+    CHECK(q.query("empty", "x") == "" && q.query("missing", "dflt") == "dflt" && !q.has_query("missing") && q.query("bad") == "%zz" && q.query("n") == "A");
+    CHECK(!make_request("GET", "/s").has_query("a") && make_request("GET", "/s?").query("a", "d") == "d");
+    CHECK(http::url_decode("a%2Fb+c") == "a/b+c" && http::url_decode("a+b", true) == "a b" && http::url_decode("%4") == "%4" && http::url_decode("%") == "%");
+    const auto parsed = http::parse_head("GET / HTTP/1.1\r\nHost: x\r\nX-A: 1\r\n\r\n");
+    CHECK(parsed.request.header("x-a") == "1" && parsed.request.header("none", "d") == "d" && parsed.request.has_header("HOST") && !parsed.request.has_header("y"));
+}
+
+void test_router() {
+    http::Router router;
+    router.get("/", [](const http::Request &) { return http::Response::text("root"); })
+        .get("/users/:id", [](http::Request r) { return http::Response::text("user " + r.param("id")); })
+        .post("/users/:id", [](const http::Request &) { return http::Response::text("posted"); })
+        .get("/slow", [](http::Request) -> Task<http::Response> {
+            co_await itda::sleep_for(std::chrono::milliseconds(5));
+            co_return http::Response::text("slow");
+        })
+        .get("/a/:x/b/:y", [](const http::Request &r) { return http::Response::text(r.param("x") + "," + r.param("y")); });
+    CHECK_THROWS(router.get("nope", [](const http::Request &) { return http::Response{}; }));
+    EventLoop loop;
+    loop.spawn([](EventLoop &loop, const http::Router &router) -> Task<> {
+        auto call = [&](const char *method, const char *target) -> Task<http::Response> { co_return co_await router(make_request(method, target)); };
+        CHECK((co_await call("GET", "/")).body == "root");
+        CHECK((co_await call("GET", "/?q=1")).body == "root");
+        CHECK((co_await call("GET", "/users/42?x=1")).body == "user 42");
+        CHECK((co_await call("HEAD", "/users/42")).body == "user 42");
+        CHECK((co_await call("POST", "/users/7")).body == "posted");
+        CHECK((co_await call("GET", "/a/1/b/2")).body == "1,2");
+        CHECK((co_await call("GET", "/slow")).body == "slow");
+        const auto wrong = co_await call("DELETE", "/users/1");
+        CHECK(wrong.status == 405 && wrong.headers[0].name == "Allow" && wrong.headers[0].value == "GET, POST");
+        CHECK((co_await call("GET", "/users/")).status == 404);
+        CHECK((co_await call("GET", "/users/1/2")).status == 404);
+        CHECK((co_await call("GET", "/nope")).status == 404);
+        loop.stop();
+    }(loop, router));
+    loop.run();
+}
+
+// Accepts one connection, reads the request and sends the canned reply (or stays silent when it is empty).
+Task<> canned(TcpListener &listener, std::string reply) {
+    auto stream = co_await listener.accept();
+    std::array<std::byte, 4096> buffer;
+    co_await stream.read_some(buffer);
+    if (reply.empty()) co_await sleep_for(std::chrono::milliseconds(400));
+    else co_await stream.write_all(std::as_bytes(std::span(reply)));
+}
+
+template <class Exception> Task<bool> throws(Task<http::Response> task) {
+    try { co_await std::move(task); }
+    catch (const Exception &) { co_return true; }
+    catch (...) {}
+    co_return false;
+}
+
+Task<> client_checks(EventLoop &loop, std::string base, std::vector<std::string> urls, std::uint16_t refused_port) {
+    http::ClientOptions with_header;
+    with_header.headers.push_back({"X-Test", "yes"});
+    http::ClientOptions quick;
+    quick.timeout = std::chrono::milliseconds(100);
+    http::ClientOptions host_header;
+    host_header.headers.push_back({"Host", "evil"});
+    http::ClientOptions injected;
+    injected.headers.push_back({"X-A", "1\r\nEvil: 1"});
+    const std::string refused = "http://127.0.0.1:" + std::to_string(refused_port) + "/";
+
+    const auto got = co_await http::get(base + "/a/b?x=1", with_header);
+    CHECK(got.status == 200 && got.body == "GET /a/b?x=1 []" && got.header("x-seen") == "yes");
+    const auto posted = co_await http::post(base + "/p", "hello");
+    CHECK(posted.body == "POST /p [hello]");
+    const auto query_only = co_await http::get(base + "?q=1");
+    CHECK(query_only.body == "GET /?q=1 []");
+    const auto head = co_await http::fetch("HEAD", base + "/h");
+    CHECK(head.body.empty());
+    const auto chunked = co_await http::get(urls[0]);
+    CHECK(chunked.body == "abcdefg");
+    const auto closed = co_await http::get(urls[1]);
+    CHECK(closed.body == "all of it" && closed.header("X-A") == "1");
+    const auto skipped = co_await http::get(urls[2]);
+    CHECK(skipped.status == 201 && skipped.body == "ok");
+    CHECK(co_await throws<std::runtime_error>(http::get(urls[3])));
+    CHECK(co_await throws<std::runtime_error>(http::get(urls[4])));
+    CHECK(co_await throws<std::system_error>(http::get(urls[5], quick)));
+    CHECK(co_await throws<std::system_error>(http::get(refused)));
+    CHECK(co_await throws<std::invalid_argument>(http::get("https://example.com/")));
+    CHECK(co_await throws<std::invalid_argument>(http::get("ftp://x/")));
+    CHECK(co_await throws<std::invalid_argument>(http::get("http://h:99999/")));
+    CHECK(co_await throws<std::invalid_argument>(http::get(base, host_header)));
+    CHECK(co_await throws<std::invalid_argument>(http::get(base, injected)));
+    CHECK(co_await throws<std::invalid_argument>(http::fetch("GE T", base)));
+    loop.stop();
+}
+
+void test_threads() {
+    std::uint16_t port;
+    { EventLoop probe; TcpListener listener(probe, "127.0.0.1", 0); port = listener.port(); }
+    std::thread client([port] {
+        for (int tries = 0; tries < 200; ++tries) { // wait until the server listens
+            const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(port);
+            ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+            const bool up = ::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0;
+            ::close(fd);
+            if (up) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::set<std::string> seen;
+        for (int i = 0; i < 60; ++i) {
+            const auto out = exchange(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", 100);
+            CHECK(out.starts_with("HTTP/1.1 200"));
+            seen.insert(out.substr(out.rfind("\r\n\r\n") + 4));
+        }
+        CHECK(seen.size() >= 2); // the kernel spread the connections over several threads
+        ::kill(::getpid(), SIGINT);
+    });
+    http::Options options;
+    options.port = port;
+    options.threads = 4;
+    http::run(options, [](http::Request) { return http::Response::text(std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id()))); });
+    client.join(); // run() returned because of the SIGINT above
+}
+
+void test_block_on() {
+    CHECK(block_on([]() -> Task<int> { co_await sleep_for(std::chrono::milliseconds(5)); co_return 42; }()) == 42);
+    int ran = 0;
+    block_on([](int &ran) -> Task<> { co_await sleep_for(std::chrono::milliseconds(1)); ++ran; }(ran));
+    CHECK(ran == 1);
+    CHECK_THROWS(block_on([]() -> Task<int> { co_await sleep_for(std::chrono::milliseconds(1)); throw std::runtime_error("boom"); }()));
+    CHECK_THROWS(EventLoop::current());
+}
+
+void test_client() {
+    EventLoop loop;
+    TcpListener server(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, server, [](http::Request r) -> Task<http::Response> {
+        co_return http::Response{.headers = {{"X-Seen", r.header("x-test")}}, .body = r.method + " " + r.target + " [" + r.body + "]"};
+    }));
+    std::vector<std::unique_ptr<TcpListener>> fakes;
+    auto fake = [&](std::string reply) {
+        fakes.push_back(std::make_unique<TcpListener>(loop, "127.0.0.1", 0));
+        loop.spawn(canned(*fakes.back(), std::move(reply)));
+        return "http://127.0.0.1:" + std::to_string(fakes.back()->port()) + "/";
+    };
+    const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
+    const auto chunked = fake("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n");
+    const auto until_close = fake("HTTP/1.1 200 OK\r\nX-A: 1\r\n\r\nall of it");
+    const auto interim = fake("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok");
+    const auto bad = fake("garbage\r\n\r\n");
+    const auto short_body = fake("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+    const auto silent = fake("");
+    std::uint16_t refused_port;
+    { TcpListener closed(loop, "127.0.0.1", 0); refused_port = closed.port(); }
+    std::vector<std::string> urls{chunked, until_close, interim, bad, short_body, silent};
+    loop.spawn(client_checks(loop, base, std::move(urls), refused_port));
+    loop.run();
+}
+
+int main() {
+    test_parser();
+    test_response_helpers();
+    test_router();
+    test_block_on();
+    test_threads();
+    test_client();
+    test_parser_mutations();
+    test_chunked_decoder();
+    test_chunked_decoder_mutations();
+    test_server();
+    test_chunked_server();
+    test_timeouts();
+    test_destroy_loop_with_waiting_sessions();
+    test_connection_limit();
+    test_accept_recovers_from_fd_exhaustion();
+    std::puts("all http tests passed");
+}

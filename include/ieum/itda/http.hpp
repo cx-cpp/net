@@ -1,0 +1,169 @@
+#pragma once
+#include "ieum/itda/json.hpp"
+#include "ieum/itda/tcp.hpp"
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace ieum::itda::http {
+
+inline constexpr std::size_t max_head_size = 8 * 1024;
+inline constexpr std::size_t max_body_size = 1024 * 1024;
+
+struct Header { std::string name, value; };
+
+struct Request {
+    std::string method, target, body;
+    int minor_version = 1;
+    std::vector<Header> headers;
+    std::vector<Header> params{}; // path parameters filled in by Router, values are not percent-decoded
+
+    // Lookups return copies (fallback when missing), so nothing here can dangle.
+    std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
+    std::string param(std::string_view name, std::string fallback = {}) const;  // a Router path parameter, e.g. "id" for "/users/:id"
+    std::string query(std::string_view name, std::string fallback = {}) const;  // first "name=value" in the query string, percent-decoded
+    bool has_header(std::string_view name) const noexcept;
+    bool has_param(std::string_view name) const noexcept;
+    bool has_query(std::string_view name) const;
+    std::string path() const { return std::string(path_view()); } // target without the query string
+    Json json() const { return Json::parse(body); } // throws std::invalid_argument when the body is not valid JSON
+
+    // Zero-copy forms for hot paths: the views point into this Request and die with it.
+    std::optional<std::string_view> header_view(std::string_view name) const noexcept;
+    std::string_view path_view() const noexcept { return std::string_view(target).substr(0, target.find('?')); }
+};
+
+// Decodes %XX escapes; a malformed escape is kept as is. In query strings '+' also means a space.
+std::string url_decode(std::string_view text, bool plus_as_space = false);
+
+struct Response {
+    int status = 200;
+    std::vector<Header> headers{}; // Content-Length, Connection and Transfer-Encoding are set by the server
+    std::string body{};
+
+    std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
+
+    static Response text(std::string body, int status = 200) { return make("text/plain; charset=utf-8", std::move(body), status); }
+    static Response html(std::string body, int status = 200) { return make("text/html; charset=utf-8", std::move(body), status); }
+    static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
+    static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
+    static Response json(const Json &value, int status = 200) { return make("application/json", value.dump(), status); }
+    static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
+
+private:
+    static Response make(std::string type, std::string body, int status) { return Response{.status = status, .headers = {{"Content-Type", std::move(type)}}, .body = std::move(body)}; }
+};
+
+struct Head {
+    int error = 0; // 0 on success, otherwise the HTTP status to reply with
+    Request request;
+    std::size_t content_length = 0;
+    bool chunked = false; // body uses Transfer-Encoding: chunked, content_length is unused
+    bool keep_alive = true;
+};
+
+// Parses a request line and headers ending in an empty line.
+Head parse_head(std::string_view head);
+
+// Incremental decoder for a chunked request body. Feed it whatever has been read so far.
+class ChunkedDecoder {
+public:
+    enum class Status { need_more, done, error };
+    // Consumes bytes from the front of buffer and appends decoded data to body; bytes after the body stay in buffer.
+    Status feed(std::string &buffer, std::string &body);
+    int error() const noexcept { return error_; } // HTTP status to reply with after Status::error
+
+private:
+    Status fail(int status) noexcept { error_ = status; return Status::error; }
+    enum class State { size, data, data_end, trailer } state_ = State::size;
+    std::size_t remaining_ = 0, total_ = 0, trailer_bytes_ = 0;
+    int error_ = 0;
+};
+
+// The server moves each request in, so a handler may take it by value (Request), by const reference or by rvalue reference.
+using Handler = std::function<Task<Response>(Request &&)>;
+
+// Connections are closed when a limit passes; the handler itself is not timed.
+struct Timeouts {
+    std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
+    std::chrono::milliseconds header{10'000}; // whole header, from its first byte
+    std::chrono::milliseconds body{30'000};   // whole body
+    std::chrono::milliseconds write{30'000};  // whole response
+    std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
+};
+
+struct Limits {
+    std::size_t max_connections = 0; // 0 means RLIMIT_NOFILE minus a reserve; extra connections get 503 and are closed
+    std::chrono::milliseconds accept_backoff{50}; // pause after accept fails for lack of fds or memory
+};
+
+// Accepts connections until the loop stops.
+Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {});
+
+// Client: no redirects, no connection reuse; https:// needs the TLS module (link ieum::itda_tls and include ieum/itda/tls.hpp). The response body is limited to max_body_size.
+// Throws std::invalid_argument for a bad URL, method or header, std::system_error on socket errors or timeout, std::runtime_error for a malformed response.
+struct ClientOptions {
+    std::chrono::milliseconds timeout{30'000}; // the whole exchange, including connecting
+    std::vector<Header> headers{};             // Host, Content-Length, Transfer-Encoding and Connection are set by the client
+    std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
+};
+Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
+inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
+inline Task<Response> post(std::string url, std::string body, ClientOptions options = {}) { return fetch("POST", std::move(url), std::move(body), std::move(options)); }
+
+namespace detail {
+using HttpsFetch = Task<Response> (*)(std::string method, std::string url, std::string body, ClientOptions options);
+void set_https_fetch(HttpsFetch fetch) noexcept; // called by the TLS module
+} // namespace detail
+
+// One-call server: owns the loop and listener, stops on SIGINT/SIGTERM, then returns.
+struct Options {
+    std::string host = "127.0.0.1"; // loopback by default; use "0.0.0.0" to accept from other machines
+    std::uint16_t port = 8080;
+    std::size_t threads = 1; // above 1: that many loops on their own threads, each with a SO_REUSEPORT listener and its own copy of the handler
+    Timeouts timeouts{};
+    Limits limits{};
+};
+
+namespace detail {
+void run_impl(const Options &options, Handler handler);
+
+// Accepts f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
+template <class F> Handler adapt(F f) {
+    auto call = [f = std::move(f)](Request &&request) {
+        if constexpr (std::is_invocable_v<const F &, EventLoop &, Request>) return f(EventLoop::current(), std::move(request));
+        else return f(std::move(request));
+    };
+    if constexpr (std::is_same_v<std::invoke_result_t<decltype(call) &, Request>, Task<Response>>) return call;
+    else return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
+}
+} // namespace detail
+
+// Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each).
+// A path that matches only under another method gets 405 with Allow; no match gets 404. HEAD uses the GET route.
+// Handlers take the same shapes as for run(), and a Router can be passed to run() itself.
+class Router {
+public:
+    template <class F> Router &get(std::string pattern, F handler) { return add("GET", std::move(pattern), detail::adapt(std::move(handler))); }
+    template <class F> Router &post(std::string pattern, F handler) { return add("POST", std::move(pattern), detail::adapt(std::move(handler))); }
+    template <class F> Router &put(std::string pattern, F handler) { return add("PUT", std::move(pattern), detail::adapt(std::move(handler))); }
+    template <class F> Router &patch(std::string pattern, F handler) { return add("PATCH", std::move(pattern), detail::adapt(std::move(handler))); }
+    template <class F> Router &del(std::string pattern, F handler) { return add("DELETE", std::move(pattern), detail::adapt(std::move(handler))); }
+    Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
+
+private:
+    struct Route { std::string method, pattern; std::vector<std::string> segments; bool dynamic; Handler handler; }; // static routes compare whole paths
+    Router &add(std::string method, std::string pattern, Handler handler);
+    std::vector<Route> routes_;
+};
+
+template <class F> void run(const Options &options, F handler) { detail::run_impl(options, detail::adapt(std::move(handler))); }
+template <class F> void run(std::uint16_t port, F handler) { run(Options{.port = port}, std::move(handler)); }
+
+} // namespace ieum::itda::http
