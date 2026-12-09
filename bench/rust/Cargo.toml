@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tokio = { version = "~1.38", features = ["rt", "net", "io-util", "macros"] }
+tokio = { version = "~1.38", features = ["rt", "rt-multi-thread", "net", "io-util", "macros"] }
 hyper = { version = "~1.5", features = ["http1", "server"] }
 hyper-util = { version = "=0.1.10", features = ["tokio"] }
 http-body-util = "=0.1.2"
