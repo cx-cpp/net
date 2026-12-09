@@ -63,6 +63,7 @@ def report(data):
     lines = ["# 멀티스레드 HTTP 비교", "",
              f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/threads.py`가 생성합니다.", "",
              f"서버는 `taskset`으로 vCPU 0..N-1에 고정하고(N은 스레드 수), 부하 생성기 `wrk -t{LOAD_THREADS} -c{cfg['connections']}`는 vCPU {LOAD_CPUS}에서 실행합니다. 응답은 `hello, world\\n` 한 가지이고, 서버마다 {cfg['repeats']}회 측정해 중앙값(최소–최대)을 적었습니다. 측정 {cfg['seconds']}초, 준비 {cfg['warmup']}초.", "",
+             "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다. 자세한 설명과 읽을 때의 주의점은 [학습 문서 8장](../learn/08-benchmarking.md)에 있습니다.", "",
              "## 환경", "", "| 항목 | 값 |", "|---|---|"] + [f"| {k} | {v} |" for k, v in data["environment"].items()] + ["", "## 처리량 (req/s)", "",
              "| 서버 | " + " | ".join(f"{n}스레드" for n in counts) + " | 1스레드 대비 " + f"{counts[-1]}스레드 |", "|---|" + "---|" * (len(counts) + 1)]
     def med(name, n, key): return [r[key] for r in runs if r["server"] == name and r["threads"] == n]

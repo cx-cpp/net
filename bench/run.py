@@ -124,6 +124,7 @@ def table(runs, kind, conns, servers):
 def report(data):
     c = data["config"]
     lines = ["# 벤치마크 결과", "", f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/run.py`가 생성합니다.", "",
+        "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다. 자세한 설명과 읽을 때의 주의점은 [학습 문서 8장](../learn/08-benchmarking.md)에 있습니다.", "",
         "## 비교 대상", "", "| 종류 | itda와 비교한 대상 |", "|---|---|",
         "| HTTP/1.1 | Boost.Beast, Drogon, Go `net/http`, Rust `hyper` |", "| TCP echo | Boost.Asio, Go `net`, Rust `tokio` |", "",
         "## 측정 방법", "",
