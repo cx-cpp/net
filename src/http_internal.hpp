@@ -12,7 +12,6 @@ namespace ieum::itda::http::detail {
 bool iequals(std::string_view a, std::string_view b) noexcept;
 bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only);
-void serialize_into(std::string &out, const Response &r, bool keep_alive, bool head_only);
 Head failed(int status);
 std::size_t default_max_connections() noexcept;
 bool out_of_resources(const std::error_code &e) noexcept;
@@ -38,12 +37,10 @@ struct Shared {
     std::size_t active = 0, max_connections = 0;
 };
 
-// Not a coroutine itself, so no frame: the caller awaits the write while text (often a temporary) is still alive.
-template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { return stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
+template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { co_await stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
 
-// chunk belongs to the connection (one array for its whole life) so that no 4 KiB buffer is allocated per read.
-using Chunk = std::array<char, 4096>;
-template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Chunk &chunk, Deadline deadline) {
+template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Deadline deadline) {
+    std::array<char, 4096> chunk;
     const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), deadline);
     buffer.append(chunk.data(), n);
     co_return n != 0;
@@ -51,31 +48,28 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Chu
 
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits) {
     std::string buffer; // may already hold the next pipelined request
-    std::string out;    // the response being sent; reused for every response on this connection
-    Chunk chunk;
     while (true) {
-        if (buffer.empty() && !co_await fill(stream, buffer, chunk, Clock::now() + limits.idle)) co_return;
+        if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
         const auto header_deadline = Clock::now() + limits.header;
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
-            if (!co_await fill(stream, buffer, chunk, header_deadline)) co_return;
+            if (!co_await fill(stream, buffer, header_deadline)) co_return;
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4));
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
         buffer.erase(0, end + 4);
         const auto expect = head.request.header_view("expect");
         const bool body_pending = head.chunked ? buffer.empty() : buffer.size() < head.content_length;
         if (head.request.minor_version == 1 && expect && iequals(*expect, "100-continue") && body_pending) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
-        Deadline body_deadline{}; // only read when more of the body has to arrive
-        if (head.chunked || buffer.size() < head.content_length) body_deadline = Clock::now() + limits.body;
+        const auto body_deadline = Clock::now() + limits.body;
         if (head.chunked) {
             ChunkedDecoder decoder;
             ChunkedDecoder::Status status;
             while ((status = decoder.feed(buffer, head.request.body)) == ChunkedDecoder::Status::need_more)
-                if (!co_await fill(stream, buffer, chunk, body_deadline)) co_return;
+                if (!co_await fill(stream, buffer, body_deadline)) co_return;
             if (status == ChunkedDecoder::Status::error) { co_await send(stream, serialize({.status = decoder.error()}, false, false), limits.write); co_return; }
         } else {
             while (buffer.size() < head.content_length)
-                if (!co_await fill(stream, buffer, chunk, body_deadline)) co_return;
+                if (!co_await fill(stream, buffer, body_deadline)) co_return;
             head.request.body = buffer.substr(0, head.content_length);
             buffer.erase(0, head.content_length);
         }
@@ -85,9 +79,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         try { response = co_await handler(std::move(head.request)); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
         if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
-        serialize_into(out, response, head.keep_alive, head_only);
-        co_await send(stream, out, limits.write);
-        if (out.capacity() > 64 * 1024) std::string().swap(out); // do not let one big response pin memory for the rest of the connection
+        co_await send(stream, serialize(response, head.keep_alive, head_only), limits.write);
         if (!head.keep_alive) co_return;
     }
 }
@@ -96,13 +88,12 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
 // Reads one response from a connected stream; the request was already sent.
 template <class Stream> Task<Response> read_response(Stream &stream, bool head_request, Deadline deadline) {
     std::string buffer;
-    Chunk chunk;
     Response response;
     while (true) { // an interim 1xx response (other than 101) is skipped
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos) {
             if (buffer.size() > max_head_size) malformed("head too large");
-            if (!co_await fill(stream, buffer, chunk, deadline)) throw std::runtime_error("itda: connection closed before the response head");
+            if (!co_await fill(stream, buffer, deadline)) throw std::runtime_error("itda: connection closed before the response head");
         }
         response = parse_response_head(std::string_view(buffer).substr(0, end + 4));
         buffer.erase(0, end + 4);
@@ -116,17 +107,17 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
         ChunkedDecoder decoder;
         ChunkedDecoder::Status status;
         while ((status = decoder.feed(buffer, response.body)) == ChunkedDecoder::Status::need_more)
-            if (!co_await fill(stream, buffer, chunk, deadline)) malformed("truncated chunked body");
+            if (!co_await fill(stream, buffer, deadline)) malformed("truncated chunked body");
         if (status == ChunkedDecoder::Status::error) malformed("bad chunked body");
         co_return response;
     }
     const std::size_t length = content_length(response);
     if (length != no_length) {
         while (buffer.size() < length)
-            if (!co_await fill(stream, buffer, chunk, deadline)) malformed("truncated body");
+            if (!co_await fill(stream, buffer, deadline)) malformed("truncated body");
         response.body = buffer.substr(0, length);
     } else { // no length: the body ends when the server closes
-        while (co_await fill(stream, buffer, chunk, deadline))
+        while (co_await fill(stream, buffer, deadline))
             if (buffer.size() > max_body_size) throw std::runtime_error("itda: response body is larger than max_body_size");
         response.body = std::move(buffer);
     }

@@ -1,8 +1,6 @@
 #include "ieum/itda/tcp.hpp"
 #include <arpa/inet.h>
 #include <array>
-#include <atomic>
-#include <new>
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
@@ -19,19 +17,6 @@
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
 using namespace ieum::itda;
-
-// Counts heap allocations so the frame pool test can see whether frames were recycled (glibc's own cache would hide it from pointer comparisons).
-static std::atomic<long> heap_allocations{0};
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete" // the replaced operators pair malloc with free, which GCC cannot see through
-void *operator new(std::size_t size) {
-    heap_allocations.fetch_add(1, std::memory_order_relaxed);
-    if (void *p = std::malloc(size ? size : 1)) return p;
-    throw std::bad_alloc();
-}
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t) noexcept { std::free(p); }
-#pragma GCC diagnostic pop
 
 Task<int> answer() { co_return 42; }
 Task<int> boom() { throw std::runtime_error("boom"); co_return 0; }
@@ -223,45 +208,7 @@ void test_bad_address() {
     CHECK(caught);
 }
 
-// Coroutine frames are recycled per thread (not in sanitizer builds, where every frame stays a separate allocation so ASan sees use-after-free).
-void test_frame_pool() {
-    using ieum::itda::detail::FramePool;
-    void *a = FramePool::allocate(100), *b = FramePool::allocate(100); // two live frames never share memory
-    CHECK(a != b);
-    FramePool::deallocate(a, 100);
-    FramePool::deallocate(b, 100);
-    void *c = FramePool::allocate(90), *d = FramePool::allocate(100); // 90 and 100 bytes share the 128-byte class
-    CHECK(c != d);
-    FramePool::deallocate(c, 90);
-    FramePool::deallocate(d, 100);
-#ifndef IEUM_ITDA_NO_FRAME_POOL
-    const long before = heap_allocations;
-    for (int i = 0; i < 1000; ++i) FramePool::deallocate(FramePool::allocate(100), 100); // served from the free list
-    CHECK(heap_allocations == before);
-    for (int i = 0; i < 1000; ++i) FramePool::deallocate(FramePool::allocate(5000), 5000); // above the pooled sizes: heap every time
-    CHECK(heap_allocations == before + 1000);
-#endif
-    void *big = FramePool::allocate(5000); // larger than the pooled classes: plain heap
-    FramePool::deallocate(big, 5000);
-
-    std::vector<void *> frames;
-    for (int i = 0; i < 200; ++i) frames.push_back(FramePool::allocate(64)); // more than one list keeps
-    for (void *f : frames) FramePool::deallocate(f, 64);
-
-    std::vector<void *> across; // allocated here, freed by another thread whose cache is released when it exits
-    for (int i = 0; i < 100; ++i) across.push_back(FramePool::allocate(200));
-    std::thread([&across] { for (void *f : across) FramePool::deallocate(f, 200); }).join();
-
-    bool done = false;
-    std::thread([&done] { // tasks created and finished on a short-lived thread
-        EventLoop loop;
-        loop.spawn(check_task(done)); // finishes without waiting, like test_task
-    }).join();
-    CHECK(done);
-}
-
 int main() {
-    test_frame_pool();
     test_task();
     test_echo();
     test_eof_after_data();

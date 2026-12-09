@@ -46,23 +46,10 @@
 
 **`final_suspend`에서는 symmetric transfer를 씁니다.** 끝나는 시점에는 호출 스택에 자식이 더 남아 있지 않아 안전하고, 깊은 `co_await` 체인이 끝날 때 스택이 자라지 않습니다.
 
-## 코루틴 프레임 풀 (`detail::FramePool`)
-
-코루틴 프레임은 작고 짧게 살지만 `co_await`되는 작업마다 하나씩 할당되어서, HTTP 요청 하나에 힙 할당이 여러 번 생겼습니다. 그래서 `PromiseBase`가 `operator new`/`delete`를 정의해 프레임을 **스레드마다** 크기별 자유 목록에 모아 다시 씁니다 (Asio가 코루틴 프레임에 하는 방식과 같습니다).
-
-| 항목 | 내용 |
-|---|---|
-| 크기 | 64바이트 단위 16개 클래스(1 KiB까지). 그보다 큰 프레임은 그냥 힙 |
-| 보관 | 클래스마다 최대 64개. 넘으면 힙에 돌려줌 |
-| 스레드 | 자유 목록은 만든 스레드만 만지므로 잠금이 없음. 한 스레드에서 할당한 프레임을 다른 스레드가 해제해도 그 스레드의 목록에 들어가 재사용될 뿐임. 스레드가 끝나면 보관 중인 프레임을 해제하고, 그 뒤에 해제되는 프레임은 곧장 힙으로 감 |
-| sanitizer 빌드 | `-fsanitize=address`이면 풀을 **끔** (`IEUM_ITDA_NO_FRAME_POOL`). 풀이 메모리를 재사용하면 ASan이 해제된 프레임의 사용(use-after-free)을 못 잡기 때문 |
-
-`bench/profile/count.c`로 센 결과 요청당 힙 할당이 12회에서 3회로 줄었고 (자세한 수치는 [itda-vs-beast.md](../benchmarks/itda-vs-beast.md)), `test_frame_pool`이 지킵니다.
-
 ## 예외
 
 `unhandled_exception`이 `std::current_exception()`을 `error`에 저장하고, `await_resume`가 `co_await`한 쪽에서 `std::rethrow_exception`합니다. `co_await` 없이 `spawn`한 최상위 작업의 예외는 [event_loop.md](event_loop.md)의 `detach`가 받아 표준 오류에 출력합니다.
 
 ## 테스트
 
-`tests/test_main.cpp`의 `test_task`: 값 전달 100만 번 반복(스택 증가 회귀), 예외 전달. `test_frame_pool`: 살아 있는 프레임이 겹치지 않음, 같은 크기를 반복해도 힙 할당이 늘지 않음(전역 `operator new`를 세어 확인. 풀을 끈 sanitizer 빌드에서는 이 검사를 건너뜀), 큰 프레임은 매번 힙, 한 스레드에서 할당해 다른 스레드가 해제, 짧게 사는 스레드에서 작업 실행. 풀의 캐시를 끄는 변이와 자유 목록을 앞으로 보내지 않는 변이를 모두 잡습니다. [tests.md](tests.md).
+`tests/test_main.cpp`의 `test_task`: 값 전달 100만 번 반복(스택 증가 회귀), 예외 전달. [tests.md](tests.md).

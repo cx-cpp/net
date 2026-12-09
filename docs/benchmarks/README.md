@@ -4,7 +4,6 @@
 - [p99 지연 분석](p99-analysis.md)
 - [TLS 리팩터링 전후 비교](tls-refactor-check.md)
 - [결과](results.md): 비교 대상, 측정 방법, 환경과 버전, 수치 (`bench/run.py`가 생성)
-- [itda는 왜 Beast보다 빠른가](itda-vs-beast.md): 요청당 CPU, 호출 수, 표본으로 원인을 가른 기록 (`bench/investigate.py`)
 - [멀티스레드 비교](threads.md): HTTP는 스레드 1~3개로 itda, Boost.Beast(두 가지 구조), Drogon, Go, hyper를, TCP echo는 스레드 1~2개로 itda, Boost.Asio(두 가지 구조), Go, tokio를 비교 (`bench/threads.py`가 생성)
 - `raw/`: 회차별 원본 수치(JSON)
 - [벤치마크 코드 설명](../files/bench.md)
