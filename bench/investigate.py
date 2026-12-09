@@ -118,11 +118,13 @@ def main():
         requests, counts, samples = instrumented_run(binary, lib, work, args.connections, args.warmup, args.seconds)
         by_module, by_function = symbolize(binary, samples)
         total = sum(by_module.values())
-        entry = {"cpu_us_per_request": clean, "calls_per_request": {k: round(v / requests, 3) for k, v in counts.items() if v}, "samples": total,
+        entry = {"cpu_us_per_request": clean, "calls_per_request": {k: round(v / requests, 3) for k, v in counts.items() if v and not k.startswith("size_")},
+                 "allocation_sizes_per_request": {k[5:]: round(v / requests, 3) for k, v in counts.items() if v and k.startswith("size_") and v / requests >= 0.05}, "samples": total,
                  "share_by_module": {m: round(c / total, 4) for m, c in by_module.most_common()}, "top_functions": [[m, short(f), round(c / total, 4)] for (m, f), c in by_function.most_common(25)]}
         result["servers"][name] = entry
         print(f"\n== {name}: {clean['rps']:,.0f} req/s, user {clean['user_us']:.2f} us + kernel {clean['sys_us']:.2f} us per request")
         print("calls per request:", {k: v for k, v in entry["calls_per_request"].items()})
+        print("allocation sizes (bytes: per request):", entry["allocation_sizes_per_request"])
         print("samples by module:", {m: f"{s:.1%}" for m, s in entry["share_by_module"].items()})
         for m, f, s in entry["top_functions"][:14]: print(f"  {s:6.1%}  [{m}] {f}")
     args.out.mkdir(parents=True, exist_ok=True)

@@ -72,14 +72,23 @@ bool valid(const Response &r) noexcept {
     });
 }
 
-std::string serialize(const Response &r, bool keep_alive, bool head_only) {
-    std::string out = "HTTP/1.1 " + std::to_string(r.status) + ' ';
-    out.append(reason(r.status)).append("\r\n");
+// Replaces the contents of out, keeping its capacity so a connection can reuse one buffer for every response.
+void serialize_into(std::string &out, const Response &r, bool keep_alive, bool head_only) {
+    std::size_t size = 128 + r.body.size(); // the status, Content-Length and Connection lines fit in 128 bytes
+    for (const auto &h : r.headers) size += h.name.size() + h.value.size() + 4;
+    out.clear();
+    out.reserve(size); // at most one allocation instead of the several a growing string makes
+    out.append("HTTP/1.1 ").append(std::to_string(r.status)).append(" ").append(reason(r.status)).append("\r\n");
     for (const auto &h : r.headers) out.append(h.name).append(": ").append(h.value).append("\r\n");
     const bool bodiless = r.status == 204 || r.status == 304;
-    if (!bodiless) out += "Content-Length: " + std::to_string(r.body.size()) + "\r\n";
+    if (!bodiless) out.append("Content-Length: ").append(std::to_string(r.body.size())).append("\r\n"); // appended piece by piece: "a" + b + "c" would build heap temporaries
     out += keep_alive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n";
     if (!bodiless && !head_only) out += r.body;
+}
+
+std::string serialize(const Response &r, bool keep_alive, bool head_only) {
+    std::string out;
+    serialize_into(out, r, keep_alive, head_only);
     return out;
 }
 
@@ -95,6 +104,7 @@ namespace detail {
 bool iequals(std::string_view a, std::string_view b) noexcept { return http::iequals(a, b); }
 bool valid(const Response &r) noexcept { return http::valid(r); }
 std::string serialize(const Response &r, bool keep_alive, bool head_only) { return http::serialize(r, keep_alive, head_only); }
+void serialize_into(std::string &out, const Response &r, bool keep_alive, bool head_only) { http::serialize_into(out, r, keep_alive, head_only); }
 Head failed(int status) { return http::failed(status); }
 bool out_of_resources(const std::error_code &e) noexcept { return e == std::errc::too_many_files_open || e == std::errc::too_many_files_open_in_system || e == std::errc::no_buffer_space || e == std::errc::not_enough_memory; }
 std::size_t default_max_connections() noexcept {
@@ -242,6 +252,7 @@ Head parse_head(std::string_view text) {
     head.request.target = target;
     head.request.minor_version = version.back() - '0';
 
+    head.request.headers.reserve(static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'))); // one allocation for all fields
     bool has_length = false, has_encoding = false, close = false, keep = false;
     int hosts = 0;
     while (!text.empty()) {

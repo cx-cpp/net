@@ -54,19 +54,20 @@ HTTP/1.0, 1.1 서버입니다. 사용법은 [usage/04](../usage/04-http-server.m
   헤더가 너무 크면 431, 아니면 parse_head. 오류면 응답 후 연결 닫음
   헤더를 buffer에서 지움
   HTTP/1.1이고 Expect: 100-continue이고 본문이 아직 안 왔으면 "100 Continue"를 보냄
-  body 마감 = 지금 + body
+  본문을 더 받아야 할 때만 body 마감 = 지금 + body (본문이 없거나 이미 다 왔으면 시각을 읽지 않음)
   chunked면 ChunkedDecoder로, 아니면 Content-Length만큼 읽어 본문을 만듦 (오류면 응답 후 닫음)
   handler 호출: 예외면 500 + 연결 닫음
   응답이 규칙을 어기면(valid()가 거짓) 500 + 연결 닫음
-  응답 전송 (write 마감). keep-alive가 아니면 종료
+  응답을 연결의 `out` 버퍼에 직렬화해 전송 (write 마감). keep-alive가 아니면 종료
 ```
 
-읽기는 4096바이트 조각(`fill`)으로 합니다. 모든 읽기와 쓰기에 마감이 있어 `std::system_error(timed_out)`가 나면 `session`이 조용히 연결을 닫습니다.
+읽기는 4096바이트 조각(`fill`)으로 합니다. 조각용 배열(`Chunk`)은 연결마다 한 번만 만들어 넘기므로, 읽을 때마다 4 KiB 코루틴 프레임을 할당하지 않습니다. 모든 읽기와 쓰기에 마감이 있어 `std::system_error(timed_out)`가 나면 `session`이 조용히 연결을 닫습니다.
 
 ### 응답 직렬화와 검사
 
 - `valid(response)`: 상태 200~599, 모든 헤더 이름이 토큰, 값이 제어 문자 없음, `Content-Length`/`Transfer-Encoding`/`Connection` 헤더가 없음. 헤더 값의 CR/LF로 응답을 쪼개는 공격을 막습니다.
-- `serialize`: 상태 줄은 항상 `HTTP/1.1`. 사용자 헤더, `Content-Length`(204와 304 제외), `Connection`, 빈 줄, 본문(204, 304, `HEAD`는 제외) 순서입니다. 날짜와 서버 헤더는 만들지 않습니다.
+- `serialize_into(out, ...)`: `serialize`가 하는 일을 이미 있는 문자열에 합니다. 필요한 크기를 미리 계산해 `reserve`하고(상태, `Content-Length`, `Connection` 줄은 128바이트 안에 들어간다고 가정), 조각을 `append`로 붙입니다. `"a" + b + "c"` 꼴은 힙 임시 문자열을 만들어서 쓰지 않습니다. `exchange`는 연결마다 `out` 하나를 계속 쓰므로 응답마다 문자열을 할당하지 않고, 한 응답이 64 KiB를 넘으면 버퍼를 비워 큰 응답 하나가 연결의 남은 수명 동안 메모리를 쥐지 않게 합니다.
+- `serialize`: 위를 새 문자열에 합니다. 상태 줄은 항상 `HTTP/1.1`. 사용자 헤더, `Content-Length`(204와 304 제외), `Connection`, 빈 줄, 본문(204, 304, `HEAD`는 제외) 순서입니다. 날짜와 서버 헤더는 만들지 않습니다.
 - `reason(status)`: 200, 201, 204, 301, 302, 304, 400, 401, 403, 404, 405, 413, 431, 500, 501, 503, 505만 사유구가 있고 나머지는 `Unknown`.
 
 ## 서버: `serve` (연결 받기)

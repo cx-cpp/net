@@ -27,6 +27,9 @@ enum { CALLS(ENUM) C_COUNT };
 #define NAME(name) #name,
 static const char *names[] = {CALLS(NAME)};
 static atomic_ulong counts[C_COUNT];
+#define MAX_SIZE 4096
+static atomic_ulong sizes[MAX_SIZE + 2]; // allocation sizes: sizes[n] for n <= MAX_SIZE, the last slot for anything bigger
+static inline void note_size(size_t n) { atomic_fetch_add_explicit(&sizes[n <= MAX_SIZE ? n : MAX_SIZE + 1], 1, memory_order_relaxed); }
 #define BUMP(name) atomic_fetch_add_explicit(&counts[C_##name], 1, memory_order_relaxed)
 
 #define REAL(name) static __typeof__(&name) real_##name; if (!real_##name) real_##name = dlsym(RTLD_NEXT, #name)
@@ -51,16 +54,19 @@ int shutdown(int fd, int how) { REAL(shutdown); BUMP(shutdown); return real_shut
 int timerfd_settime(int fd, int f, const struct itimerspec *n, struct itimerspec *o) { static int (*real)(int, int, const struct itimerspec *, struct itimerspec *); if (!real) real = dlsym(RTLD_NEXT, "timerfd_settime"); BUMP(timerfd_settime); return real(fd, f, n, o); }
 int clock_gettime(clockid_t c, struct timespec *t) { REAL(clock_gettime); BUMP(clock_gettime); return real_clock_gettime(c, t); }
 int fcntl(int fd, int cmd, ...) { REAL(fcntl); BUMP(fcntl); va_list ap; va_start(ap, cmd); long arg = va_arg(ap, long); va_end(ap); return real_fcntl(fd, cmd, arg); }
-void *malloc(size_t n) { BUMP(malloc); return __libc_malloc(n); }
-void *calloc(size_t a, size_t b) { BUMP(calloc); return __libc_calloc(a, b); }
-void *realloc(void *p, size_t n) { BUMP(realloc); return __libc_realloc(p, n); }
-int posix_memalign(void **out, size_t al, size_t n) { BUMP(posix_memalign); void *p = __libc_memalign(al, n); if (!p) return 12; *out = p; return 0; }
+void *malloc(size_t n) { BUMP(malloc); note_size(n); return __libc_malloc(n); }
+void *calloc(size_t a, size_t b) { BUMP(calloc); note_size(a * b); return __libc_calloc(a, b); }
+void *realloc(void *p, size_t n) { BUMP(realloc); note_size(n); return __libc_realloc(p, n); }
+int posix_memalign(void **out, size_t al, size_t n) { BUMP(posix_memalign); note_size(n); void *p = __libc_memalign(al, n); if (!p) return 12; *out = p; return 0; }
 
 static void dump_counts(int) {
     const char *path = getenv("COUNT_OUT");
     if (!path) return;
-    char text[4096]; int len = 0;
+    static char text[1 << 16];
+    int len = 0;
     for (int i = 0; i < C_COUNT; ++i) len += snprintf(text + len, sizeof text - len, "%s %lu\n", names[i], atomic_load(&counts[i]));
+    for (int n = 0; n <= MAX_SIZE; ++n) if (atomic_load(&sizes[n])) len += snprintf(text + len, sizeof text - len, "size_%d %lu\n", n, atomic_load(&sizes[n]));
+    if (atomic_load(&sizes[MAX_SIZE + 1])) len += snprintf(text + len, sizeof text - len, "size_big %lu\n", atomic_load(&sizes[MAX_SIZE + 1]));
     long fd = syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     syscall(SYS_write, fd, text, len);
     syscall(SYS_close, fd);

@@ -12,7 +12,7 @@ itda를 다른 라이브러리와 비교하는 서버, 부하 생성기, 측정 
 | `cpp/beast_http.cpp` | Boost.Beast 코루틴 HTTP 서버 |
 | `threads.py` | 멀티스레드 비교(HTTP와 TCP echo). 서버를 스레드 1~3개(echo는 1~2개)로 돌려 `docs/benchmarks/threads.md`를 생성. `run.py`의 부하 스크립트와 측정 함수를 가져다 씀. 종류마다 부하 생성기 vCPU가 다름(HTTP 3~5, echo 2~5) |
 | `investigate.py` | 한 서버가 다른 서버보다 왜 빠른지 가르는 도구. 서버를 vCPU 0에 고정해 요청당 사용자/커널 CPU, 호출 수, 표본 추출 프로파일을 냄. 결과 해석은 [itda-vs-beast.md](../benchmarks/itda-vs-beast.md) |
-| `profile/count.c` | `investigate.py`가 `LD_PRELOAD`로 끼우는 계측 라이브러리(단일 스레드 서버용). `SIGUSR1`로 호출 수(`recv`, `send`, `epoll_*`, `malloc`, `clock_gettime` 등)를 쓰고, `SIGUSR2`로 CPU 시간 1ms마다 프로그램 카운터 표본을 켜고 끔 |
+| `profile/count.c` | `investigate.py`가 `LD_PRELOAD`로 끼우는 계측 라이브러리(단일 스레드 서버용). `SIGUSR1`로 호출 수(`recv`, `send`, `epoll_*`, `malloc`, `clock_gettime` 등)와 할당 크기별 횟수(`size_<바이트>`)를 쓰고, `SIGUSR2`로 CPU 시간 1ms마다 프로그램 카운터 표본을 켜고 끔 |
 | `cpp/asio_http_raw.cpp`, `cpp/beast_http_notimer.cpp` | 변수를 하나씩 바꾼 비교용 서버. 전자는 Asio만 쓰고 HTTP를 직접 처리, 후자는 `beast_http.cpp`에서 요청별 `expires_after`만 뺀 것 |
 | `cpp/itda_echo_mt.cpp`, `cpp/asio_echo_mt.cpp` | 멀티스레드 echo 서버. 인자와 구조는 `itda_http_mt.cpp`, `beast_http_mt.cpp`와 같음 |
 | `rust/src/bin/hyper_http.rs`, `tokio_echo.rs` | 선택 인자 `<포트> [스레드]`. 1(기본)이면 `current_thread` 런타임, 더 크면 `worker_threads(N)`인 멀티스레드 런타임 |
