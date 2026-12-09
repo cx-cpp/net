@@ -1,0 +1,614 @@
+{
+ "config": {
+  "connections": 64,
+  "seconds": 5,
+  "warmup": 2,
+  "repeats": 3
+ },
+ "servers": {
+  "itda": {
+   "cpu_us_per_request": {
+    "user_us": 2.627389498393317,
+    "sys_us": 5.900894237443532,
+    "rps": 117128.4
+   },
+   "calls_per_request": {
+    "recv": 1.0,
+    "send": 1.0,
+    "epoll_wait": 0.017,
+    "epoll_ctl": 0.0,
+    "accept4": 0.0,
+    "close": 0.0,
+    "clock_gettime": 4.035,
+    "malloc": 12.003
+   },
+   "samples": 4983,
+   "share_by_module": {
+    "libc.so.6": 0.8481,
+    "the server's own code": 0.1023,
+    "libcount.so": 0.0213,
+    "libstdc++.so.6": 0.0177,
+    "linux-vdso.so.1": 0.0106
+   },
+   "top_functions": [
+    [
+     "libc.so.6",
+     "send",
+     0.6227
+    ],
+    [
+     "libc.so.6",
+     "recv",
+     0.1648
+    ],
+    [
+     "libc.so.6",
+     "-",
+     0.0207
+    ],
+    [
+     "the server's own code",
+     "itda::http::(anonymous namespace)::serialize(itda::http::Response const&, bool, bool)",
+     0.0203
+    ],
+    [
+     "libc.so.6",
+     "epoll_wait",
+     0.0181
+    ],
+    [
+     "the server's own code",
+     "itda::http::parse_head(std::basic_string_view<char, std::char_traits<char> >)",
+     0.0138
+    ],
+    [
+     "libcount.so",
+     "malloc",
+     0.0122
+    ],
+    [
+     "libc.so.6",
+     "__libc_free",
+     0.0116
+    ],
+    [
+     "linux-vdso.so.1",
+     "-",
+     0.0094
+    ],
+    [
+     "the server's own code",
+     "itda::http::detail::exchange(itda::http::detail::exchange<itda::TcpStream>(itda::TcpS...",
+     0.009
+    ],
+    [
+     "libc.so.6",
+     "malloc",
+     0.0088
+    ],
+    [
+     "the server's own code",
+     "itda::TcpStream::read_some(itda::TcpStream::read_some(std::span<std::byte, 1844674407...",
+     0.0068
+    ],
+    [
+     "the server's own code",
+     "itda::TcpStream::write_all(itda::TcpStream::write_all(std::span<std::byte const, 1844...",
+     0.0066
+    ],
+    [
+     "the server's own code",
+     "itda::EventLoop::run()",
+     0.0064
+    ],
+    [
+     "libcount.so",
+     "clock_gettime",
+     0.0054
+    ],
+    [
+     "the server's own code",
+     "itda::EventLoop::watch(itda::EventLoop::IoAwaiter&)",
+     0.0054
+    ],
+    [
+     "libstdc++.so.6",
+     "_ZSt28_Rb_tree_rebalance_for_erasePSt18_Rb_tree_node_baseRS_",
+     0.0046
+    ],
+    [
+     "the server's own code",
+     "handle(handle(itda::http::Request const&)::_Z6handleRKN4ieum4itda4http7RequestE.Frame...",
+     0.0044
+    ],
+    [
+     "the server's own code",
+     "??",
+     0.0038
+    ],
+    [
+     "the server's own code",
+     "itda::EventLoop::consume(int, itda::EventLoop::Event)",
+     0.0038
+    ],
+    [
+     "libstdc++.so.6",
+     "_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_",
+     0.0038
+    ],
+    [
+     "the server's own code",
+     "itda::http::(anonymous namespace)::is_token(std::basic_string_view<char, std::char_tr...",
+     0.0036
+    ],
+    [
+     "libstdc++.so.6",
+     "_Znwm",
+     0.0036
+    ],
+    [
+     "the server's own code",
+     "itda::http::Request::header_view(std::basic_string_view<char, std::char_traits<char> ...",
+     0.0028
+    ],
+    [
+     "libstdc++.so.6",
+     "-",
+     0.0024
+    ]
+   ]
+  },
+  "Boost.Beast": {
+   "cpu_us_per_request": {
+    "user_us": 6.734390741298921,
+    "sys_us": 7.141712761942003,
+    "rps": 73651.8
+   },
+   "calls_per_request": {
+    "recvmsg": 1.001,
+    "sendmsg": 1.0,
+    "epoll_wait": 0.031,
+    "epoll_ctl": 0.0,
+    "accept": 0.0,
+    "close": 0.0,
+    "timerfd_settime": 0.0,
+    "clock_gettime": 2.001,
+    "malloc": 6.003
+   },
+   "samples": 4990,
+   "share_by_module": {
+    "libc.so.6": 0.6234,
+    "the server's own code": 0.3569,
+    "libcount.so": 0.0112,
+    "libstdc++.so.6": 0.0054,
+    "linux-vdso.so.1": 0.003
+   },
+   "top_functions": [
+    [
+     "libc.so.6",
+     "sendmsg",
+     0.4599
+    ],
+    [
+     "libc.so.6",
+     "recvmsg",
+     0.1156
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::detail::variant<beast::buffers_cat_view<asio::const_buffer...",
+     0.0212
+    ],
+    [
+     "libc.so.6",
+     "-",
+     0.0176
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_suffix<beast::buffers_cat_view<beast::detail::buffers_ref<beast::buffe...",
+     0.0158
+    ],
+    [
+     "the server's own code",
+     "void asio::execution::detail::any_executor_base::destroy_object<asio::io_context::bas...",
+     0.0148
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, a...",
+     0.0146
+    ],
+    [
+     "libc.so.6",
+     "epoll_wait",
+     0.0142
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_cat_view<beast::detail::buffers_ref<beast::buffers_cat_view<asio::cons...",
+     0.0134
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, a...",
+     0.0102
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, asio::const_buffer, b...",
+     0.0096
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::detail::variant<asio::const_buffer const*, asio::const_buf...",
+     0.009
+    ],
+    [
+     "the server's own code",
+     "beast::basic_stream<asio::ip::tcp, asio::any_io_executor, beast::unlimited_rate_polic...",
+     0.0078
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_send_op_base<beast::buffers_prefix_view<beast::detail::...",
+     0.0078
+    ],
+    [
+     "the server's own code",
+     "asio::execution::any_executor<asio::execution::context_as_t<asio::execution_context&>...",
+     0.0076
+    ],
+    [
+     "the server's own code",
+     "void asio::execution::detail::any_executor_base::copy_object<asio::io_context::basic_...",
+     0.0076
+    ],
+    [
+     "the server's own code",
+     "session(session(asio::basic_stream_socket<asio::ip::tcp, asio::any_io_executor>)::_Z7...",
+     0.0074
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_prefix_view<beast::detail::buffers_ref<beast::buffers_prefix_view<beas...",
+     0.007
+    ],
+    [
+     "libcount.so",
+     "malloc",
+     0.0064
+    ],
+    [
+     "the server's own code",
+     "beast::basic_stream<asio::ip::tcp, asio::any_io_executor, beast::unlimited_rate_polic...",
+     0.0056
+    ],
+    [
+     "the server's own code",
+     "asio::detail::scheduler::run(boost::system::error_code&) [clone .isra.0]",
+     0.0054
+    ],
+    [
+     "libc.so.6",
+     "malloc",
+     0.0052
+    ],
+    [
+     "the server's own code",
+     "beast::http::basic_parser<true>::put(asio::const_buffer, boost::system::error_code&)",
+     0.0052
+    ],
+    [
+     "the server's own code",
+     "void beast::http::detail::read_some_op<beast::basic_stream<asio::ip::tcp, asio::any_i...",
+     0.005
+    ],
+    [
+     "the server's own code",
+     "asio::detail::timer_queue<asio::detail::chrono_time_traits<std::chrono::_V2::steady_c...",
+     0.0048
+    ]
+   ]
+  },
+  "Beast without the per-request timeout": {
+   "cpu_us_per_request": {
+    "user_us": 5.870230437769311,
+    "sys_us": 6.844438893399113,
+    "rps": 80065.0
+   },
+   "calls_per_request": {
+    "recvmsg": 1.001,
+    "sendmsg": 1.0,
+    "epoll_wait": 0.031,
+    "epoll_ctl": 0.0,
+    "accept": 0.0,
+    "close": 0.0,
+    "malloc": 6.003
+   },
+   "samples": 4963,
+   "share_by_module": {
+    "libc.so.6": 0.6381,
+    "the server's own code": 0.3514,
+    "libcount.so": 0.0069,
+    "libstdc++.so.6": 0.0036
+   },
+   "top_functions": [
+    [
+     "libc.so.6",
+     "sendmsg",
+     0.46
+    ],
+    [
+     "libc.so.6",
+     "recvmsg",
+     0.1233
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::detail::variant<beast::buffers_cat_view<asio::const_buffer...",
+     0.025
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, a...",
+     0.0199
+    ],
+    [
+     "libc.so.6",
+     "-",
+     0.0189
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_suffix<beast::buffers_cat_view<beast::detail::buffers_ref<beast::buffe...",
+     0.0165
+    ],
+    [
+     "libc.so.6",
+     "epoll_wait",
+     0.0159
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_cat_view<beast::detail::buffers_ref<beast::buffers_cat_view<asio::cons...",
+     0.0147
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, a...",
+     0.0113
+    ],
+    [
+     "the server's own code",
+     "decltype (((declval<beast::detail::variant<asio::const_buffer const*, asio::const_buf...",
+     0.0111
+    ],
+    [
+     "the server's own code",
+     "asio::execution::any_executor<asio::execution::context_as_t<asio::execution_context&>...",
+     0.0107
+    ],
+    [
+     "libc.so.6",
+     "malloc",
+     0.0107
+    ],
+    [
+     "the server's own code",
+     "void asio::execution::detail::any_executor_base::destroy_object<asio::io_context::bas...",
+     0.0095
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, asio::const_buffer, b...",
+     0.0089
+    ],
+    [
+     "the server's own code",
+     "void beast::http::detail::read_op<beast::basic_stream<asio::ip::tcp, asio::any_io_exe...",
+     0.0081
+    ],
+    [
+     "the server's own code",
+     "beast::basic_stream<asio::ip::tcp, asio::any_io_executor, beast::unlimited_rate_polic...",
+     0.0079
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_send_op_base<beast::buffers_prefix_view<beast::detail::...",
+     0.0077
+    ],
+    [
+     "the server's own code",
+     "beast::http::basic_parser<true>::put(asio::const_buffer, boost::system::error_code&)",
+     0.0071
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_prefix_view<beast::detail::buffers_ref<beast::buffers_prefix_view<beas...",
+     0.0064
+    ],
+    [
+     "the server's own code",
+     "void beast::http::detail::read_some_op<beast::basic_stream<asio::ip::tcp, asio::any_i...",
+     0.006
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_prefix_view<beast::buffers_suffix<beast::buffers_cat_view<beast::detai...",
+     0.006
+    ],
+    [
+     "the server's own code",
+     "beast::buffers_prefix_view<beast::detail::buffers_ref<beast::buffers_prefix_view<beas...",
+     0.0058
+    ],
+    [
+     "the server's own code",
+     "void asio::execution::detail::any_executor_base::copy_object<asio::io_context::basic_...",
+     0.0054
+    ],
+    [
+     "the server's own code",
+     "void beast::buffers_cat_view<asio::const_buffer, asio::const_buffer, asio::const_buff...",
+     0.0054
+    ],
+    [
+     "the server's own code",
+     "beast::basic_stream<asio::ip::tcp, asio::any_io_executor, beast::unlimited_rate_polic...",
+     0.005
+    ]
+   ]
+  },
+  "Asio with hand-written HTTP": {
+   "cpu_us_per_request": {
+    "user_us": 1.4801779502824672,
+    "sys_us": 5.5221114546161925,
+    "rps": 143423.4
+   },
+   "calls_per_request": {
+    "recv": 1.016,
+    "send": 1.0,
+    "epoll_wait": 0.04,
+    "epoll_ctl": 0.0,
+    "accept": 0.0,
+    "close": 0.0,
+    "malloc": 0.001
+   },
+   "samples": 4999,
+   "share_by_module": {
+    "libc.so.6": 0.91,
+    "the server's own code": 0.0856,
+    "libcount.so": 0.0044
+   },
+   "top_functions": [
+    [
+     "libc.so.6",
+     "send",
+     0.6943
+    ],
+    [
+     "libc.so.6",
+     "recv",
+     0.1774
+    ],
+    [
+     "libc.so.6",
+     "epoll_wait",
+     0.026
+    ],
+    [
+     "the server's own code",
+     "asio::detail::scheduler::run(boost::system::error_code&) [clone .isra.0]",
+     0.0114
+    ],
+    [
+     "the server's own code",
+     "asio::detail::write_op<asio::basic_stream_socket<asio::ip::tcp, asio::any_io_executor...",
+     0.0088
+    ],
+    [
+     "the server's own code",
+     "void asio::detail::awaitable_handler<asio::any_io_executor, boost::system::error_code...",
+     0.0082
+    ],
+    [
+     "the server's own code",
+     "session(session(asio::basic_stream_socket<asio::ip::tcp, asio::any_io_executor>)::_Z7...",
+     0.0072
+    ],
+    [
+     "the server's own code",
+     "asio::detail::awaitable_frame_base<asio::any_io_executor>::await_transform<asio::asyn...",
+     0.0068
+    ],
+    [
+     "libc.so.6",
+     "__pthread_mutex_unlock",
+     0.0054
+    ],
+    [
+     "libc.so.6",
+     "pthread_mutex_lock",
+     0.0048
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_recv_op<asio::mutable_buffers_1, asio::detail::awaitabl...",
+     0.0048
+    ],
+    [
+     "the server's own code",
+     "asio::awaitable<unsigned long, asio::any_io_executor>::await_resume()",
+     0.0046
+    ],
+    [
+     "the server's own code",
+     "asio::detail::awaitable_thread<asio::any_io_executor>::pump()",
+     0.0034
+    ],
+    [
+     "the server's own code",
+     "asio::detail::awaitable_thread<asio::any_io_executor>::~awaitable_thread()",
+     0.0032
+    ],
+    [
+     "the server's own code",
+     "void* asio::detail::thread_info_base::allocate<asio::detail::thread_info_base::defaul...",
+     0.0026
+    ],
+    [
+     "libcount.so",
+     "send",
+     0.0024
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_send_op_base<asio::const_buffers_1>::do_perform(asio::d...",
+     0.0024
+    ],
+    [
+     "the server's own code",
+     "asio::detail::awaitable_frame_base<asio::any_io_executor>::await_transform<asio::asyn...",
+     0.0024
+    ],
+    [
+     "the server's own code",
+     "bool asio::execution::detail::any_executor_base::equal_ex<asio::io_context::basic_exe...",
+     0.0022
+    ],
+    [
+     "the server's own code",
+     "asio::detail::scheduler::post_immediate_completion(asio::detail::scheduler_operation*...",
+     0.0022
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_send_op<asio::const_buffers_1, asio::detail::write_op<a...",
+     0.002
+    ],
+    [
+     "libcount.so",
+     "recv",
+     0.0018
+    ],
+    [
+     "the server's own code",
+     "asio::detail::reactive_socket_recv_op_base<asio::mutable_buffers_1>::do_perform(asio:...",
+     0.0018
+    ],
+    [
+     "the server's own code",
+     "std::type_info const& asio::execution::detail::any_executor_base::target_type_ex<asio...",
+     0.0018
+    ],
+    [
+     "the server's own code",
+     "void* asio::detail::thread_info_base::allocate<asio::detail::thread_info_base::awaita...",
+     0.0016
+    ]
+   ]
+  }
+ }
+}

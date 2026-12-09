@@ -11,6 +11,9 @@ itda를 다른 라이브러리와 비교하는 서버, 부하 생성기, 측정 
 | `cpp/itda_http.cpp`, `cpp/itda_echo.cpp` | itda 서버. 예제와 같은 구조에 포트를 `argv[1]`로 받음 |
 | `cpp/beast_http.cpp` | Boost.Beast 코루틴 HTTP 서버 |
 | `threads.py` | 멀티스레드 비교. 서버를 스레드 1~3개로 돌려 `docs/benchmarks/threads.md`를 생성. `run.py`의 부하 스크립트와 측정 함수를 가져다 씀 |
+| `investigate.py` | 한 서버가 다른 서버보다 왜 빠른지 가르는 도구. 서버를 vCPU 0에 고정해 요청당 사용자/커널 CPU, 호출 수, 표본 추출 프로파일을 냄. 결과 해석은 [itda-vs-beast.md](../benchmarks/itda-vs-beast.md) |
+| `profile/count.c` | `investigate.py`가 `LD_PRELOAD`로 끼우는 계측 라이브러리(단일 스레드 서버용). `SIGUSR1`로 호출 수(`recv`, `send`, `epoll_*`, `malloc`, `clock_gettime` 등)를 쓰고, `SIGUSR2`로 CPU 시간 1ms마다 프로그램 카운터 표본을 켜고 끔 |
+| `cpp/asio_http_raw.cpp`, `cpp/beast_http_notimer.cpp` | 변수를 하나씩 바꾼 비교용 서버. 전자는 Asio만 쓰고 HTTP를 직접 처리, 후자는 `beast_http.cpp`에서 요청별 `expires_after`만 뺀 것 |
 | `cpp/itda_http_mt.cpp` | itda HTTP 서버, `argv`가 `<포트> <스레드>`. `http::run({.threads = N})` |
 | `cpp/beast_http_mt.cpp` | Beast HTTP 서버, `argv`가 `<포트> <스레드> shared\|reuseport`. `shared`는 `io_context` 하나를 N스레드가 실행, `reuseport`는 스레드마다 `io_context`와 `SO_REUSEPORT` 리스너 |
 | `cpp/asio_echo.cpp` | Boost.Asio 코루틴 echo 서버 |
