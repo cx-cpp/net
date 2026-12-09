@@ -59,7 +59,7 @@ ctest --test-dir build --repeat until-fail:20               # 20번 반복, 실�
 
 ## 7.5 CI
 
-`.github/workflows/ci.yml`이 `push`와 `pull_request`마다 `g++`와 `clang++`, sanitizer 켬/끔의 4가지 조합으로 빌드하고 `ctest`를 돌리도록 되어 있습니다. 4가지 조합은 로컬에서 모두 통과했지만 **워크플로 파일 자체는 아직 GitHub에서 실행해 보지 않았습니다** ([build.md](../files/build.md)).
+`.github/workflows/ci.yml`이 `push`와 `pull_request`마다 `g++`와 `clang++`, sanitizer 켬/끔의 4가지 조합으로 빌드하고 `ctest`를 돌리도록 되어 있습니다. 4가지 조합은 로컬에서도 모두 통과했고, GitHub Actions의 실행 두 번(`main`의 `eab2621`, 브랜치의 `11c68c0`)도 성공으로 끝났습니다 ([build.md](../files/build.md)).
 
 ## 확인 질문
 

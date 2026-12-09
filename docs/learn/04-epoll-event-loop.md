@@ -31,7 +31,7 @@
 |---|---|---|
 | 1 | level-triggered + `EPOLLONESHOT`. 기다릴 때마다 `epoll_ctl(MOD)` | 에코 메시지당 `epoll_ctl` 1회가 낭비. 처리량 약 107k req/s |
 | 2 | level-triggered, 등록을 유지하고 관심 이벤트가 바뀔 때만 `epoll_ctl` | 처리량 약 143k로 +33%. 그런데 p99 지연이 0.83ms로 tokio(0.55ms)의 1.5배. 일부 연결이 계속 늦게 처리됨 |
-| 3 (지금) | **edge-triggered**, 한 번만 등록 | p99 0.51~0.57ms로 tokio와 같음. 처리량 유지 |
+| 3 (지금) | **edge-triggered**, 한 번만 등록 | p99 0.51–0.57ms로 tokio와 같음. 처리량 유지 |
 
 정확한 숫자와 원인을 좁혀 간 실험은 [p99 지연 분석](../benchmarks/p99-analysis.md)에 있습니다. 2단계에서 p99가 높았던 정확한 커널 내부 이유는 확인하지 못했습니다.
 
