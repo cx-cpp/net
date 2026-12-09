@@ -10,7 +10,7 @@ itda를 다른 라이브러리와 비교하는 서버, 부하 생성기, 측정 
 | `CMakeLists.txt` | C++ 서버 5개 빌드 (itda는 `add_subdirectory(..)`로 가져옴). Boost와 Drogon이 필요 |
 | `cpp/itda_http.cpp`, `cpp/itda_echo.cpp` | itda 서버. 예제와 같은 구조에 포트를 `argv[1]`로 받음 |
 | `cpp/beast_http.cpp` | Boost.Beast 코루틴 HTTP 서버 |
-| `threads.py` | 멀티스레드 비교(HTTP와 TCP echo). 서버를 스레드 1~3개(echo는 1~2개)로 돌려 `docs/benchmarks/threads.md`를 생성. `run.py`의 부하 스크립트와 측정 함수를 가져다 씀. 종류마다 부하 생성기 vCPU가 다름(HTTP 3~5, echo 2~5) |
+| `threads.py` | 멀티스레드 비교(HTTP와 TCP echo). 서버를 스레드 1–3개(echo는 1–2개)로 돌려 `docs/benchmarks/threads.md`를 생성. `run.py`의 부하 스크립트와 측정 함수를 가져다 씀. 종류마다 부하 생성기 vCPU가 다름(HTTP 3–5, echo 2–5) |
 | `cpp/itda_echo_mt.cpp`, `cpp/asio_echo_mt.cpp` | 멀티스레드 echo 서버. 인자와 구조는 `itda_http_mt.cpp`, `beast_http_mt.cpp`와 같음 |
 | `rust/src/bin/hyper_http.rs`, `tokio_echo.rs` | 선택 인자 `<포트> [스레드]`. 1(기본)이면 `current_thread` 런타임, 더 크면 `worker_threads(N)`인 멀티스레드 런타임 |
 | `cpp/itda_http_mt.cpp` | itda HTTP 서버, `argv`가 `<포트> <스레드>`. `http::run({.threads = N})` |
