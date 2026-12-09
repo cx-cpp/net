@@ -10,8 +10,11 @@ itda를 다른 라이브러리와 비교하는 서버, 부하 생성기, 측정 
 | `CMakeLists.txt` | C++ 서버 5개 빌드 (itda는 `add_subdirectory(..)`로 가져옴). Boost와 Drogon이 필요 |
 | `cpp/itda_http.cpp`, `cpp/itda_echo.cpp` | itda 서버. 예제와 같은 구조에 포트를 `argv[1]`로 받음 |
 | `cpp/beast_http.cpp` | Boost.Beast 코루틴 HTTP 서버 |
+| `threads.py` | 멀티스레드 비교. 서버를 스레드 1~3개로 돌려 `docs/benchmarks/threads.md`를 생성. `run.py`의 부하 스크립트와 측정 함수를 가져다 씀 |
+| `cpp/itda_http_mt.cpp` | itda HTTP 서버, `argv`가 `<포트> <스레드>`. `http::run({.threads = N})` |
+| `cpp/beast_http_mt.cpp` | Beast HTTP 서버, `argv`가 `<포트> <스레드> shared\|reuseport`. `shared`는 `io_context` 하나를 N스레드가 실행, `reuseport`는 스레드마다 `io_context`와 `SO_REUSEPORT` 리스너 |
 | `cpp/asio_echo.cpp` | Boost.Asio 코루틴 echo 서버 |
-| `cpp/drogon_http.cpp` | Drogon HTTP 서버 |
+| `cpp/drogon_http.cpp` | Drogon HTTP 서버. 선택 인자 `<포트> [스레드]`(기본 1) |
 | `go/http/main.go`, `go/echo/main.go` | Go 표준 라이브러리(`net/http`, `net`) 서버 |
 | `go/load/main.go` | echo 부하 생성기 (closed-loop). 결과를 JSON 한 줄로 출력 |
 | `rust/src/bin/hyper_http.rs`, `rust/src/bin/tokio_echo.rs` | hyper HTTP 서버, tokio echo 서버 |

@@ -4,6 +4,7 @@
 - [p99 지연 분석](p99-analysis.md)
 - [TLS 리팩터링 전후 비교](tls-refactor-check.md)
 - [결과](results.md): 비교 대상, 측정 방법, 환경과 버전, 수치 (`bench/run.py`가 생성)
+- [멀티스레드 HTTP 비교](threads.md): 스레드 1~3개로 itda, Boost.Beast(두 가지 구조), Drogon, Go를 비교 (`bench/threads.py`가 생성)
 - `raw/`: 회차별 원본 수치(JSON)
 - [벤치마크 코드 설명](../files/bench.md)
 - [지표와 함정](../learn/08-benchmarking.md)
@@ -15,6 +16,8 @@ Ubuntu 24.04에서 확인했습니다. vCPU 5개 이상이 필요합니다.
 ```sh
 sudo apt-get install -y g++ cmake ninja-build libboost-dev libboost-system-dev golang-go cargo wrk libdrogon-dev libjsoncpp-dev uuid-dev zlib1g-dev libssl-dev libc-ares-dev libbrotli-dev libyaml-cpp-dev libpq-dev libsqlite3-dev libmariadb-dev libhiredis-dev
 python3 libs/itda/bench/run.py
+# 스레드 1~3개 비교 (약 10분, vCPU 6개 필요: 서버 0~2, 부하 생성기 3~5)
+python3 libs/itda/bench/threads.py
 # 중단되면 원본 JSON을 지정해 이어서 실행
 python3 libs/itda/bench/run.py --resume libs/itda/docs/benchmarks/raw/<파일>.json
 # 원본 JSON에서 결과 문서만 다시 생성
