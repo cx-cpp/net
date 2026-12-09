@@ -51,7 +51,7 @@ LLVM 기반에 들여쓰기 4, 열 제한 120, 그리고 **한 줄에 쓸 수 �
 
 **확인한 것:** 4가지 조합을 로컬에서 같은 명령(`-DITDA_TLS=ON`, 빌드 종류 지정 없음)으로 IEUM 구조로 옮긴 뒤에 다시 모두 돌려 전부 통과했습니다. 컴파일러는 GCC 13.3과 clang 18.1.3입니다 (로컬에 clang이 없어서 Ubuntu 저장소의 `clang-18`과 `libclang-rt-18-dev` 패키지를 풀어서 썼습니다). 경고도 없었습니다.
 
-**아직 확인하지 못한 것:** 이 워크플로 파일 자체는 GitHub에서 한 번도 실행하지 않았습니다. 러너에 설치된 clang 버전은 다를 수 있습니다.
+**실행 결과:** GitHub Actions에서 두 번 실행했고(`main`의 `eab2621`, 브랜치 `claude-20261210`의 `11c68c0`) 모두 성공으로 끝났습니다. 러너의 컴파일러 버전은 이 문서에 기록하지 않았습니다.
 
 **clang과 sanitizer의 충돌 (고친 것):** clang으로 `IEUM_SANITIZE=ON`을 켜면 `itda_http_tests`의 fd 고갈 시험(`test_accept_recovers_from_fd_exhaustion`)이 `member call ... does not point to an object of type 'std::system_error'`(`invalid vptr`)로 실패했습니다. 코드 결함이 아니라 도구 문제였습니다. UBSan의 `vptr` 검사는 객체를 읽을 수 있는지 확인하려고 내부에서 `pipe()`를 여는데, 그 시험은 일부러 fd를 거의 다 써서 `pipe()`가 실패하고 정상 객체도 잘못된 것으로 보고합니다. 구분한 방법은 아래와 같습니다. 그래서 `CMakeLists.txt`는 clang일 때만 `-fno-sanitize=vptr`을 추가합니다. GCC는 이 문제가 없어 vptr 검사를 그대로 둡니다.
 
