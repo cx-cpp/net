@@ -1,6 +1,6 @@
 # 멀티스레드 비교
 
-측정 시각: 2026-12-10T04:15:54+09:00 · 원본: [raw/threads-20261210-041554.json](raw/threads-20261210-041554.json) · 이 문서는 `bench/threads.py`가 생성합니다.
+측정 시각: 2026-12-10T05:09:02+09:00 · 원본: [raw/threads-20261210-050902.json](raw/threads-20261210-050902.json) · 이 문서는 `bench/threads.py`가 생성합니다.
 
 서버는 `taskset`으로 vCPU 0..N-1에 고정하고(N은 스레드 수), 부하 생성기는 다른 vCPU에서 실행합니다(HTTP는 vCPU 3-5에서 `wrk -t3`, echo는 vCPU 2-5에서 `bench/go/load`로 64바이트 왕복. echo의 부하 생성기가 CPU를 더 써서 서버를 2스레드까지만 잼). 연결 96개, 서버마다 3회 측정해 중앙값(최소–최대)을 적었습니다. 측정 10초, 준비 2초.
 
@@ -24,7 +24,7 @@ p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위
 | hyper | 1.5.2 |
 | tokio | 1.38.2 |
 | wrk | 4.1.0-4build2 |
-| itda 소스 해시 (include, src) | 63433122f678 |
+| itda 소스 해시 (include, src) | 9cc04c64814b |
 
 # HTTP/1.1
 
@@ -32,47 +32,47 @@ p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위
 
 | 서버 | 1스레드 | 2스레드 | 3스레드 | 1스레드 대비 3스레드 |
 |---|---|---|---|---|
-| itda | 116,737 (115,342–117,672) | 220,553 (216,115–220,833) | 259,845 (254,051–262,346) | 2.23배 |
-| Boost.Beast, one io_context shared | 71,112 (68,129–73,002) | 108,899 (108,348–109,905) | 131,355 (130,814–131,920) | 1.85배 |
-| Boost.Beast, io_context per thread + SO_REUSEPORT | 67,647 (62,427–73,005) | 130,462 (126,797–131,566) | 170,743 (169,299–173,617) | 2.52배 |
-| Drogon | 90,472 (90,260–95,527) | 174,465 (169,339–176,284) | 229,731 (229,638–231,992) | 2.54배 |
-| Go net/http | 45,183 (45,039–45,927) | 79,112 (76,935–80,871) | 105,259 (104,368–106,205) | 2.33배 |
-| Rust hyper | 110,438 (107,079–112,149) | 178,810 (175,150–183,322) | 249,461 (245,115–251,461) | 2.26배 |
+| itda | 120,473 (115,438–121,374) | 230,943 (222,982–249,877) | 260,992 (258,391–261,010) | 2.17배 |
+| Boost.Beast, one io_context shared | 71,097 (67,416–74,933) | 108,892 (107,830–114,033) | 131,166 (128,640–131,473) | 1.84배 |
+| Boost.Beast, io_context per thread + SO_REUSEPORT | 67,923 (66,113–70,876) | 129,356 (126,912–133,098) | 167,142 (166,497–173,122) | 2.46배 |
+| Drogon | 89,378 (89,241–93,945) | 167,433 (152,458–174,215) | 230,972 (229,760–233,108) | 2.58배 |
+| Go net/http | 45,514 (44,710–46,360) | 80,316 (71,698–80,610) | 104,347 (103,420–105,953) | 2.29배 |
+| Rust hyper | 111,373 (108,002–111,618) | 184,493 (177,809–185,617) | 243,240 (228,604–249,863) | 2.18배 |
 
-부하 생성기 CPU가 최대의 90% 이상이라 한계에 가까운 칸 (이 칸의 서버 처리량은 서버 한계가 아니라 하한입니다): itda 2스레드 (273%), itda 3스레드 (298%), Drogon 3스레드 (284%), Rust hyper 3스레드 (294%)
+부하 생성기 CPU가 최대의 90% 이상이라 한계에 가까운 칸 (이 칸의 서버 처리량은 서버 한계가 아니라 하한입니다): itda 2스레드 (281%), itda 3스레드 (297%), Drogon 3스레드 (286%), Rust hyper 3스레드 (293%)
 
 ## p99 지연 (ms)
 
 | 서버 | 1스레드 | 2스레드 | 3스레드 |
 |---|---|---|---|
-| itda | 1.03 | 0.63 | 0.50 |
-| Boost.Beast, one io_context shared | 1.55 | 1.14 | 1.03 |
-| Boost.Beast, io_context per thread + SO_REUSEPORT | 1.65 | 1.18 | 1.02 |
-| Drogon | 1.98 | 1.16 | 1.24 |
-| Go net/http | 4.38 | 3.42 | 3.46 |
-| Rust hyper | 1.00 | 0.87 | 0.77 |
+| itda | 0.94 | 0.62 | 1.07 |
+| Boost.Beast, one io_context shared | 1.57 | 1.15 | 1.08 |
+| Boost.Beast, io_context per thread + SO_REUSEPORT | 1.69 | 1.15 | 1.51 |
+| Drogon | 2.05 | 1.20 | 1.32 |
+| Go net/http | 4.37 | 3.38 | 3.68 |
+| Rust hyper | 1.03 | 0.82 | 0.97 |
 
 ## 서버 CPU 사용률 (%, 100이 코어 1개)
 
 | 서버 | 1스레드 | 2스레드 | 3스레드 |
 |---|---|---|---|
-| itda | 100 | 200 | 277 |
+| itda | 100 | 200 | 273 |
 | Boost.Beast, one io_context shared | 100 | 199 | 298 |
-| Boost.Beast, io_context per thread + SO_REUSEPORT | 100 | 200 | 300 |
+| Boost.Beast, io_context per thread + SO_REUSEPORT | 100 | 200 | 299 |
 | Drogon | 100 | 200 | 298 |
-| Go net/http | 100 | 199 | 292 |
-| Rust hyper | 100 | 198 | 287 |
+| Go net/http | 100 | 198 | 291 |
+| Rust hyper | 100 | 197 | 287 |
 
 ## 부하 생성기 CPU 사용률 (%, vCPU 3-5, 최대 300)
 
 | 서버 | 1스레드 | 2스레드 | 3스레드 |
 |---|---|---|---|
-| itda | 147 | 273 | 298 |
-| Boost.Beast, one io_context shared | 86 | 132 | 168 |
-| Boost.Beast, io_context per thread + SO_REUSEPORT | 88 | 159 | 228 |
-| Drogon | 109 | 209 | 284 |
-| Go net/http | 72 | 124 | 167 |
-| Rust hyper | 130 | 233 | 294 |
+| itda | 153 | 281 | 297 |
+| Boost.Beast, one io_context shared | 92 | 132 | 166 |
+| Boost.Beast, io_context per thread + SO_REUSEPORT | 89 | 156 | 227 |
+| Drogon | 110 | 203 | 286 |
+| Go net/http | 72 | 127 | 166 |
+| Rust hyper | 135 | 239 | 293 |
 
 ## 최대 메모리 (MiB)
 
@@ -82,8 +82,8 @@ p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위
 | Boost.Beast, one io_context shared | 4.7 | 4.9 | 5.0 |
 | Boost.Beast, io_context per thread + SO_REUSEPORT | 4.7 | 4.8 | 4.8 |
 | Drogon | 12.9 | 13.0 | 13.1 |
-| Go net/http | 12.2 | 12.6 | 13.6 |
-| Rust hyper | 4.1 | 4.5 | 4.8 |
+| Go net/http | 12.2 | 12.7 | 13.6 |
+| Rust hyper | 3.9 | 4.4 | 4.7 |
 
 # TCP echo
 
@@ -91,11 +91,11 @@ p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위
 
 | 서버 | 1스레드 | 2스레드 | 1스레드 대비 2스레드 |
 |---|---|---|---|
-| itda | 137,164 (134,181–140,002) | 271,596 (269,300–273,263) | 1.98배 |
-| Boost.Asio, one io_context shared | 127,895 (125,473–128,663) | 217,756 (216,021–221,092) | 1.70배 |
-| Boost.Asio, io_context per thread + SO_REUSEPORT | 123,860 (123,853–125,372) | 247,353 (244,648–253,131) | 2.00배 |
-| Go net | 100,810 (99,433–102,673) | 204,539 (201,402–205,977) | 2.03배 |
-| Rust tokio | 137,408 (135,940–140,361) | 260,043 (256,667–262,943) | 1.89배 |
+| itda | 140,795 (140,551–143,563) | 275,300 (273,415–275,327) | 1.96배 |
+| Boost.Asio, one io_context shared | 127,123 (123,247–128,037) | 215,271 (212,239–218,224) | 1.69배 |
+| Boost.Asio, io_context per thread + SO_REUSEPORT | 120,685 (116,894–124,223) | 246,097 (245,876–248,216) | 2.04배 |
+| Go net | 101,119 (98,923–102,473) | 199,414 (198,407–203,742) | 1.97배 |
+| Rust tokio | 138,869 (135,806–141,667) | 260,314 (256,118–260,797) | 1.87배 |
 
 부하 생성기 CPU가 최대의 90% 이상이라 한계에 가까운 칸 (이 칸의 서버 처리량은 서버 한계가 아니라 하한입니다): 없음
 
@@ -103,30 +103,30 @@ p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위
 
 | 서버 | 1스레드 | 2스레드 |
 |---|---|---|
-| itda | 0.84 | 0.64 |
-| Boost.Asio, one io_context shared | 0.86 | 0.75 |
-| Boost.Asio, io_context per thread + SO_REUSEPORT | 0.94 | 0.80 |
-| Go net | 1.91 | 1.25 |
-| Rust tokio | 0.81 | 0.71 |
+| itda | 0.81 | 0.60 |
+| Boost.Asio, one io_context shared | 0.94 | 0.80 |
+| Boost.Asio, io_context per thread + SO_REUSEPORT | 1.02 | 0.79 |
+| Go net | 1.92 | 1.28 |
+| Rust tokio | 0.77 | 0.71 |
 
 ## 서버 CPU 사용률 (%, 100이 코어 1개)
 
 | 서버 | 1스레드 | 2스레드 |
 |---|---|---|
 | itda | 99 | 196 |
-| Boost.Asio, one io_context shared | 99 | 196 |
+| Boost.Asio, one io_context shared | 99 | 195 |
 | Boost.Asio, io_context per thread + SO_REUSEPORT | 99 | 196 |
-| Go net | 99 | 194 |
+| Go net | 99 | 195 |
 | Rust tokio | 99 | 192 |
 
 ## 부하 생성기 CPU 사용률 (%, vCPU 2-5, 최대 400)
 
 | 서버 | 1스레드 | 2스레드 |
 |---|---|---|
-| itda | 225 | 311 |
-| Boost.Asio, one io_context shared | 215 | 278 |
-| Boost.Asio, io_context per thread + SO_REUSEPORT | 212 | 295 |
-| Go net | 170 | 271 |
+| itda | 231 | 314 |
+| Boost.Asio, one io_context shared | 217 | 275 |
+| Boost.Asio, io_context per thread + SO_REUSEPORT | 210 | 295 |
+| Go net | 173 | 270 |
 | Rust tokio | 228 | 304 |
 
 ## 최대 메모리 (MiB)
