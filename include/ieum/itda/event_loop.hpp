@@ -53,6 +53,11 @@ public:
         void await_resume() const noexcept {}
     };
 
+    using Sleepers = std::multimap<Deadline, std::coroutine_handle<>>;
+    // A timer that can be taken back: resumes h at the deadline unless cancel_wake() is called before that.
+    Sleepers::iterator wake_at(Deadline deadline, std::coroutine_handle<> h) { return sleepers_.emplace(deadline, h); }
+    void cancel_wake(Sleepers::iterator timer) noexcept { sleepers_.erase(timer); }
+
     // What one connection has done since the loop last polled. After turn_limit operations it must let the others run.
     struct Budget {
         std::uint64_t poll = 0;
@@ -123,7 +128,7 @@ private:
     std::atomic<bool> stopped_{false};
     std::unordered_map<int, Watch> watches_;
     Timers timers_;
-    std::multimap<Deadline, std::coroutine_handle<>> sleepers_;
+    Sleepers sleepers_;
     std::size_t pending_ = 0;
     std::vector<std::coroutine_handle<>> yielded_; // resumed after the next poll
     std::uint64_t polls_ = 0;

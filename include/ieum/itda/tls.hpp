@@ -37,6 +37,7 @@ public:
     Task<> handshake(Deadline deadline = no_deadline); // throws std::system_error on failure or timeout
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
+    void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
 
 private:
     Task<bool> next(int result, const char *what, Deadline deadline); // waits for the socket and returns true to retry, false on a clean close

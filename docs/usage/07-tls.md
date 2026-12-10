@@ -71,6 +71,7 @@ Async<> serve_tls(EventLoop &, TcpListener &, TlsContext &, Handler, Timeouts = 
 - `context`는 루프가 실행되는 동안 살아 있어야 합니다.
 - `Timeouts::handshake`가 핸드셰이크를 제한합니다. 기본값은 10초입니다.
 - 핸드셰이크 중인 연결도 `max_connections`에 포함합니다.
+- [핸들러 실행 시간 제한](04-http-server.md#핸들러-실행-시간-제한)은 HTTPS에도 같게 적용합니다.
 
 ## `TlsStream`
 
@@ -90,6 +91,7 @@ itda::Async<> session(itda::TcpStream tcp, itda::TlsContext &context) {
 | `handshake(마감)` | 먼저 호출해야 합니다. |
 | `read_some(버퍼, 마감)` | 0은 상대가 닫음 |
 | `write_all(데이터, 마감)` | 전부 전송 |
+| `close()` | 정상 상태면 `close_notify`를 보내고 소켓을 닫음 |
 
 `TlsStream`은 이동하거나 복사할 수 없습니다. 정상 상태에서 소멸하면 `close_notify`를 보냅니다.
 
