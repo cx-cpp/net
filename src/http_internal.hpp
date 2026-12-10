@@ -104,6 +104,8 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         const bool http11 = head.request.minor_version == 1;
         Response response;
         try { response = co_await handler(std::move(head.request)); }
+        catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
+        catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
         if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
         if (response.body_stream) {

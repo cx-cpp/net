@@ -119,6 +119,23 @@ std::size_t default_max_connections() noexcept {
 }
 } // namespace detail
 
+Json Request::json() const {
+    try { return Json::parse(body); }
+    catch (const std::invalid_argument &e) { throw BadRequest(e.what()); }
+}
+
+namespace {
+std::int64_t whole_number(std::string_view name, const std::string &text) {
+    std::int64_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (text.empty() || error != std::errc{} || end != text.data() + text.size()) throw BadRequest("itda: '" + std::string(name) + "' is not a whole number");
+    return value;
+}
+} // namespace
+
+std::int64_t Request::param_int(std::string_view name) const { return whole_number(name, param(name)); }
+std::int64_t Request::query_int(std::string_view name, std::int64_t fallback) const { return has_query(name) ? whole_number(name, query(name)) : fallback; }
+
 std::optional<std::string_view> Request::header_view(std::string_view name) const noexcept {
     for (const auto &h : headers) if (iequals(h.name, name)) return h.value;
     return std::nullopt;

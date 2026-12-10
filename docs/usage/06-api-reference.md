@@ -56,6 +56,7 @@
 | `Response` | `status`(기본 200), `headers`, `body`. `header(name, 기본값)`. `stream(타입, 함수)`, `file(경로)`([4장](04-http-server.md)). 정적 헬퍼 `text(body, status=200)`, `html(body, status=200)`, `json(body, status=200)`, `redirect(location, status=302)` |
 | `Router::files(접두사, 폴더)` | 폴더의 파일을 `GET`, `HEAD`로 서빙. 폴더 밖 경로는 404 |
 | `router.get(경로, 함수, 값...)`, `run(포트, 함수, 값...)` | 값을 저장해 두고 `함수(request, 값...)`으로 호출 ([4장](04-http-server.md)) |
+| `Error(상태, 메시지)`, `BadRequest` | 핸들러에서 던지면 해당 상태, 400. `Request::param_int`, `query_int`, `itda::attempt`는 [4장](04-http-server.md) |
 | `Router` | `get`, `post`, `put`, `patch`, `del`(`pattern`, 핸들러)로 경로를 등록(체인 가능). 객체 자체를 `run`에 넘기거나 `router(std::move(request))`로 호출. 패턴이 `/`로 시작하지 않으면 `std::invalid_argument` |
 | `Handler` | `std::function<Task<Response>(Request &&)>`. 핸들러는 `Request`를 값이나 `const Request &`로 받아도 됨 |
 | `url_decode(text, plus_as_space = false)` | `%XX` 디코딩. 잘못된 표기는 그대로 둠 |

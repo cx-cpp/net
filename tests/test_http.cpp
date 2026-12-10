@@ -518,6 +518,40 @@ Task<> check_bound_arguments() {
     CHECK(bumped.body == "4" && *counter == 4);
 }
 
+http::Response no_arguments() { return http::Response::text("none"); }
+http::Response only_state(std::string state) { return http::Response::text(state); }
+http::Response show(http::Request request) {
+    if (request.param_int("id") == 7) throw http::Error(404, "no such item");
+    return http::Response::text(std::to_string(request.param_int("id") + request.query_int("add", 1)));
+}
+http::Response parse_body(http::Request request) { return http::Response::json(request.json()); }
+
+void test_helpers() {
+    CHECK(ieum::itda::attempt([] { return 5; }) == 5);
+    CHECK(!ieum::itda::attempt([] { return std::stoi("x"); }));
+    CHECK(ieum::itda::attempt([] {}) && !ieum::itda::attempt([] { throw std::runtime_error("no"); }));
+
+    http::Router router;
+    router.get("/none", no_arguments).get("/state", only_state, std::string("kept")).get("/items/:id", show).post("/json", parse_body);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        const auto ask = [port](const std::string &line) { return exchange(port, line + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 100); };
+        CHECK(ask("GET /none").ends_with("none") && ask("GET /state").ends_with("kept"));
+        CHECK(ask("GET /items/41").ends_with("42") && ask("GET /items/41?add=-1").ends_with("40"));
+        for (const char *line : {"GET /items/abc", "GET /items/1x", "GET /items/99999999999999999999", "GET /items/1?add=", "GET /items/1?add=z"})
+            CHECK(ask(std::string(line)).starts_with("HTTP/1.1 400"));
+        const auto missing = ask("GET /items/7");
+        CHECK(missing.starts_with("HTTP/1.1 404") && missing.ends_with(R"({"error":"no such item"})"));
+        const auto two = exchange(port, "POST /json HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\noopsGET /none HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 100);
+        CHECK(two.starts_with("HTTP/1.1 400") && two.ends_with("none")); // the connection survives a bad body
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 void test_router() {
     http::Router router;
     router.get("/", [](const http::Request &) { return http::Response::text("root"); })
@@ -673,6 +707,7 @@ int main() {
     test_parser();
     test_response_helpers();
     test_router();
+    test_helpers();
     ieum::itda::block_on(check_bound_arguments());
     test_block_on();
     test_threads();
