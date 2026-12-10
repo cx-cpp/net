@@ -4,10 +4,14 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace ieum::itda {
 
@@ -40,6 +44,15 @@ public:
         void await_resume() const noexcept {}
     };
 
+    // Resumed by a call from any thread; see suspend_until().
+    struct ExternalAwaiter {
+        EventLoop &loop;
+        std::function<void(std::function<void()>)> start;
+        bool await_ready() const noexcept { return false; }
+        void await_suspend(std::coroutine_handle<> h);
+        void await_resume() const noexcept {}
+    };
+
     EventLoop();
     ~EventLoop();
     EventLoop(const EventLoop &) = delete;
@@ -58,6 +71,11 @@ public:
     void forget(int fd) noexcept; // call before closing a watched fd
 
 private:
+    struct Inbox { // outlives the loop, so a late completion from another thread is dropped safely
+        std::mutex mutex;
+        std::vector<std::coroutine_handle<>> ready;
+        int wake_fd = -1; // -1 once the loop is gone
+    };
     struct Detached;
     using Timers = std::multimap<Deadline, IoAwaiter *>;
     struct Slot {
@@ -87,11 +105,16 @@ private:
     Timers timers_;
     std::multimap<Deadline, std::coroutine_handle<>> sleepers_;
     std::size_t pending_ = 0;
+    std::shared_ptr<Inbox> inbox_;
     std::unordered_set<void *> roots_;
 };
 
 // Waits without blocking other tasks, on the loop running this thread: co_await ieum::itda::sleep_for(200ms).
 inline EventLoop::SleepAwaiter sleep_for(std::chrono::milliseconds duration) { return EventLoop::current().sleep_for(duration); }
+
+// Suspends the coroutine, calls start(done) and resumes it on this loop once done() is called, from any thread.
+// done must be called exactly once; the loop keeps running until then.
+inline EventLoop::ExternalAwaiter suspend_until(std::function<void(std::function<void()>)> start) { return {EventLoop::current(), std::move(start)}; }
 
 namespace detail {
 template <class T> Task<> block_on_task(Task<T> task, EventLoop &loop, std::optional<T> &value, std::exception_ptr &error) {
