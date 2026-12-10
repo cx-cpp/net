@@ -22,13 +22,19 @@
 | `run()` | 이벤트 처리. `stop()` 호출 또는 대기 중인 일이 없으면 반환. 다시 호출 가능 |
 | `stop()` | 종료 요청. **다른 스레드와 시그널 핸들러에서 호출 가능한 유일한 함수** |
 | `sleep_for(std::chrono::milliseconds)` | `co_await`용. fd 없이 대기 |
-| `suspend_until(start)` | `start(done)`을 호출하고 멈춥니다. 어느 스레드에서든 `done()`을 정확히 한 번 호출하면 원래 루프에서 이어 실행합니다. 스레드 풀 연결은 [dure](../../../dure/README.md) |
+| `suspend_until(start)` | `start(done)`을 호출하고 멈춥니다. 어느 스레드에서든 `done()`을 정확히 한 번 호출하면 원래 루프에서 이어 실행합니다. 스레드 풀 연결은 아래 `offload` |
 | `readable(int fd, Deadline = no_deadline)` | `co_await`하면 읽기 준비 시 `true`, 마감이 지나면 `false` |
 | `writable(int fd, Deadline = no_deadline)` | 쓰기 준비 시 `true`, 마감이 지나면 `false` |
 | `forget(int fd)` | 직접 관리하는 fd를 닫기 전에 감시 해제 |
 | `static EventLoop &current()` | 이 스레드에서 도는(또는 `spawn` 중인) 루프. 없으면 `std::logic_error` |
 | `itda::sleep_for(std::chrono::milliseconds)` | 현재 루프에서 `co_await`용 대기 |
 | `T itda::block_on(Task<T>)` | 새 루프에서 작업이 끝날 때까지 돌리고 결과를 돌려줌. 예외는 다시 던짐 |
+
+## `ieum/itda/offload.hpp` (dure 필요)
+
+| 이름 | 설명 |
+|---|---|
+| `co_await offload(pool, work)` | `work`를 [dure](../../../dure/README.md) 풀에서 실행하고 결과를 받습니다. `work`의 예외는 다시 던집니다. |
 
 ## `ieum/itda/tcp.hpp`
 
