@@ -272,6 +272,23 @@ int main() {
 
 `run`과 `Router`는 핸들러를 서버가 도는 동안 보관하므로 일반 람다는 안전합니다. 다만 **코루틴 자체를 람다로 쓸 때**(`[&](...) -> Task<Response> { co_await ...; }`)는 캡처가 있으면 피하세요. 캡처는 코루틴 프레임이 아니라 람다 객체에 있어서 위험합니다. 캡처가 없는 코루틴 람다나, 일반 코루틴 함수를 부르는 얇은 람다가 안전합니다.
 
+### 상태 넘기기: 뒤에 값을 적기
+
+함수 뒤에 적은 값은 요청 다음의 인자로 전달됩니다. 람다와 캡처가 필요 없습니다.
+
+```cpp
+Response list_todos(Request, std::shared_ptr<App> app);
+itda::Task<Response> add_todo(Request request, std::shared_ptr<App> app);
+
+router.get("/todos", list_todos, app)
+      .post("/todos", add_todo, app);
+http::run(8080, hello, app);          // run도 같습니다
+```
+
+- 값은 등록할 때 한 번 저장합니다. 값으로 받는 매개변수에는 요청마다 복사합니다. 여러 요청이 같은 데이터를 바꾸려면 `std::shared_ptr`을 넘깁니다.
+- 함수는 `handler(Request, 값...)` 형태여야 합니다. `EventLoop &`를 받는 형태와는 함께 쓸 수 없습니다.
+- 코루틴은 값을 값 매개변수로 받으면 안전합니다.
+
 ## 본문 읽기
 
 - `Content-Length`가 있으면 그 크기만큼, `Transfer-Encoding: chunked`면 chunk를 이어 붙여 `request.body`에 담아서 핸들러를 부릅니다. 핸들러는 둘을 구분할 필요가 없습니다.

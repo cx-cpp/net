@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <netinet/in.h>
 #include <csignal>
 #include <random>
@@ -499,6 +500,24 @@ void test_response_helpers() {
     CHECK(parsed.request.header("x-a") == "1" && parsed.request.header("none", "d") == "d" && parsed.request.has_header("HOST") && !parsed.request.has_header("y"));
 }
 
+http::Response greet(http::Request request, std::string greeting) { return http::Response::text(greeting + " " + request.param("name")); }
+Task<http::Response> bump(http::Request, std::shared_ptr<int> counter, int step) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    co_return http::Response::text(std::to_string(*counter += step));
+}
+Task<> check_bound_arguments() {
+    auto counter = std::make_shared<int>(0);
+    http::Router router;
+    router.get("/greet/:name", greet, std::string("hello")).post("/bump", bump, counter, 2);
+    for (int i = 0; i < 2; ++i) { // the stored arguments survive each call
+        const auto greeting = co_await router(make_request("GET", "/greet/amy"));
+        CHECK(greeting.body == "hello amy");
+    }
+    co_await router(make_request("POST", "/bump"));
+    const auto bumped = co_await router(make_request("POST", "/bump"));
+    CHECK(bumped.body == "4" && *counter == 4);
+}
+
 void test_router() {
     http::Router router;
     router.get("/", [](const http::Request &) { return http::Response::text("root"); })
@@ -654,6 +673,7 @@ int main() {
     test_parser();
     test_response_helpers();
     test_router();
+    ieum::itda::block_on(check_bound_arguments());
     test_block_on();
     test_threads();
     test_client();

@@ -170,18 +170,28 @@ template <class F> Handler adapt(F f) {
     if constexpr (std::is_same_v<std::invoke_result_t<decltype(call) &, Request>, Task<Response>>) return call;
     else return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
 }
+
+// handler(request, args...) as a one-argument handler. The args are stored once and copied into by-value parameters per request.
+template <class F, class... Args> auto bind(F f, Args... args) {
+    if constexpr (sizeof...(Args) == 0) return f;
+    else {
+        static_assert(std::is_invocable_v<const F &, Request, const Args &...>, "itda: the handler must be callable as handler(Request, args...)");
+        return [f = std::move(f), ... args = std::move(args)](Request request) { return f(std::move(request), args...); };
+    }
+}
 } // namespace detail
 
 // Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each).
 // A path that matches only under another method gets 405 with Allow; no match gets 404. HEAD uses the GET route.
 // Handlers take the same shapes as for run(), and a Router can be passed to run() itself.
+// Extra arguments are handed to the handler after the request: router.get("/todos", list_todos, app) calls list_todos(request, app).
 class Router {
 public:
-    template <class F> Router &get(std::string pattern, F handler) { return add("GET", std::move(pattern), detail::adapt(std::move(handler))); }
-    template <class F> Router &post(std::string pattern, F handler) { return add("POST", std::move(pattern), detail::adapt(std::move(handler))); }
-    template <class F> Router &put(std::string pattern, F handler) { return add("PUT", std::move(pattern), detail::adapt(std::move(handler))); }
-    template <class F> Router &patch(std::string pattern, F handler) { return add("PATCH", std::move(pattern), detail::adapt(std::move(handler))); }
-    template <class F> Router &del(std::string pattern, F handler) { return add("DELETE", std::move(pattern), detail::adapt(std::move(handler))); }
+    template <class F, class... Args> Router &get(std::string pattern, F handler, Args... args) { return add("GET", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    template <class F, class... Args> Router &post(std::string pattern, F handler, Args... args) { return add("POST", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    template <class F, class... Args> Router &put(std::string pattern, F handler, Args... args) { return add("PUT", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    template <class F, class... Args> Router &patch(std::string pattern, F handler, Args... args) { return add("PATCH", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    template <class F, class... Args> Router &del(std::string pattern, F handler, Args... args) { return add("DELETE", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
     Router &files(std::string prefix, const std::string &directory);
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
@@ -194,7 +204,7 @@ private:
     std::vector<Mount> mounts_;
 };
 
-template <class F> void run(const Options &options, F handler) { detail::run_impl(options, detail::adapt(std::move(handler))); }
-template <class F> void run(std::uint16_t port, F handler) { run(Options{.port = port}, std::move(handler)); }
+template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+template <class F, class... Args> void run(std::uint16_t port, F handler, Args... args) { run(Options{.port = port}, std::move(handler), std::move(args)...); }
 
 } // namespace ieum::itda::http
