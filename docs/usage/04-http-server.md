@@ -109,7 +109,7 @@ auto type = request.header("content-type");    // 없으면 ""
 ```
 
 - 핸들러 밖으로 가져가야 하는 값은 위의 `std::string` 함수로 읽으세요. `Request`를 값으로 받았다면 핸들러 안에서는 코루틴이 `co_await`로 멈춘 뒤에도 안전하게 쓸 수 있습니다.
-- 본문이 JSON이면 `request.json()`이 `Json`을 돌려줍니다 ([9장](09-json.md)). 잘못된 JSON이면 `std::invalid_argument`를 던지므로 핸들러가 잡지 않으면 500입니다.
+- 본문이 JSON이면 `request.json()`이 `Json`을 돌려줍니다 ([9장](09-json.md)). 잘못된 JSON이면 서버가 400으로 응답합니다.
 - `Request`를 값 대신 `const Request &`로 받아도 됩니다. 서버가 핸들러 작업이 끝날 때까지 요청을 들고 있으므로 `co_await` 뒤에도 안전하고, 이동조차 하지 않아 가장 가볍습니다. 다만 요청을 다른 곳(다른 작업이나 저장소)으로 넘길 계획이면 값으로 받아 소유하세요.
 - 퍼센트 디코딩이 필요한 다른 문자열은 `http::url_decode(text, plus_as_space = false)`를 쓰세요. 잘못된 `%` 표기는 그대로 둡니다.
 
@@ -288,6 +288,26 @@ http::run(8080, hello, app);          // run도 같습니다
 - 값은 등록할 때 한 번 저장합니다. 값으로 받는 매개변수에는 요청마다 복사합니다. 여러 요청이 같은 데이터를 바꾸려면 `std::shared_ptr`을 넘깁니다.
 - 함수는 `handler(Request, 값...)` 형태여야 합니다. `EventLoop &`를 받는 형태와는 함께 쓸 수 없습니다.
 - 코루틴은 값을 값 매개변수로 받으면 안전합니다.
+
+### 오류 응답: `try`/`catch` 없이
+
+| 코드 | 결과 |
+|---|---|
+| `throw http::Error(404, "no such todo");` | 404와 `{"error":"no such todo"}` |
+| 잘못된 본문에 `request.json()` | 400 |
+| `request.param_int("id")`가 정수가 아님 | 400 |
+| `request.query_int("page", 1)`가 있는데 정수가 아님 (없으면 1) | 400 |
+
+위의 경우에는 연결을 유지합니다. 그 밖의 예외는 500이고 연결을 닫습니다.
+
+그 밖의 코드에서 실패를 값으로 받으려면 `itda::attempt`를 사용합니다. 예외가 나면 `std::nullopt`를 반환합니다(반환값이 없는 함수는 `false`). `co_await`는 안에서 쓸 수 없습니다.
+
+```cpp
+const auto number = itda::attempt([&] { return std::stod(text); });
+if (!number) throw http::Error(400, "not a number");
+```
+
+요청을 쓰지 않는 함수는 인자를 생략합니다: `Response hello()`, `Response list_todos(std::shared_ptr<App> app)`.
 
 ## 본문 읽기
 

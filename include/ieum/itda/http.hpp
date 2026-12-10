@@ -1,4 +1,5 @@
 #pragma once
+#include "ieum/itda/attempt.hpp"
 #include "ieum/itda/json.hpp"
 #include "ieum/itda/tcp.hpp"
 #include <chrono>
@@ -7,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -18,6 +20,22 @@ inline constexpr std::size_t max_head_size = 8 * 1024;
 inline constexpr std::size_t max_body_size = 1024 * 1024;
 
 struct Header { std::string name, value; };
+
+// Throw from a handler to answer with this status and {"error": message}; the connection stays open.
+class Error : public std::runtime_error {
+public:
+    Error(int status, const std::string &message) : std::runtime_error(message), status_(status) {}
+    int status() const noexcept { return status_; }
+
+private:
+    int status_;
+};
+
+// Thrown by Request::json(), param_int() and query_int() for bad input; a handler that does not catch it answers 400.
+class BadRequest : public std::invalid_argument {
+public:
+    using std::invalid_argument::invalid_argument;
+};
 
 struct Request {
     std::string method, target, body;
@@ -33,7 +51,9 @@ struct Request {
     bool has_param(std::string_view name) const noexcept;
     bool has_query(std::string_view name) const;
     std::string path() const { return std::string(path_view()); } // target without the query string
-    Json json() const { return Json::parse(body); } // throws std::invalid_argument when the body is not valid JSON
+    Json json() const; // throws BadRequest when the body is not valid JSON
+    std::int64_t param_int(std::string_view name) const;                             // throws BadRequest unless it is a whole number
+    std::int64_t query_int(std::string_view name, std::int64_t fallback = 0) const;  // fallback when missing, BadRequest when not a number
 
     // Zero-copy forms for hot paths: the views point into this Request and die with it.
     std::optional<std::string_view> header_view(std::string_view name) const noexcept;
@@ -161,22 +181,26 @@ struct Options {
 namespace detail {
 void run_impl(const Options &options, Handler handler);
 
-// Accepts f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
+// Accepts f(), f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
 template <class F> Handler adapt(F f) {
     auto call = [f = std::move(f)](Request &&request) {
         if constexpr (std::is_invocable_v<const F &, EventLoop &, Request>) return f(EventLoop::current(), std::move(request));
-        else return f(std::move(request));
+        else if constexpr (std::is_invocable_v<const F &, Request>) return f(std::move(request));
+        else return f();
     };
     if constexpr (std::is_same_v<std::invoke_result_t<decltype(call) &, Request>, Task<Response>>) return call;
     else return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
 }
 
-// handler(request, args...) as a one-argument handler. The args are stored once and copied into by-value parameters per request.
+// handler(request, args...) or handler(args...) as a one-argument handler. The args are stored once and copied into by-value parameters per request.
 template <class F, class... Args> auto bind(F f, Args... args) {
     if constexpr (sizeof...(Args) == 0) return f;
     else {
-        static_assert(std::is_invocable_v<const F &, Request, const Args &...>, "itda: the handler must be callable as handler(Request, args...)");
-        return [f = std::move(f), ... args = std::move(args)](Request request) { return f(std::move(request), args...); };
+        static_assert(std::is_invocable_v<const F &, Request, const Args &...> || std::is_invocable_v<const F &, const Args &...>,
+                      "itda: the handler must be callable as handler(Request, args...) or handler(args...)");
+        if constexpr (std::is_invocable_v<const F &, Request, const Args &...>)
+            return [f = std::move(f), ... args = std::move(args)](Request request) { return f(std::move(request), args...); };
+        else return [f = std::move(f), ... args = std::move(args)](Request) { return f(args...); };
     }
 }
 } // namespace detail

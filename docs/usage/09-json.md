@@ -63,7 +63,7 @@ itda::Json parsed = itda::Json::parse(R"({"a":[1,2.5,"x"]})");   // 잘못되면
 ```cpp
 http::Router router;
 router.post("/users", [](http::Request request) {
-        auto body = request.json();                       // 잘못된 JSON이면 std::invalid_argument -> 500
+        auto body = request.json();                       // 잘못된 JSON이면 400
         if (!body.contains("name")) return http::Response::json(Json{{"error", "name is required"}}, 400);
         return http::Response::json(Json{{"hello", body["name"].as_string()}}, 201);
     });
@@ -76,7 +76,7 @@ router.post("/users", [](http::Request request) {
 | `Response::json(문자열, status = 200)` | 이미 만든 문자열을 그대로 |
 | `http::get(url)` 뒤 `Json::parse(response.body)` | 클라이언트 응답 해석 |
 
-`Content-Type`을 확인하지 않습니다. 본문이 JSON이 아니면 `request.json()`이 던집니다. 400으로 돌려주고 싶으면 `try`/`catch`로 `std::invalid_argument`를 잡으세요.
+`Content-Type`을 확인하지 않습니다. 본문이 JSON이 아니면 `request.json()`이 `http::BadRequest`(`std::invalid_argument`의 하위 타입)를 던지고, 잡지 않으면 서버가 400으로 응답합니다.
 
 ## 한계
 
