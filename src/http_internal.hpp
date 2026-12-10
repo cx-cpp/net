@@ -12,6 +12,9 @@ namespace ieum::itda::http::detail {
 bool iequals(std::string_view a, std::string_view b) noexcept;
 bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only);
+std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked);
+std::string chunk_frame(std::string_view data);
+Response file_under(const std::string &root, std::string_view encoded); // a file below root, or 404
 Head failed(int status);
 std::size_t default_max_connections() noexcept;
 bool out_of_resources(const std::error_code &e) noexcept;
@@ -46,6 +49,29 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Dea
     co_return n != 0;
 }
 
+// Returns false when the body could not be completed; the connection must then be closed.
+template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r, bool keep_alive, bool head_only, bool chunked, std::chrono::milliseconds limit) {
+    auto &source = *r.body_stream;
+    const bool bodiless = r.status == 204 || r.status == 304;
+    co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
+    if (head_only || bodiless) co_return true;
+    std::uint64_t sent = 0;
+    while (true) {
+        std::optional<std::string> piece;
+        try { piece = co_await source.next(); }
+        catch (...) { co_return false; } // the status is already out, so closing is the only way to report it
+        if (!piece) break;
+        if (piece->empty()) continue; // an empty chunk would end a chunked body
+        sent += piece->size();
+        if (source.length && sent > *source.length) co_return false;
+        if (chunked) co_await send(stream, chunk_frame(*piece), limit);
+        else co_await send(stream, *piece, limit);
+        co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block
+    }
+    if (chunked) co_await send(stream, "0\r\n\r\n", limit);
+    co_return !source.length || sent == *source.length;
+}
+
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits) {
     std::string buffer; // may already hold the next pipelined request
     while (true) {
@@ -75,11 +101,16 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         }
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
+        const bool http11 = head.request.minor_version == 1;
         Response response;
         try { response = co_await handler(std::move(head.request)); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
         if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
-        co_await send(stream, serialize(response, head.keep_alive, head_only), limits.write);
+        if (response.body_stream) {
+            const bool chunked = !response.body_stream->length && http11 && response.status != 204 && response.status != 304;
+            if (!response.body_stream->length && !http11) head.keep_alive = false; // the close ends the body
+            if (!co_await send_stream(stream, response, head.keep_alive, head_only, chunked, limits.write)) co_return;
+        } else co_await send(stream, serialize(response, head.keep_alive, head_only), limits.write);
         if (!head.keep_alive) co_return;
     }
 }

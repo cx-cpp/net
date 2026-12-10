@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <filesystem>
 #include <atomic>
 #include <csignal>
 #include <memory>
@@ -72,14 +73,20 @@ bool valid(const Response &r) noexcept {
     });
 }
 
-std::string serialize(const Response &r, bool keep_alive, bool head_only) {
+std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked) {
     std::string out = "HTTP/1.1 " + std::to_string(r.status) + ' ';
     out.append(reason(r.status)).append("\r\n");
     for (const auto &h : r.headers) out.append(h.name).append(": ").append(h.value).append("\r\n");
     const bool bodiless = r.status == 204 || r.status == 304;
-    if (!bodiless) out += "Content-Length: " + std::to_string(r.body.size()) + "\r\n";
+    if (!bodiless && length) out += "Content-Length: " + std::to_string(*length) + "\r\n";
+    if (!bodiless && chunked) out += "Transfer-Encoding: chunked\r\n";
     out += keep_alive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n";
-    if (!bodiless && !head_only) out += r.body;
+    return out;
+}
+
+std::string serialize(const Response &r, bool keep_alive, bool head_only) {
+    std::string out = serialize_head(r, keep_alive, r.body.size(), false);
+    if (r.status != 204 && r.status != 304 && !head_only) out += r.body;
     return out;
 }
 
@@ -95,6 +102,14 @@ namespace detail {
 bool iequals(std::string_view a, std::string_view b) noexcept { return http::iequals(a, b); }
 bool valid(const Response &r) noexcept { return http::valid(r); }
 std::string serialize(const Response &r, bool keep_alive, bool head_only) { return http::serialize(r, keep_alive, head_only); }
+std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked) { return http::serialize_head(r, keep_alive, length, chunked); }
+std::string chunk_frame(std::string_view data) {
+    char size[20];
+    const auto end = std::to_chars(size, size + sizeof size, data.size(), 16).ptr;
+    std::string out(size, end);
+    out.append("\r\n").append(data).append("\r\n");
+    return out;
+}
 Head failed(int status) { return http::failed(status); }
 bool out_of_resources(const std::error_code &e) noexcept { return e == std::errc::too_many_files_open || e == std::errc::too_many_files_open_in_system || e == std::errc::no_buffer_space || e == std::errc::not_enough_memory; }
 std::size_t default_max_connections() noexcept {
@@ -199,6 +214,16 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     return *this;
 }
 
+Router &Router::files(std::string prefix, const std::string &directory) {
+    if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("file prefix must start with '/'");
+    if (prefix.back() != '/') prefix += '/';
+    std::error_code error;
+    const auto root = std::filesystem::canonical(directory, error);
+    if (error || !std::filesystem::is_directory(root)) throw std::invalid_argument("not a directory: " + directory);
+    mounts_.push_back({std::move(prefix), root.string()});
+    return *this;
+}
+
 Task<Response> Router::operator()(Request &&request) const {
     const std::string_view path = request.path_view();
     std::vector<std::string_view> parts; // split once, and only when a pattern has parameters
@@ -216,6 +241,9 @@ Task<Response> Router::operator()(Request &&request) const {
         }
         if (allowed.find(route.method) == std::string::npos) allowed += (allowed.empty() ? "" : ", ") + route.method;
     }
+    if (allowed.empty() && (request.method == "GET" || request.method == "HEAD"))
+        for (const auto &mount : mounts_)
+            if (path.starts_with(mount.prefix)) return Task<Response>::ready(detail::file_under(mount.root, path.substr(mount.prefix.size())));
     if (!allowed.empty()) return Task<Response>::ready(Response{.status = 405, .headers = {{"Allow", std::move(allowed)}}, .body = "method not allowed\n"});
     return Task<Response>::ready(Response{.status = 404, .body = "not found\n"});
 }

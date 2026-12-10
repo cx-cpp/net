@@ -52,7 +52,8 @@
 | `max_body_size` | 1 MiB. 요청 본문의 최대 크기 |
 | `Header { std::string name, value; }` | 헤더 한 줄 |
 | `Request` | `method`, `target`, `body`, `minor_version`, `headers`, `params`. `header(name, 기본값)`, `param(name, 기본값)`, `query(name, 기본값)`는 `std::string`을 돌려줌. `has_header`, `has_param`, `has_query`, `path()`. 고급용 `header_view(name)`, `path_view()` |
-| `Response` | `status`(기본 200), `headers`, `body`. `header(name, 기본값)`. 정적 헬퍼 `text(body, status=200)`, `html(body, status=200)`, `json(body, status=200)`, `redirect(location, status=302)` |
+| `Response` | `status`(기본 200), `headers`, `body`. `header(name, 기본값)`. `stream(타입, 함수)`, `file(경로)`([4장](04-http-server.md)). 정적 헬퍼 `text(body, status=200)`, `html(body, status=200)`, `json(body, status=200)`, `redirect(location, status=302)` |
+| `Router::files(접두사, 폴더)` | 폴더의 파일을 `GET`, `HEAD`로 서빙. 폴더 밖 경로는 404 |
 | `Router` | `get`, `post`, `put`, `patch`, `del`(`pattern`, 핸들러)로 경로를 등록(체인 가능). 객체 자체를 `run`에 넘기거나 `router(std::move(request))`로 호출. 패턴이 `/`로 시작하지 않으면 `std::invalid_argument` |
 | `Handler` | `std::function<Task<Response>(Request &&)>`. 핸들러는 `Request`를 값이나 `const Request &`로 받아도 됨 |
 | `url_decode(text, plus_as_space = false)` | `%XX` 디코딩. 잘못된 표기는 그대로 둠 |

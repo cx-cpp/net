@@ -152,6 +152,55 @@ Response::redirect("/login");           // 302 + Location (두 번째 인자로 
 
 모두 `Response`를 돌려주는 정적 함수이고, 필드를 직접 채우는 `Response{...}` 방식도 그대로 됩니다.
 
+## 스트리밍 응답: `Response::stream`
+
+본문을 조각으로 나누어 보냅니다. 함수는 다음 조각(`std::optional<std::string>`)을 반환하고, `std::nullopt`를 반환하면 본문이 끝납니다. 앞 조각의 전송이 끝난 뒤에 다시 호출합니다.
+
+```cpp
+router.get("/count", [](Request) {
+    return Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
+        if (n == 3) return std::nullopt;
+        return std::to_string(++n) + "\n";
+    });
+});
+```
+
+조각을 만들 때 기다려야 하면 `itda::Task<std::optional<std::string>>`을 반환하는 코루틴을 사용합니다.
+
+```cpp
+return Response::stream("text/plain", [n = 0]() mutable -> itda::Task<std::optional<std::string>> {
+    if (n == 5) co_return std::nullopt;
+    co_await itda::sleep_for(std::chrono::milliseconds(200));
+    co_return "tick " + std::to_string(++n) + "\n";
+});
+```
+
+- HTTP/1.1에는 chunked로 보냅니다. HTTP/1.0에는 그대로 보내고 연결을 닫아 끝을 알립니다.
+- 쓰기 제한(`Timeouts::write`)은 조각마다 적용합니다. 조각을 만드는 시간은 제한하지 않습니다.
+- 함수가 예외를 던지면 마지막 조각 없이 연결을 닫습니다. 상태 코드는 이미 전송되어 바꿀 수 없습니다.
+- 클라이언트가 연결을 끊은 것은 다음 조각을 보낼 때 알 수 있습니다.
+- `HEAD` 요청에는 헤더만 보내고 함수를 호출하지 않습니다.
+- 빈 문자열 조각은 건너뜁니다.
+- itda의 HTTP 클라이언트는 응답 본문을 1 MiB까지만 받고, 본문을 다 받은 뒤에 반환합니다.
+
+## 파일 서빙: `Router::files`, `Response::file`
+
+```cpp
+router.files("/static", "public");          // GET /static/app.css -> public/app.css
+router.get("/download", [](Request) { return Response::file("data/report.pdf"); });
+http::run(8080, router);
+```
+
+- 파일은 64 KiB씩 읽어 보냅니다. `Content-Length`를 설정하고, `Content-Type`은 확장자로 정합니다.
+- `files`는 `GET`과 `HEAD`만 처리합니다. 폴더 요청에는 `index.html`을 보냅니다. 등록한 라우트가 파일보다 우선합니다.
+- 접두사 자체(`/static`)는 404입니다. `/static/`을 사용합니다.
+- 폴더 밖을 가리키는 경로(`..`, `%2e%2e`, 심볼릭 링크)는 404입니다. 등록할 때 폴더가 없으면 `std::invalid_argument`를 던집니다.
+- **`Response::file`에는 요청에서 받은 값을 넣지 마십시오.** 경로를 검사하지 않습니다. 요청에 따라 파일을 고를 때는 `files`를 사용합니다.
+- 파일 읽기는 이벤트 루프를 블로킹합니다. 느린 디스크나 네트워크 파일 시스템에서는 다른 연결이 지연됩니다.
+- 캐시 헤더(`ETag`, `Last-Modified`), 부분 요청(`Range`), `sendfile`은 지원하지 않습니다.
+
+예제: [examples/http_files.cpp](../../examples/http_files.cpp)
+
 ## 라우팅: `http::Router`
 
 ```cpp
@@ -298,7 +347,7 @@ loop.spawn(http::serve(loop, listener, handle, http::Timeouts{}, limits));
 
 - 인터넷에 직접 노출하지 마세요. 핸들러 시간 제한이 없습니다. TLS는 [7. TLS](07-tls.md)의 `serve_tls`로 켤 수 있습니다. 리버스 프록시(nginx 등) 뒤에서 쓰세요.
 - 핸들러에서 블로킹 호출(동기 DB, `sleep`, 큰 파일 읽기)을 하지 마세요. 모든 연결이 멈춥니다.
-- 큰 응답은 전부 메모리에 만들어 보냅니다. 파일 서빙이나 스트리밍에는 아직 맞지 않습니다.
+- `body`에 담은 응답은 전부 메모리에 만든 뒤 보냅니다. 큰 응답에는 `Response::stream`이나 `Response::file`을 사용합니다.
 
 ## 파서만 따로 쓰기
 

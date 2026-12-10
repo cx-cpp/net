@@ -21,6 +21,7 @@ HTTP 파서, chunked 해석기, 서버를 시험합니다. 실행: `itda_http_te
 | `test_parser_mutations` | 정상 요청의 바이트를 무작위로 바꾸거나 지운 입력 10만 개 | 어떤 입력에도 비정상 종료와 무한 반복이 없음 |
 | `test_chunked_decoder` | 무작위 본문 3,000개를 임의 chunk 크기, 대소문자 섞인 16진수, 확장, 트레일러로 인코딩하고 1–40바이트씩 공급해 복원 일치와 뒤에 남은 바이트 확인. 잘못된 입력 12종의 상태 코드. 중간까지만 온 입력은 오류가 아님 | 해석기의 정확성, 조각 경계 독립성, 오류별 상태 코드 |
 | `test_chunked_decoder_mutations` | 훼손한 chunk 인코딩 2만 개. 본문이 `max_body_size`를 넘지 않는지 | 훼손된 입력에서의 안전성, 본문 상한 |
+| `test_streaming_and_files` | chunked 형식, HTTP/1.0 연결 종료, HEAD, 코루틴 조각, 중간 예외, 끝나지 않는 본문 중의 다른 요청, 파일 전송, `index.html`, 폴더 밖 경로 차단 |
 | `test_response_helpers` | `text`, `json`, `html`, `redirect`의 상태와 헤더, `path()`, `query()`(퍼센트 디코딩, `+`, 값 없음, 잘못된 `%`), `url_decode`, `header()`/`has_header()`, `Response::json(Json/문자열)`, `request.json()`(잘못된 JSON은 예외) | `Response` 헬퍼, 요청 접근자 |
 | `test_router` | 소켓 없이 `router(std::move(request))`를 코루틴에서 직접 호출: 쿼리 무시, 경로 매개변수(1개, 2개), `HEAD`, 메서드별 분기, `sleep_for`를 쓰는 핸들러, 405와 `Allow`, 404(끝 슬래시, 구간 수 불일치), 잘못된 패턴 예외 | `Router` 매칭 규칙 |
 | `test_threads` | `http::run`의 `threads = 4`: 포트를 하나 잡고, 클라이언트 스레드가 서버가 뜰 때까지 기다린 뒤 연결 60개를 보내 응답에 든 스레드 ID가 둘 이상인지 확인하고 `SIGINT`를 보내 `run`이 리턴하는지 | 멀티스레드 서버, 시그널 종료 |

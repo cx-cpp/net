@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -42,12 +43,27 @@ struct Request {
 // Decodes %XX escapes; a malformed escape is kept as is. In query strings '+' also means a space.
 std::string url_decode(std::string_view text, bool plus_as_space = false);
 
+namespace detail {
+struct BodyStream {
+    std::function<Task<std::optional<std::string>>()> next; // std::nullopt ends the body
+    std::optional<std::uint64_t> length{};                  // known size: Content-Length instead of chunked
+};
+} // namespace detail
+
 struct Response {
     int status = 200;
     std::vector<Header> headers{}; // Content-Length, Connection and Transfer-Encoding are set by the server
     std::string body{};
+    std::shared_ptr<detail::BodyStream> body_stream{}; // set by stream() and file(); body is not sent then
 
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
+
+    // Sends the body piece by piece: next() returns std::optional<std::string> or a Task of it, std::nullopt ends it.
+    // It is called after the previous piece was written. HTTP/1.1 gets chunked encoding, HTTP/1.0 a closed connection.
+    template <class F> static Response stream(std::string type, F next, int status = 200);
+    // Streams a regular file with a Content-Type from its extension; 404 if it cannot be opened. The path is used as is,
+    // so never build it from request data: use Router::files for that.
+    static Response file(const std::string &path);
 
     static Response text(std::string body, int status = 200) { return make("text/plain; charset=utf-8", std::move(body), status); }
     static Response html(std::string body, int status = 200) { return make("text/html; charset=utf-8", std::move(body), status); }
@@ -59,6 +75,17 @@ struct Response {
 private:
     static Response make(std::string type, std::string body, int status) { return Response{.status = status, .headers = {{"Content-Type", std::move(type)}}, .body = std::move(body)}; }
 };
+
+template <class F> Response Response::stream(std::string type, F next, int status) {
+    using Chunk = std::optional<std::string>;
+    Response response = make(std::move(type), {}, status);
+    response.body_stream = std::make_shared<detail::BodyStream>();
+    response.body_stream->next = [source = std::make_shared<F>(std::move(next))]() -> Task<Chunk> {
+        if constexpr (std::is_same_v<std::invoke_result_t<F &>, Task<Chunk>>) return (*source)();
+        else return Task<Chunk>::ready((*source)());
+    };
+    return response;
+}
 
 struct Head {
     int error = 0; // 0 on success, otherwise the HTTP status to reply with
@@ -94,7 +121,7 @@ struct Timeouts {
     std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
     std::chrono::milliseconds header{10'000}; // whole header, from its first byte
     std::chrono::milliseconds body{30'000};   // whole body
-    std::chrono::milliseconds write{30'000};  // whole response
+    std::chrono::milliseconds write{30'000};  // whole response; each piece of a streamed one
     std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
 };
 
@@ -155,12 +182,16 @@ public:
     template <class F> Router &put(std::string pattern, F handler) { return add("PUT", std::move(pattern), detail::adapt(std::move(handler))); }
     template <class F> Router &patch(std::string pattern, F handler) { return add("PATCH", std::move(pattern), detail::adapt(std::move(handler))); }
     template <class F> Router &del(std::string pattern, F handler) { return add("DELETE", std::move(pattern), detail::adapt(std::move(handler))); }
+    // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
+    Router &files(std::string prefix, const std::string &directory);
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
 
 private:
     struct Route { std::string method, pattern; std::vector<std::string> segments; bool dynamic; Handler handler; }; // static routes compare whole paths
     Router &add(std::string method, std::string pattern, Handler handler);
+    struct Mount { std::string prefix, root; };
     std::vector<Route> routes_;
+    std::vector<Mount> mounts_;
 };
 
 template <class F> void run(const Options &options, F handler) { detail::run_impl(options, detail::adapt(std::move(handler))); }

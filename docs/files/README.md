@@ -7,13 +7,14 @@
 | `include/ieum/itda/task.hpp` | [task.md](task.md) | 지연 실행 코루틴 `Task<T>` |
 | `include/ieum/itda/event_loop.hpp`, `src/event_loop.cpp` | [event_loop.md](event_loop.md) | epoll 기반 단일 스레드 이벤트 루프 |
 | `include/ieum/itda/tcp.hpp`, `src/tcp.cpp` | [tcp.md](tcp.md) | `TcpListener`, `TcpStream` |
-| `include/ieum/itda/http.hpp`, `src/http.cpp`, `src/http_client.cpp` | [http.md](http.md) | HTTP/1.1 서버, 라우터, 클라이언트, 파서, chunked 해석기 |
+| `include/ieum/itda/http.hpp`, `src/http.cpp`, `src/http_client.cpp`, `src/http_files.cpp` | [http.md](http.md) | HTTP/1.1 서버, 라우터, 클라이언트, 파서, chunked 해석기 |
 | `include/ieum/itda/json.hpp`, `src/json.cpp` | [json.md](json.md) | `Json` 값 타입, 해석기, 출력기 |
 | `include/ieum/itda.hpp` | [build.md](build.md) | 통합 헤더 (TLS 제외) |
 | `include/ieum/itda/tls.hpp`, `src/tls.cpp` | [tls.md](tls.md) | OpenSSL 기반 TLS 서버 (선택 모듈) |
 | `examples/echo_server.cpp` | [echo_server.md](echo_server.md) | TCP echo 서버 |
 | `examples/tcp_line_server.cpp` | [tcp_line_server.md](tcp_line_server.md) | 마감 시각이 있는 줄 단위 서버 |
 | `examples/http_server.cpp` | [http_server.md](http_server.md) | `http::run`으로 만든 가장 작은 HTTP 서버 |
+| `examples/http_files.cpp` | [http_files.md](http_files.md) | 스트리밍 응답과 파일 서빙 |
 | `examples/http_json.cpp` | [http_json.md](http_json.md) | JSON 요청과 응답, 스레드 2개 |
 | `examples/http_client.cpp` | [http_client.md](http_client.md) | `block_on`과 `http::get`으로 만든 클라이언트 |
 | `examples/http_run_async.cpp` | [http_run_async.md](http_run_async.md) | `run`에 코루틴 핸들러를 넘기는 예제 |

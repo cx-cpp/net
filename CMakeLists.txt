@@ -2,7 +2,7 @@ option(ITDA_TLS "Build the TLS module of itda (needs OpenSSL 3)" OFF)
 
 find_package(Threads REQUIRED)
 
-add_library(ieum_itda src/event_loop.cpp src/tcp.cpp src/http.cpp src/http_client.cpp src/json.cpp)
+add_library(ieum_itda src/event_loop.cpp src/tcp.cpp src/http.cpp src/http_client.cpp src/http_files.cpp src/json.cpp)
 add_library(ieum::itda ALIAS ieum_itda)
 set_target_properties(ieum_itda PROPERTIES EXPORT_NAME itda)
 target_include_directories(ieum_itda PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -32,7 +32,7 @@ if(IEUM_INSTALL)
 endif()
 
 if(IEUM_BUILD_EXAMPLES)
-  foreach(name echo_server http_server http_json http_client http_run_async http_router tcp_line_server)
+  foreach(name echo_server http_server http_files http_json http_client http_run_async http_router tcp_line_server)
     add_executable(${name} examples/${name}.cpp)
     target_link_libraries(${name} PRIVATE ieum::itda)
   endforeach()

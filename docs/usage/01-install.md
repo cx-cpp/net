@@ -53,7 +53,7 @@ target_link_libraries(my_server PRIVATE ieum::itda)
 g++ -std=c++20 -O2 -pthread -I vendor/ieum/libs/itda/include main.cpp vendor/ieum/libs/itda/src/*.cpp -o my_server
 ```
 
-itda의 소스는 `src/event_loop.cpp`, `src/tcp.cpp`, `src/http.cpp`, `src/http_client.cpp`, `src/json.cpp` 다섯 개입니다. TCP만 쓰면 나머지는 빼도 됩니다. TLS까지 쓰려면 `src/tls.cpp`를 더하고 `-lssl -lcrypto`를 링크하세요.
+itda의 소스는 `src/event_loop.cpp`, `src/tcp.cpp`, `src/http.cpp`, `src/http_client.cpp`, `src/http_files.cpp`, `src/json.cpp` 여섯 개입니다. TCP만 쓰면 나머지는 빼도 됩니다. TLS까지 쓰려면 `src/tls.cpp`를 더하고 `-lssl -lcrypto`를 링크하세요.
 
 ## IEUM을 직접 빌드하고 테스트하기
 

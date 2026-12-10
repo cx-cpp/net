@@ -146,6 +146,16 @@ HTTP/1.0, 1.1 서버입니다. 사용법은 [usage/04](../usage/04-http-server.m
 
 스레드 안전성: 루프끼리 공유하는 것은 `g_loops`(설치한 뒤 읽기만)와 `error`(뮤텍스로 보호)뿐입니다. `EventLoop::current()`는 스레드마다 다른 thread-local입니다. ThreadSanitizer로 `test_threads`를 포함한 `itda_http_tests`를 돌려 경합이 없는 것을 확인했습니다 (ASLR를 끄는 `setarch -R`이 필요했습니다. 이 커널에서는 TSan이 그냥은 시작하지 못함).
 
+## 스트리밍 응답과 파일 (`send_stream`, `src/http_files.cpp`)
+
+`Response::stream`과 `Response::file`은 `body_stream`(다음 조각을 주는 함수와 선택적인 전체 길이)을 설정합니다. `body_stream`이 있으면 `exchange`는 `serialize` 대신 `send_stream`을 호출합니다.
+
+1. `serialize_head`로 헤더를 보냅니다. 길이를 알면 `Content-Length`, 모르면 chunked(HTTP/1.1) 또는 연결 종료(HTTP/1.0)입니다.
+2. 조각을 받아 보냅니다. 조각 사이에 `sleep_for(0)`을 둡니다. 소켓 쓰기가 바로 끝나면 코루틴이 멈추지 않아, 이것이 없으면 큰 응답이 루프를 독점합니다.
+3. 함수가 예외를 던지거나 알려 준 길이와 실제 길이가 다르면 연결을 닫습니다.
+
+`file_under`는 퍼센트 디코딩한 경로를 폴더에 붙인 뒤 `std::filesystem::canonical`로 `..`와 심볼릭 링크를 해석합니다. 결과가 폴더 밖이면 404입니다. 검사와 파일 열기 사이에 링크를 바꿀 수 있는 사용자(서빙 폴더에 쓰기 권한이 있는 사용자)는 막지 못합니다. `open`은 `O_NONBLOCK`으로 호출해 FIFO에서 멈추지 않게 하고, 일반 파일만 보냅니다.
+
 ## HTTP 클라이언트 (`src/http_client.cpp`)
 
 `fetch(method, url, body, options)` 하나가 모든 일을 하는 코루틴이고 `get`, `post`는 얇은 감싸기입니다. 매개변수를 모두 값으로 받아서 코루틴 프레임이 소유합니다.
@@ -165,7 +175,7 @@ HTTP/1.0, 1.1 서버입니다. 사용법은 [usage/04](../usage/04-http-server.m
 
 - 핸들러 실행 시간에는 마감이 없습니다. 핸들러에서 `co_await`로 기다리는 것은 허용되고 다른 연결을 막지 않습니다.
 - 오류 응답 직후 연결을 닫기 때문에, 큰 본문을 보내던 클라이언트는 응답을 받지 못하고 리셋을 만날 수 있습니다.
-- 응답은 한 번에 메모리에 만들어 보냅니다. 스트리밍 응답은 없습니다.
+- 요청 본문은 다 받은 뒤에 핸들러에 넘깁니다. 스트리밍 수신은 없습니다.
 
 ## 테스트
 
