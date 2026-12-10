@@ -201,8 +201,8 @@ template <class F, class... Args> auto bind(F f, Args... args) {
         static_assert(std::is_invocable_v<const F &, Request, const Args &...> || std::is_invocable_v<const F &, const Args &...>,
                       "itda: the handler must be callable as handler(Request, args...) or handler(args...)");
         if constexpr (std::is_invocable_v<const F &, Request, const Args &...>)
-            return [f = std::move(f), ... args = std::move(args)](Request request) { return f(std::move(request), args...); };
-        else return [f = std::move(f), ... args = std::move(args)](Request) { return f(args...); };
+            return [f = std::move(f), ... args = std::move(args)](Request &&request) { return f(std::move(request), args...); }; // by reference: a coroutine may keep const Request&
+        else return [f = std::move(f), ... args = std::move(args)](Request &&) { return f(args...); };
     }
 }
 } // namespace detail

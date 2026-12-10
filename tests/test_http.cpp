@@ -343,7 +343,7 @@ void test_handler_without_time_limit() {
         TcpListener listener(loop, "127.0.0.1", 0);
         int finished = 0;
         http::Router router;
-        router.get("/slow", [&finished](const http::Request &r) { return slow_handle(r, finished); });
+        router.get("/slow", slow_handle, std::ref(finished));
         router.get("/block", [] { std::this_thread::sleep_for(150ms); return http::Response::text("done"); });
         loop.spawn(http::serve(loop, listener, router, {.handler = limit}));
         std::thread client([&, port = listener.port()] {
@@ -624,6 +624,11 @@ Task<http::Response> bump(http::Request, std::shared_ptr<int> counter, int step)
     co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
     co_return http::Response::text(std::to_string(*counter += step));
 }
+// The request taken by reference must still be there after the handler suspends.
+Task<http::Response> echo_later(const http::Request &request, std::string greeting) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    co_return http::Response::text(greeting + " " + request.header("x-name"));
+}
 Task<> check_bound_arguments() {
     auto counter = std::make_shared<int>(0);
     http::Router router;
@@ -635,6 +640,10 @@ Task<> check_bound_arguments() {
     co_await router(make_request("POST", "/bump"));
     const auto bumped = co_await router(make_request("POST", "/bump"));
     CHECK(bumped.body == "4" && *counter == 4);
+    router.get("/later", echo_later, std::string("hi"));
+    auto named = make_request("GET", "/later");
+    named.headers.push_back({"X-Name", "a name long enough to be on the heap"});
+    CHECK((co_await router(std::move(named))).body == "hi a name long enough to be on the heap");
 }
 
 http::Response no_arguments() { return http::Response::text("none"); }
