@@ -21,6 +21,7 @@ bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABO
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
     while (true) {
+        co_await turn();
         if (drained_ && !co_await loop_->readable(fd_, deadline)) timed_out("recv");
         drained_ = false;
         const ssize_t n = ::recv(fd_, buffer.data(), buffer.size(), 0);
@@ -32,6 +33,7 @@ Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline dea
 
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
     while (!data.empty()) {
+        co_await turn();
         const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
         if (n >= 0) data = data.subspan(static_cast<std::size_t>(n));
         else if (would_block()) { if (!co_await loop_->writable(fd_, deadline)) timed_out("send"); }
@@ -95,6 +97,7 @@ TcpListener::~TcpListener() {
 
 Task<TcpStream> TcpListener::accept() {
     while (true) {
+        co_await loop_->turn(budget_);
         const int client = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (client >= 0) co_return TcpStream{*loop_, client};
         if (would_block()) co_await loop_->readable(fd_);

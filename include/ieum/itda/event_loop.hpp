@@ -53,6 +53,24 @@ public:
         void await_resume() const noexcept {}
     };
 
+    // What one connection has done since the loop last polled. After turn_limit operations it must let the others run.
+    struct Budget {
+        std::uint64_t poll = 0;
+        unsigned used = 0;
+    };
+    static constexpr unsigned turn_limit = 32;
+
+    struct TurnAwaiter {
+        EventLoop &loop;
+        Budget &budget;
+        bool await_ready() noexcept {
+            if (budget.poll != loop.polls_) budget = {loop.polls_, 0};
+            return ++budget.used <= turn_limit;
+        }
+        void await_suspend(std::coroutine_handle<> h) { budget.used = 0; loop.yielded_.push_back(h); }
+        void await_resume() const noexcept {}
+    };
+
     EventLoop();
     ~EventLoop();
     EventLoop(const EventLoop &) = delete;
@@ -61,6 +79,8 @@ public:
     IoAwaiter readable(int fd, Deadline deadline = no_deadline) noexcept { return {*this, fd, Event::read, deadline}; }
     SleepAwaiter sleep_for(std::chrono::milliseconds duration) noexcept { return {*this, Clock::now() + duration}; } // needs no fd
     IoAwaiter writable(int fd, Deadline deadline = no_deadline) noexcept { return {*this, fd, Event::write, deadline}; }
+
+    TurnAwaiter turn(Budget &budget) noexcept { return {*this, budget}; } // co_await before an operation that may not wait
 
     // The loop that is running (or spawning) on this thread; throws std::logic_error when there is none.
     static EventLoop &current();
@@ -105,6 +125,8 @@ private:
     Timers timers_;
     std::multimap<Deadline, std::coroutine_handle<>> sleepers_;
     std::size_t pending_ = 0;
+    std::vector<std::coroutine_handle<>> yielded_; // resumed after the next poll
+    std::uint64_t polls_ = 0;
     std::shared_ptr<Inbox> inbox_;
     std::unordered_set<void *> roots_;
 };

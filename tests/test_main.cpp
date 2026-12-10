@@ -208,6 +208,38 @@ void test_bad_address() {
     CHECK(caught);
 }
 
+constexpr std::size_t flood_size = 64 * 1024;
+
+Task<> look(std::size_t &received, std::size_t &seen) {
+    co_await sleep_for(std::chrono::milliseconds(0)); // due at once, so it runs as soon as the reader lets the loop go
+    seen = received;
+}
+
+Task<> read_flood(EventLoop &loop, TcpListener &listener, std::size_t &received, std::size_t &seen) {
+    auto stream = co_await listener.accept();
+    co_await sleep_for(std::chrono::milliseconds(20)); // let the whole flood arrive, so no read below has to wait
+    loop.spawn(look(received, seen));
+    std::array<std::byte, 16> small;
+    while (auto n = co_await stream.read_some(small)) received += n;
+}
+
+Task<> send_flood(std::uint16_t port) {
+    auto stream = co_await connect("127.0.0.1", port);
+    const std::string data(flood_size, 'x');
+    co_await stream.write_all(std::as_bytes(std::span(data)));
+}
+
+void test_busy_connection_yields() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    std::size_t received = 0, seen = flood_size;
+    loop.spawn(read_flood(loop, listener, received, seen));
+    loop.spawn(send_flood(listener.port()));
+    loop.run();
+    CHECK(received == flood_size);
+    CHECK(seen < flood_size); // another task ran while the flood was still being read
+}
+
 int main() {
     test_task();
     test_echo();
@@ -217,5 +249,6 @@ int main() {
     test_bad_address();
     test_timeout();
     test_sleep();
+    test_busy_connection_yields();
     std::puts("all tests passed");
 }

@@ -165,8 +165,11 @@ void EventLoop::stop() noexcept {
 void EventLoop::run() {
     const CurrentGuard guard(this);
     std::array<epoll_event, 64> events;
-    while (!stopped_ && (pending_ > 0 || !sleepers_.empty())) {
-        const int count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), next_timeout());
+    std::vector<std::coroutine_handle<>> turns;
+    while (!stopped_ && (pending_ > 0 || !sleepers_.empty() || !yielded_.empty())) {
+        turns.clear();
+        turns.swap(yielded_); // those that yield from here on wait for the poll after this one
+        const int count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
         if (count < 0 && errno != EINTR) fail("epoll_wait");
         for (int i = 0; i < count; ++i) {
             const int fd = events[i].data.fd;
@@ -197,7 +200,9 @@ void EventLoop::run() {
             if (first) first.resume();
             if (second) second.resume();
         }
+        ++polls_;
         expire();
+        for (const auto handle : turns) handle.resume();
     }
     stopped_ = false;
 }

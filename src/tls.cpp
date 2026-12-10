@@ -142,6 +142,7 @@ Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline dea
     while (true) {
         ERR_clear_error();
         std::size_t n = 0;
+        co_await tcp_.turn();
         const int result = SSL_read_ex(ssl_, buffer.data(), buffer.size(), &n);
         if (result == 1) co_return n;
         if (!co_await next(result, "tls read", deadline)) co_return 0;
@@ -152,6 +153,7 @@ Task<> TlsStream::write_all(std::span<const std::byte> data, Deadline deadline) 
     while (!data.empty()) {
         ERR_clear_error();
         std::size_t n = 0;
+        co_await tcp_.turn();
         const int result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
         if (result == 1) data = data.subspan(n);
         else if (!co_await next(result, "tls write", deadline)) throw_errc(std::errc::broken_pipe, "tls write");
