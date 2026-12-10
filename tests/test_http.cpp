@@ -353,6 +353,101 @@ void test_chunked_server() {
     client.join();
 }
 
+// Sends one request and returns once reply bytes arrive, then hangs up: for bodies that never end.
+std::string first_bytes(std::uint16_t port, const std::string &request) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    CHECK(fd >= 0 && ::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0);
+    CHECK(::send(fd, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
+    char buffer[256];
+    const auto n = ::recv(fd, buffer, sizeof buffer, 0);
+    ::close(fd);
+    return n > 0 ? std::string(buffer, static_cast<std::size_t>(n)) : std::string();
+}
+
+http::Response count_to_three() {
+    return http::Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
+        if (n == 3) return std::nullopt;
+        return std::to_string(++n);
+    });
+}
+
+void test_streaming_and_files() {
+    namespace fs = std::filesystem;
+    const auto base = fs::temp_directory_path() / ("itda-files-" + std::to_string(::getpid()));
+    fs::create_directories(base / "public" / "sub");
+    const std::string big(300'000, 'x');
+    const auto write = [](const fs::path &path, const std::string &text) {
+        std::FILE *file = std::fopen(path.c_str(), "wb");
+        CHECK(file && std::fwrite(text.data(), 1, text.size(), file) == text.size());
+        std::fclose(file);
+    };
+    write(base / "secret.txt", "secret");
+    write(base / "public" / "big.bin", big);
+    write(base / "public" / "sub" / "index.html", "<p>sub</p>");
+    write(base / "public" / "empty.txt", "");
+    fs::create_symlink(base / "secret.txt", base / "public" / "link.txt");
+
+    http::Router router;
+    router.get("/count", [](http::Request) { return count_to_three(); })
+          .get("/later", [](http::Request) {
+              return http::Response::stream("text/plain", [done = false]() mutable -> Task<std::optional<std::string>> {
+                  if (done) co_return std::nullopt;
+                  done = true;
+                  co_await ieum::itda::sleep_for(std::chrono::milliseconds(5));
+                  co_return "later";
+              });
+          })
+          .get("/endless", [](http::Request) { return http::Response::stream("text/plain", []() -> std::optional<std::string> { return std::string(1024, 'e'); }); })
+          .get("/broken", [](http::Request) {
+              return http::Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
+                  if (n++ == 0) return "part";
+                  throw std::runtime_error("boom");
+              });
+          })
+          .files("/static", (base / "public").string());
+    CHECK_THROWS(router.files("/x", (base / "missing").string()));
+
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        const auto ask = [port](const std::string &line) { return exchange(port, line + "\r\nHost: x\r\nConnection: close\r\n\r\n", 100); };
+        const auto chunked = ask("GET /count HTTP/1.1");
+        CHECK(chunked.find("Transfer-Encoding: chunked\r\n") != std::string::npos && chunked.ends_with("\r\n\r\n1\r\n1\r\n1\r\n2\r\n1\r\n3\r\n0\r\n\r\n"));
+        const auto old = exchange(port, "GET /count HTTP/1.0\r\nConnection: keep-alive\r\n\r\n", 100);
+        CHECK(old.find("chunked") == std::string::npos && old.find("Connection: close") != std::string::npos && old.ends_with("\r\n\r\n123"));
+        CHECK(ask("HEAD /count HTTP/1.1").ends_with("\r\n\r\n"));
+        const auto two = exchange(port, "GET /count HTTP/1.1\r\nHost: x\r\n\r\nGET /later HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 100);
+        CHECK(count(two, "HTTP/1.1 200 OK") == 2 && two.ends_with("5\r\nlater\r\n0\r\n\r\n"));
+        const auto broken = ask("GET /broken HTTP/1.1");
+        CHECK(broken.ends_with("4\r\npart\r\n")); // no last chunk, so the client can tell it is incomplete
+        std::thread endless([port] { CHECK(first_bytes(port, "GET /endless HTTP/1.1\r\nHost: x\r\n\r\n").starts_with("HTTP/1.1 200")); });
+        CHECK(ask("GET /count HTTP/1.1").starts_with("HTTP/1.1 200")); // the endless body does not hog the loop
+        endless.join();
+
+        const auto file = ask("GET /static/big.bin HTTP/1.1");
+        CHECK(file.find("Content-Length: 300000\r\n") != std::string::npos && file.find("application/octet-stream") != std::string::npos);
+        CHECK(file.substr(file.find("\r\n\r\n") + 4) == big);
+        CHECK(ask("HEAD /static/big.bin HTTP/1.1").ends_with("\r\n\r\n"));
+        const auto index = ask("GET /static/sub HTTP/1.1");
+        CHECK(index.find("text/html") != std::string::npos && index.ends_with("<p>sub</p>"));
+        CHECK(ask("GET /static/empty.txt HTTP/1.1").find("Content-Length: 0\r\n") != std::string::npos);
+        for (const char *path : {"/static/none", "/static/../secret.txt", "/static/%2e%2e/secret.txt", "/static/..%2fsecret.txt",
+                                 "/static/link.txt", "/static//etc/passwd", "/static/%2fetc%2fpasswd", "/static/sub%00", "/static"}) {
+            const auto reply = ask("GET " + std::string(path) + " HTTP/1.1");
+            CHECK(reply.starts_with("HTTP/1.1 404") && reply.find("secret\n") == std::string::npos && !reply.ends_with("secret"));
+        }
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    fs::remove_all(base);
+}
+
 void test_server() {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -567,6 +662,7 @@ int main() {
     test_chunked_decoder_mutations();
     test_server();
     test_chunked_server();
+    test_streaming_and_files();
     test_timeouts();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();

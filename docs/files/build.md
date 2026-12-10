@@ -18,11 +18,11 @@
 | 항목 | 내용 |
 |---|---|
 | 옵션 `ITDA_TLS` | 켜면 OpenSSL 3을 찾아 `ieum::itda_tls`(`src/tls.cpp`)와 `itda_tls_tests`, `https_server`를 만듦. 기본값 OFF |
-| 대상 `ieum_itda` (별칭 `ieum::itda`) | `src/event_loop.cpp`, `src/tcp.cpp`, `src/http.cpp`, `src/http_client.cpp`, `src/json.cpp`로 만든 정적 라이브러리. `EXPORT_NAME itda` |
+| 대상 `ieum_itda` (별칭 `ieum::itda`) | `src/event_loop.cpp`, `src/tcp.cpp`, `src/http.cpp`, `src/http_client.cpp`, `src/http_files.cpp`, `src/json.cpp`로 만든 정적 라이브러리. `EXPORT_NAME itda` |
 | `target_include_directories(.. PUBLIC $<BUILD_INTERFACE:...include> $<INSTALL_INTERFACE:include>)` | 링크하는 쪽에서 `#include <ieum/itda/...>`가 보임 (소스 트리에서도, 설치한 뒤에도) |
 | `target_compile_features(.. PUBLIC cxx_std_20)`, `Threads::Threads` | 링크하는 쪽도 C++20으로 컴파일. 멀티스레드 서버(`threads`)가 `std::thread`를 쓰므로 Threads도 함께 링크 |
 | `-Wall -Wextra -Wpedantic` | 라이브러리 자체(`PRIVATE`)만. 경고가 없는 상태를 유지 |
-| 예제 | 7개(`echo_server`, `http_server`, `http_json`, `http_client`, `http_run_async`, `http_router`, `tcp_line_server`), TLS를 켜면 `https_server`도 |
+| 예제 | 8개(`echo_server`, `http_server`, `http_files`, `http_json`, `http_client`, `http_run_async`, `http_router`, `tcp_line_server`), TLS를 켜면 `https_server`도 |
 | 테스트 | `itda_tests`, `itda_http_tests`, `itda_json_tests`(TLS면 `itda_tls_tests`). 제한 시간 60초 |
 
 ## `libs/_template`와 `tools/new-lib.py`

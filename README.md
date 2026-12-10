@@ -12,6 +12,7 @@ itda는 C++20 코루틴 기반 네트워크 라이브러리입니다. [IEUM](../
 - HTTP 라우터: 경로 매개변수, 405와 404 응답
 - HTTP 클라이언트: `http://`과 `https://`
 - 멀티스레드 서버: 스레드마다 이벤트 루프와 `SO_REUSEPORT` 리스너
+- 스트리밍 응답(`Response::stream`)과 파일 서빙(`Response::file`, `Router::files`)
 - 쿼리 문자열 해석과 응답 헬퍼: `Response::text`, `html`, `json`, `redirect`
 - 의존성 없는 `Json` 값 타입
 - TLS 모듈 (OpenSSL 3, 선택): 서버와 클라이언트
@@ -78,6 +79,7 @@ ctest --test-dir build
 ./build/http_server        # http://127.0.0.1:8080, http::run
 ./build/http_run_async     # http://0.0.0.0:8082, 코루틴 핸들러
 ./build/http_client http://127.0.0.1:8080/
+./build/http_files public  # http://127.0.0.1:8084, 스트리밍과 파일 서빙
 ./build/http_json          # http://127.0.0.1:8083, JSON, 스레드 2개
 ./build/http_router        # http://127.0.0.1:8081, 라우팅, 제한, Ctrl-C 종료
 ./build/tcp_line_server    # 127.0.0.1:9001, 마감 시각, 줄 단위
@@ -91,6 +93,7 @@ ctest --test-dir build
 - `Task` 코루틴, epoll 이벤트 루프, TCP 서버
 - HTTP/1.1 서버, `http::run`, `http::Router`, 응답 헬퍼
 - `connect`, HTTP 클라이언트(`http://`, `https://`), `block_on`
+- 스트리밍 응답, 파일 서빙
 - `Json` 값 타입, `request.json()`, `Response::json(Json)`
 - 멀티스레드 서버 (`Options::threads`)
 - TLS 모듈 (`-DITDA_TLS=ON`): 서버, 클라이언트(인증서와 이름 검증, SNI)
@@ -110,7 +113,8 @@ ctest --test-dir build
 - 이름 조회(`getaddrinfo`)는 이벤트 루프를 블로킹합니다.
 - 작업 취소를 지원하지 않습니다. 핸들러 실행 시간을 제한하지 않습니다.
 - 한 연결은 한 스레드에서 처리합니다. 작업을 다른 스레드에 맡기는 도구는 없습니다. 핸들러 사이에 공유하는 상태는 직접 보호해야 합니다.
-- 스트리밍 응답을 지원하지 않습니다. 응답은 메모리에 전부 만든 뒤 전송합니다.
+- 요청 본문의 스트리밍 수신을 지원하지 않습니다.
+- 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다. 파일 읽기는 이벤트 루프를 블로킹합니다.
 - 오류 응답을 보낸 직후 연결을 닫습니다. 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.
 - 데이터가 계속 준비되는 연결은 다른 작업에 실행 기회를 넘기지 않습니다.
 - 핸들러 실행 시간 제한이 없으므로 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 사용하십시오.

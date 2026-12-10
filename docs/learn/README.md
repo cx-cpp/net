@@ -14,7 +14,7 @@ itda의 코드를 이해하는 데 필요한 지식을 순서대로 정리했습
 | 8 | [벤치마크](08-benchmarking.md) | 지표, 공정한 비교, 함정, 이 프로젝트의 개선 과정 | `bench/`, `docs/benchmarks/` |
 | 9 | [요청 하나의 전체 흐름](09-walkthrough.md) | `curl` 한 번이 코드를 지나가는 21단계, 실습 | 전체 연결 |
 | 10 | [TLS](10-tls.md) | 핸드셰이크, 인증서, OpenSSL 논블로킹 규칙, BIO, close_notify, 측정, 다음 단계 | `tls.cpp` |
-| 11 | [스트리밍 응답과 파일 서빙](11-streaming-and-files.md) | 개념, 본문 길이 전달 방법, 구현할 때 필요한 사항 (**미구현**) | 향후 지원 |
+| 11 | [스트리밍 응답과 파일 서빙](11-streaming-and-files.md) | 개념, 본문 길이 전달 방법, 구현할 때 필요한 사항 | `http_files.cpp` |
 | - | [용어집](glossary.md) | | |
 
 ## 읽는 방법

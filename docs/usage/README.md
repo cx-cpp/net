@@ -68,7 +68,7 @@ curl -i http://127.0.0.1:8080/x    # 404
 | 있음 | 없음 |
 |---|---|
 | IPv4 TCP 서버와 `connect`, http와 https 클라이언트 | IPv6, UDP, Unix 소켓, 연결 재사용, 리다이렉트 |
-| HTTP/1.0, 1.1 서버 (keep-alive, pipelining, chunked 요청) | HTTP/2, 스트리밍 응답, 웹소켓 |
+| HTTP/1.0, 1.1 서버 (keep-alive, pipelining, chunked 요청), 스트리밍 응답, 파일 서빙 | HTTP/2, 스트리밍 요청 본문, 웹소켓 |
 | 읽기와 쓰기 마감 시각, 연결 수 제한 | 작업 취소, 핸들러 실행 시간 제한 |
 | TLS 1.2/1.3 서버와 https 클라이언트 (OpenSSL 3, 선택 모듈, [7](07-tls.md)) | 서버 쪽 SNI, ALPN, 클라이언트 인증서 |
 | 스레드마다 이벤트 루프 (`http::run`의 `threads`) | 한 연결을 여러 스레드로 나누기, 작업을 다른 스레드에 맡기는 도구 |
