@@ -17,13 +17,13 @@ itda::http::run(8080, [](const itda::http::Request &request) {
 | 모양 | 용도 |
 |---|---|
 | `Response f(Request)` | 기다릴 일이 없는 보통 핸들러 |
-| `Task<Response> f(Request)` | `co_await`가 필요한 핸들러 |
+| `Async<Response> f(Request)` | `co_await`가 필요한 핸들러 |
 | `... f(const Request &)` | 요청을 읽기만 할 때. 이동도 복사도 없이 가장 가볍습니다 |
 | `... f(EventLoop &, Request)` | 루프가 꼭 필요할 때(보통은 `itda::sleep_for`로 충분합니다) |
 
 ```cpp
 itda::http::run({.host = "0.0.0.0", .port = 8082, .limits = {.max_connections = 10'000}},
-    [](itda::http::Request) -> itda::Task<itda::http::Response> {
+    [](itda::http::Request) -> itda::Async<itda::http::Response> {
         co_await itda::sleep_for(std::chrono::milliseconds(200));
         co_return itda::http::Response{.body = "done after 200 ms\n"};
     });
@@ -55,7 +55,7 @@ itda::http::run({.port = 8080, .threads = 4}, router);   // CPU 코어 수만큼
 |---|---|
 | 구조 | 스레드마다 **자기 이벤트 루프와 리스너**를 가집니다. 모든 리스너가 같은 포트를 `SO_REUSEPORT`로 열어서 커널이 새 연결을 나눠 줍니다. 연결 하나는 끝까지 한 스레드에서 처리됩니다 |
 | 핸들러 | **스레드마다 복사본**을 씁니다 (`Router`도 복사). 람다가 값으로 캡처한 상태는 스레드마다 따로 있습니다 |
-| 공유 상태 | 핸들러들이 같은 데이터(전역 변수, `shared_ptr`, 참조 캡처)를 만지면 **직접 보호해야 합니다** (`std::atomic`, `std::mutex`). itda가 대신 잠그지 않습니다 |
+| 공유 상태 | 핸들러들이 같은 데이터(전역 변수, `State`, `shared_ptr`, 참조 캡처)를 만지면 **직접 보호해야 합니다** (`std::atomic`, `std::mutex`). itda가 대신 잠그지 않습니다 |
 | `max_connections` | 전체 값을 스레드 수로 나눠(올림) 스레드마다 적용합니다. 0이면 자동 기본값을 나눕니다 |
 | 종료 | Ctrl-C(SIGINT)나 SIGTERM이면 모든 루프를 멈추고 스레드를 합친 뒤 `run`이 리턴합니다. 한 스레드에서 예외가 나도 모든 루프가 멈추고 그 예외가 `run`에서 다시 던져집니다 |
 | `itda::sleep_for` | 스레드마다 현재 루프가 다르므로 그대로 동작합니다 |
@@ -69,7 +69,7 @@ itda::http::run({.port = 8080, .threads = 4}, router);   // CPU 코어 수만큼
 루프를 직접 다루거나 같은 루프에 다른 작업(TCP 서버 등)을 함께 돌릴 때 씁니다. 핸들러는 요청을 받아 응답을 돌려주는 코루틴 함수입니다.
 
 ```cpp
-itda::Task<itda::http::Response> handle(const itda::http::Request &request) {
+itda::Async<itda::http::Response> handle(const itda::http::Request &request) {
     co_return itda::http::Response{.headers = {{"Content-Type", "text/plain"}}, .body = "hello\n"};
 }
 
@@ -79,7 +79,7 @@ loop.spawn(itda::http::serve(loop, listener, handle));
 loop.run();
 ```
 
-`Handler`는 `std::function<Task<Response>(Request &&)>`이므로 `Request`를 값이나 `const Request &`로 받는 코루틴 함수, 람다, 함수 객체를 모두 쓸 수 있습니다. (`Task`를 돌려줘야 하므로 보통 함수는 `run`을 쓰는 편이 쉽습니다.) 서버는 연결마다 요청을 읽어 해석하고, 핸들러를 부르고, 돌려받은 응답을 보냅니다. 한 연결에서 요청 여러 개가 올 수 있고(keep-alive), 응답은 요청 순서대로 나갑니다. 이 절의 나머지(요청, 응답, 제한)는 `run`과 `serve`에 똑같이 적용됩니다.
+`Handler`는 `std::function<Async<Response>(Request &&)>`이므로 `Request`를 값이나 `const Request &`로 받는 코루틴 함수, 람다, 함수 객체를 모두 쓸 수 있습니다. (`Task`를 돌려줘야 하므로 보통 함수는 `run`을 쓰는 편이 쉽습니다.) 서버는 연결마다 요청을 읽어 해석하고, 핸들러를 부르고, 돌려받은 응답을 보냅니다. 한 연결에서 요청 여러 개가 올 수 있고(keep-alive), 응답은 요청 순서대로 나갑니다. 이 절의 나머지(요청, 응답, 제한)는 `run`과 `serve`에 똑같이 적용됩니다.
 
 ## Request: 받은 요청
 
@@ -165,10 +165,10 @@ router.get("/count", [](Request) {
 });
 ```
 
-조각을 만들 때 기다려야 하면 `itda::Task<std::optional<std::string>>`을 반환하는 코루틴을 사용합니다.
+조각을 만들 때 기다려야 하면 `itda::Async<std::optional<std::string>>`을 반환하는 코루틴을 사용합니다.
 
 ```cpp
-return Response::stream("text/plain", [n = 0]() mutable -> itda::Task<std::optional<std::string>> {
+return Response::stream("text/plain", [n = 0]() mutable -> itda::Async<std::optional<std::string>> {
     if (n == 5) co_return std::nullopt;
     co_await itda::sleep_for(std::chrono::milliseconds(200));
     co_return "tick " + std::to_string(++n) + "\n";
@@ -213,7 +213,7 @@ http::run(8081, router);
 
 | 규칙 | 설명 |
 |---|---|
-| 등록 | `get`, `post`, `put`, `patch`, `del`. 핸들러 모양은 `run`과 같고(`f(request)`, `f(loop, request)`, `Response` 또는 `Task<Response>`), 체인으로 이어 씁니다 |
+| 등록 | `get`, `post`, `put`, `patch`, `del`. 핸들러 모양은 `run`과 같고(`f(request)`, `f(loop, request)`, `Response` 또는 `Async<Response>`), 체인으로 이어 씁니다 |
 | 패턴 | 정확한 경로, 또는 `:name` 구간이 들어간 경로(`/users/:id`). `:name`은 비어 있지 않은 한 구간에만 맞고 `request.param("name")`으로 읽습니다 |
 | 쿼리 | 경로 비교에서 제외됩니다. `request.query("이름")`으로 읽습니다 |
 | 디코딩 | 경로 매개변수는 퍼센트 디코딩을 하지 않은 원문입니다 |
@@ -241,7 +241,7 @@ int main() {
         .post("/echo", [](Request request) { return Response{.headers = {{"Content-Type", request.header("content-type", "application/octet-stream")}}, .body = std::move(request.body)}; })
         .get("/hello/:name", [](Request request) { return Response::text("hello, " + request.param("name") + "\n"); })
         .get("/search", [](Request request) { return Response::text("q=" + request.query("q", "(none)") + "\n"); })
-        .get("/slow", [](Request) -> Task<Response> {
+        .get("/slow", [](Request) -> Async<Response> {
             co_await sleep_for(std::chrono::milliseconds(200));
             co_return Response::text("done after 200 ms\n");
         })
@@ -270,22 +270,23 @@ int main() {
 
 ### 람다로 상태나 루프를 넘길 때
 
-`run`과 `Router`는 핸들러를 서버가 도는 동안 보관하므로 일반 람다는 안전합니다. 다만 **코루틴 자체를 람다로 쓸 때**(`[&](...) -> Task<Response> { co_await ...; }`)는 캡처가 있으면 피하세요. 캡처는 코루틴 프레임이 아니라 람다 객체에 있어서 위험합니다. 캡처가 없는 코루틴 람다나, 일반 코루틴 함수를 부르는 얇은 람다가 안전합니다.
+`run`과 `Router`는 핸들러를 서버가 도는 동안 보관하므로 일반 람다는 안전합니다. 다만 **코루틴 자체를 람다로 쓸 때**(`[&](...) -> Async<Response> { co_await ...; }`)는 캡처가 있으면 피하세요. 캡처는 코루틴 프레임이 아니라 람다 객체에 있어서 위험합니다. 캡처가 없는 코루틴 람다나, 일반 코루틴 함수를 부르는 얇은 람다가 안전합니다.
 
 ### 상태 넘기기: 뒤에 값을 적기
 
 함수 뒤에 적은 값은 요청 다음의 인자로 전달됩니다. 람다와 캡처가 필요 없습니다.
 
 ```cpp
-Response list_todos(Request, std::shared_ptr<App> app);
-itda::Task<Response> add_todo(Request request, std::shared_ptr<App> app);
+Response list_todos(Request, itda::State<App> app);
+itda::Async<Response> add_todo(Request request, itda::State<App> app);
 
+itda::State<App> app;                 // App 객체를 하나 만듭니다
 router.get("/todos", list_todos, app)
       .post("/todos", add_todo, app);
 http::run(8080, hello, app);          // run도 같습니다
 ```
 
-- 값은 등록할 때 한 번 저장합니다. 값으로 받는 매개변수에는 요청마다 복사합니다. 여러 요청이 같은 데이터를 바꾸려면 `std::shared_ptr`을 넘깁니다.
+- 값은 등록할 때 한 번 저장합니다. 값으로 받는 매개변수에는 요청마다 복사합니다. 여러 요청이 같은 데이터를 바꾸려면 `itda::State<T>`를 넘깁니다. 복사본은 모두 같은 객체를 가리키고, 멤버는 `app->todos`처럼 접근합니다. `std::shared_ptr`도 그대로 사용할 수 있습니다.
 - 함수는 `handler(Request, 값...)` 형태여야 합니다. `EventLoop &`를 받는 형태와는 함께 쓸 수 없습니다.
 - 코루틴은 값을 값 매개변수로 받으면 안전합니다.
 
@@ -307,14 +308,14 @@ const auto number = itda::attempt([&] { return std::stod(text); });
 if (!number) throw http::Error(400, "not a number");
 ```
 
-요청을 쓰지 않는 함수는 인자를 생략합니다: `Response hello()`, `Response list_todos(std::shared_ptr<App> app)`.
+요청을 쓰지 않는 함수는 인자를 생략합니다: `Response hello()`, `Response list_todos(itda::State<App> app)`.
 
 ### 블로킹 작업 넘기기: `itda::offload`
 
 핸들러의 블로킹 호출은 모든 연결을 멈춥니다. `co_await itda::offload(pool, 작업)`은 작업을 [dure](../../../dure/README.md)의 스레드 풀에서 실행합니다. 이벤트 루프는 그동안 다른 연결을 처리합니다. `<ieum/itda/offload.hpp>`를 포함하고 `ieum::itda`, `ieum::dure`를 링크합니다. 전체 코드는 [offload.cpp](../../examples/offload.cpp)에 있습니다.
 
 ```cpp
-itda::Task<Response> slow(Request, dure::Pool pool) {
+itda::Async<Response> slow(Request, dure::Pool pool) {
     const auto text = co_await itda::offload(pool, [] { return read_slowly(); });
     co_return Response::text(text);
 }

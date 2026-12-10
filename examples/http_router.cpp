@@ -10,7 +10,7 @@ int main() {
         .post("/echo", [](Request request) { return Response{.headers = {{"Content-Type", request.header("content-type", "application/octet-stream")}}, .body = std::move(request.body)}; })
         .get("/hello/:name", [](Request request) { return Response::text("hello, " + request.param("name") + "\n"); })
         .get("/search", [](Request request) { return Response::text("q=" + request.query("q", "(none)") + "\n"); })
-        .get("/slow", [](Request) -> Task<Response> {
+        .get("/slow", [](Request) -> Async<Response> {
             co_await sleep_for(std::chrono::milliseconds(200));
             co_return Response::text("done after 200 ms\n");
         })

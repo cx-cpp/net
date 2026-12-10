@@ -1,6 +1,6 @@
 # task.hpp
 
-`Task<T>`는 `co_await`로 이어 쓰는 **지연 실행** 코루틴 타입입니다. 이 파일만 헤더 단독이며 `.cpp`가 없습니다.
+`Task<T>`는 `co_await`로 이어 쓰는 **지연 실행** 코루틴 타입입니다. 사용 문서와 예제는 별칭 `Async<T>`를 씁니다. 이 파일만 헤더 단독이며 `.cpp`가 없습니다.
 
 사용법은 [usage/02](../usage/02-tasks-and-loop.md), 코루틴 개념은 [learn/02](../learn/02-coroutines.md)에 있습니다.
 

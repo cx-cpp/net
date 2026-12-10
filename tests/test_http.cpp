@@ -526,6 +526,31 @@ http::Response show(http::Request request) {
 }
 http::Response parse_body(http::Request request) { return http::Response::json(request.json()); }
 
+struct Counter { int value = 0; };
+http::Response count_up(ieum::itda::State<Counter> counter) { return http::Response::text(std::to_string(++counter->value)); }
+
+void test_state() {
+    static_assert(std::is_same_v<ieum::itda::Async<>, ieum::itda::Task<>>);
+    ieum::itda::State<Counter> counter;
+    ieum::itda::State<Counter> copy = std::move(counter); // a moved-from handle stays usable
+    CHECK(&*copy == &*counter);
+
+    http::Router router;
+    router.get("/count", count_up, counter);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        const std::string request = "GET /count HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        CHECK(exchange(port, request, 100).ends_with("1"));
+        CHECK(exchange(port, request, 100).ends_with("2"));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(counter->value == 2); // every request changed the one object
+}
+
 void test_helpers() {
     CHECK(ieum::itda::attempt([] { return 5; }) == 5);
     CHECK(!ieum::itda::attempt([] { return std::stoi("x"); }));
@@ -708,6 +733,7 @@ int main() {
     test_response_helpers();
     test_router();
     test_helpers();
+    test_state();
     ieum::itda::block_on(check_bound_arguments());
     test_block_on();
     test_threads();

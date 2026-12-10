@@ -33,7 +33,7 @@
 연결 하나를 맡는 코루틴은 **연결 오류를 그 안에서 잡아야** 합니다. 안 잡으면 `spawn`이 표준 오류에 한 줄 출력하고 끝내므로 서버는 살아 있지만 로그가 지저분해집니다.
 
 ```cpp
-itda::Task<> session(itda::TcpStream stream) {
+itda::Async<> session(itda::TcpStream stream) {
     try {
         // ... read_some, write_all ...
     } catch (const std::system_error &e) {
@@ -51,8 +51,8 @@ HTTP 서버(`http::serve`)는 연결 오류와 타임아웃을 스스로 처리�
 ### 1. `co_await`를 빠뜨림
 
 ```cpp
-itda::Task<> bad(itda::TcpStream &s)  { s.write_all(data); }              // 아무것도 보내지 않습니다
-itda::Task<> good(itda::TcpStream &s) { co_await s.write_all(data); }
+itda::Async<> bad(itda::TcpStream &s)  { s.write_all(data); }              // 아무것도 보내지 않습니다
+itda::Async<> good(itda::TcpStream &s) { co_await s.write_all(data); }
 ```
 
 `Task`는 `[[nodiscard]]`라 컴파일러가 경고를 냅니다. 경고를 무시하지 마세요.
@@ -63,7 +63,7 @@ itda::Task<> good(itda::TcpStream &s) { co_await s.write_all(data); }
 
 ```cpp
 // 잘못됨: name은 start()가 끝나면 사라지는데 코루틴은 50ms 뒤에 읽습니다
-itda::Task<> greet(itda::EventLoop &loop, const std::string &name) {
+itda::Async<> greet(itda::EventLoop &loop, const std::string &name) {
     co_await loop.sleep_for(std::chrono::milliseconds(50));
     std::printf("hello %s\n", name.c_str());
 }
@@ -72,7 +72,7 @@ void start(itda::EventLoop &loop) { std::string name = "temporary"; loop.spawn(g
 
 AddressSanitizer가 `stack-use-after-return`으로 잡았습니다. **값으로 받으면** 코루틴 프레임이 복사본을 소유해서 안전합니다 (`std::string name`). `EventLoop &`처럼 프로그램 내내 사는 객체의 참조는 괜찮습니다.
 
-`TcpStream`을 값으로 받는 이유도 같습니다. `Task<> session(TcpStream stream)`.
+`TcpStream`을 값으로 받는 이유도 같습니다. `Async<> session(TcpStream stream)`.
 
 ### 3. 블로킹 호출
 

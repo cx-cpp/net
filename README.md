@@ -53,7 +53,7 @@ itda::http::run({.port = 8080, .threads = 4}, [](itda::http::Request request) {
 코루틴으로 TCP를 직접 다루는 API입니다. 전체 코드는 [echo_server.cpp](examples/echo_server.cpp)에 있습니다.
 
 ```cpp
-itda::Task<> session(itda::TcpStream stream) {
+itda::Async<> session(itda::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
@@ -111,6 +111,7 @@ ctest --test-dir build
 - IPv4만 지원합니다.
 - HTTP 클라이언트는 연결 재사용과 리다이렉트를 지원하지 않습니다.
 - 이름 조회(`getaddrinfo`)는 이벤트 루프를 블로킹합니다.
+- 핸들러가 같이 쓰는 객체는 `itda::State<App> app;`으로 만들어 넘깁니다.
 - 블로킹 작업은 `co_await itda::offload(pool, 작업)`으로 [dure](../dure/README.md)의 스레드 풀에 넘길 수 있습니다.
 - 작업 취소를 지원하지 않습니다. 핸들러 실행 시간을 제한하지 않습니다.
 - 한 연결은 한 스레드에서 처리합니다. 핸들러 사이에 공유하는 상태는 직접 보호해야 합니다.

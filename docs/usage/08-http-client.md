@@ -1,6 +1,6 @@
 # 8. HTTP 클라이언트
 
-`#include <ieum/itda/http.hpp>`로 `itda::http`의 `get`, `post`, `fetch`를 씁니다. `Task<Response>`를 돌려주므로 서버처럼 코루틴 안에서 `co_await`하거나, `main`에서는 `itda::block_on`으로 바로 실행합니다.
+`#include <ieum/itda/http.hpp>`로 `itda::http`의 `get`, `post`, `fetch`를 씁니다. `Async<Response>`를 돌려주므로 서버처럼 코루틴 안에서 `co_await`하거나, `main`에서는 `itda::block_on`으로 바로 실행합니다.
 
 ## 가장 쉬운 방법
 
@@ -19,7 +19,7 @@ int main() {
 코루틴 안에서는 그대로 `co_await`합니다.
 
 ```cpp
-itda::Task<> job() {
+itda::Async<> job() {
     auto created = co_await itda::http::post("http://127.0.0.1:8081/echo", R"({"a":1})", {.headers = {{"Content-Type", "application/json"}}});
     auto answer = co_await itda::http::get("http://127.0.0.1:8081/hello/amy");
 }
