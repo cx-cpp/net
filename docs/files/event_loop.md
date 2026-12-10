@@ -121,3 +121,9 @@ fd는 `EPOLLET`으로 한 번만 등록하므로 변화가 있을 때만 알림�
 ## 테스트
 
 `test_eof_after_data`(종료 신호 유실), `test_no_spin_after_peer_shutdown`(헛돎), `test_stop_with_pending_task`, `test_timeout`, `test_sleep`, `test_destroy_loop_with_waiting_sessions`. [tests.md](tests.md), [test_http.md](test_http.md).
+
+## 다른 스레드의 완료 알림 (`suspend_until`)
+
+`ExternalAwaiter`는 `pending_`을 늘려 루프가 끝나지 않게 한 뒤 `start(done)`을 호출합니다. `done`은 코루틴 핸들을 `Inbox`의 목록에 넣고 eventfd에 씁니다. 루프는 eventfd가 깨어나면 목록을 꺼내 이어 실행합니다.
+
+`Inbox`는 `shared_ptr`로 루프와 `done`이 함께 소유합니다. 루프가 먼저 소멸하면 `wake_fd`를 -1로 바꾸고, 늦게 온 `done`은 아무것도 하지 않습니다.

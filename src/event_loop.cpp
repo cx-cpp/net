@@ -43,10 +43,13 @@ EventLoop::EventLoop() {
     wake_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     epoll_event ev{.events = EPOLLIN, .data = {.fd = wake_fd_}};
     if (wake_fd_ < 0 || ::epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, wake_fd_, &ev) < 0) { close_fds(); fail("eventfd"); }
+    inbox_ = std::make_shared<Inbox>();
+    inbox_->wake_fd = wake_fd_;
 }
 
 EventLoop::~EventLoop() {
     while (!roots_.empty()) std::coroutine_handle<>::from_address(*roots_.begin()).destroy();
+    { const std::lock_guard lock(inbox_->mutex); inbox_->wake_fd = -1; } // before the fd is closed and reused
     close_fds();
 }
 
@@ -75,6 +78,20 @@ void EventLoop::spawn(Task<> task) {
     handle.promise().loop = this;
     roots_.insert(handle.address());
     handle.resume();
+}
+
+void EventLoop::ExternalAwaiter::await_suspend(std::coroutine_handle<> h) {
+    EventLoop &owner = loop; // start() may finish on another thread before it returns
+    ++owner.pending_;
+    try {
+        start([inbox = owner.inbox_, h] {
+            const std::lock_guard lock(inbox->mutex);
+            if (inbox->wake_fd < 0) return;
+            inbox->ready.push_back(h);
+            const std::uint64_t one = 1;
+            [[maybe_unused]] auto n = ::write(inbox->wake_fd, &one, sizeof one);
+        });
+    } catch (...) { --owner.pending_; throw; }
 }
 
 void EventLoop::watch(IoAwaiter &waiter) {
@@ -154,7 +171,14 @@ void EventLoop::run() {
         for (int i = 0; i < count; ++i) {
             const int fd = events[i].data.fd;
             const std::uint32_t got = events[i].events;
-            if (fd == wake_fd_) { std::uint64_t value; [[maybe_unused]] auto n = ::read(wake_fd_, &value, sizeof value); continue; }
+            if (fd == wake_fd_) {
+                std::uint64_t value;
+                [[maybe_unused]] auto n = ::read(wake_fd_, &value, sizeof value);
+                std::vector<std::coroutine_handle<>> ready;
+                { const std::lock_guard lock(inbox_->mutex); ready.swap(inbox_->ready); }
+                for (const auto handle : ready) { --pending_; handle.resume(); }
+                continue;
+            }
             auto it = watches_.find(fd);
             if (it == watches_.end()) continue;
             Watch &w = it->second;
