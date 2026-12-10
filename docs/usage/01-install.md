@@ -11,14 +11,14 @@ cmake_minimum_required(VERSION 3.22)
 project(app LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG main)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.1.0)
 FetchContent_MakeAvailable(ieum)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE ieum::itda)
 ```
 
-버전을 고정하려면 `GIT_TAG`에 커밋 해시를 지정합니다.
+`GIT_TAG`에는 릴리스 태그를 지정합니다. 개발 중인 최신 코드를 받으려면 `main`을 지정합니다.
 
 ## add_subdirectory
 
