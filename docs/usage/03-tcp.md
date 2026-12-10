@@ -40,7 +40,7 @@ stream.close();                                                       // 직접 
 
 **TCP에는 메시지 경계가 없습니다.** `read_some` 한 번이 "한 메시지"라는 보장이 없으니, 직접 만든 프로토콜은 구분자나 길이로 경계를 찾아야 합니다. [line_server 예제](../../examples/tcp_line_server.cpp)가 줄 단위로 모으는 방법을 보여 줍니다.
 
-`TcpStream`은 이동만 되고 복사할 수 없습니다. 코루틴에 넘길 때는 **값으로** 받으세요(`Task<> session(TcpStream stream)`). 참조로 받으면 호출한 쪽이 먼저 사라질 때 위험합니다. 읽기나 쓰기가 끝나기 전에 객체를 옮기거나 소멸시키면 안 됩니다. 같은 스트림에서 읽기를 동시에 둘 기다리면 두 번째가 `std::logic_error`(`itda: fd already awaited for this event`)를 받습니다. 쓰기도 마찬가지입니다. 한 연결은 한 코루틴이 맡는 것이 원칙입니다.
+`TcpStream`은 이동만 되고 복사할 수 없습니다. 코루틴에 넘길 때는 **값으로** 받으세요(`Async<> session(TcpStream stream)`). 참조로 받으면 호출한 쪽이 먼저 사라질 때 위험합니다. 읽기나 쓰기가 끝나기 전에 객체를 옮기거나 소멸시키면 안 됩니다. 같은 스트림에서 읽기를 동시에 둘 기다리면 두 번째가 `std::logic_error`(`itda: fd already awaited for this event`)를 받습니다. 쓰기도 마찬가지입니다. 한 연결은 한 코루틴이 맡는 것이 원칙입니다.
 
 ## 마감 시각(Deadline)
 
@@ -62,7 +62,7 @@ try {
 ## connect: 서버에 접속하기
 
 ```cpp
-itda::Task<> talk() {
+itda::Async<> talk() {
     itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, deadline);   // 현재 루프에서
     // stream.write_all(...), stream.read_some(...)
 }
@@ -86,12 +86,12 @@ itda::Task<> talk() {
 #include <array>
 #include <cstdio>
 
-itda::Task<> session(itda::TcpStream stream) {
+itda::Async<> session(itda::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
 
-itda::Task<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
+itda::Async<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 
@@ -126,7 +126,7 @@ printf 'hello' | nc -q1 127.0.0.1 9000
 using namespace itda;
 
 // Upper-cases each line; a client that stays silent for 5 seconds is disconnected.
-Task<> session(TcpStream stream) {
+Async<> session(TcpStream stream) {
     std::array<std::byte, 1024> chunk;
     std::string pending;
     try {
@@ -146,7 +146,7 @@ Task<> session(TcpStream stream) {
     }
 }
 
-Task<> accept_loop(EventLoop &loop, TcpListener &listener) {
+Async<> accept_loop(EventLoop &loop, TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 

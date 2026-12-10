@@ -2,11 +2,11 @@
 
 ## Task: 코루틴 함수 만들기
 
-반환 타입이 `Task<T>`이고 본문에 `co_await` 또는 `co_return`이 있으면 코루틴입니다.
+반환 타입이 `Async<T>`이고 본문에 `co_await` 또는 `co_return`이 있으면 코루틴입니다.
 
 ```cpp
-itda::Task<int> add(int a, int b) { co_return a + b; }
-itda::Task<> use_add(int &out) { out = co_await add(2, 3); }
+itda::Async<int> add(int a, int b) { co_return a + b; }
+itda::Async<> use_add(int &out) { out = co_await add(2, 3); }
 ```
 
 | 규칙 | 설명 |
@@ -15,7 +15,7 @@ itda::Task<> use_add(int &out) { out = co_await add(2, 3); }
 | 값과 예외 | `co_return`한 값은 `co_await`의 결과가 되고, 던진 예외는 `co_await`한 곳에서 다시 던져집니다 |
 | 이동만 가능 | `Task`는 복사할 수 없습니다. 코루틴 프레임은 `Task` 객체가 소유하고, 소멸할 때 해제합니다 |
 | `[[nodiscard]]` | 반환값을 버리면 컴파일러가 경고합니다. 대부분 `co_await`를 빠뜨린 실수입니다 |
-| 반환 타입 | `Task<>`는 `Task<void>`입니다 |
+| 반환 타입 | `Async<>`는 `Async<void>`입니다 |
 
 `Task`는 한 스레드에서만 쓸 수 있습니다.
 
@@ -29,7 +29,7 @@ loop.run();                     // 기다리는 일이 없거나 stop()이 호�
 
 | 함수 | 설명 |
 |---|---|
-| `spawn(Task<>)` | 작업을 **즉시** 첫 대기 지점까지 실행하고, 끝날 때까지 루프가 소유합니다. 반환값이 없는 `Task<>`만 받습니다 |
+| `spawn(Async<>)` | 작업을 **즉시** 첫 대기 지점까지 실행하고, 끝날 때까지 루프가 소유합니다. 반환값이 없는 `Async<>`만 받습니다 |
 | `run()` | 이벤트를 처리하며 돕니다. `stop()`이 호출되거나, 기다리는 입출력과 `sleep_for`가 모두 없으면 반환합니다 |
 | `stop()` | `run()`을 끝내라고 요청합니다. **다른 스레드와 시그널 핸들러에서 호출해도 안전합니다** |
 | `sleep_for(ms)` | `co_await loop.sleep_for(std::chrono::milliseconds(200))`. fd를 쓰지 않는 대기입니다. 루프를 들고 있지 않아도 `co_await itda::sleep_for(...)`를 쓸 수 있습니다 (아래) |
@@ -47,7 +47,7 @@ loop.run();                     // 기다리는 일이 없거나 stop()이 호�
 ### 작업 안에서 기다리기
 
 ```cpp
-itda::Task<> nap() {
+itda::Async<> nap() {
     co_await itda::sleep_for(std::chrono::milliseconds(200));
     // 200ms 뒤에 이어서 실행됩니다. 그동안 다른 연결은 계속 처리됩니다
 }
@@ -59,10 +59,10 @@ itda::Task<> nap() {
 
 ```cpp
 auto response = itda::block_on(itda::http::get("http://127.0.0.1:8080/"));   // 끝날 때까지 이 스레드를 막음
-itda::block_on(nap());                                                        // Task<>도 됩니다
+itda::block_on(nap());                                                        // Async<>도 됩니다
 ```
 
-`block_on(Task<T>)`는 새 루프를 만들어 작업이 끝날 때까지 돌리고 결과를 돌려줍니다. 작업이 던진 예외는 그대로 다시 던집니다. 스크립트나 `main`에서 한 번 쓰기에 좋고, 서버처럼 여러 일을 동시에 돌릴 때는 `spawn`과 `run`을 쓰세요.
+`block_on(Async<T>)`는 새 루프를 만들어 작업이 끝날 때까지 돌리고 결과를 돌려줍니다. 작업이 던진 예외는 그대로 다시 던집니다. 스크립트나 `main`에서 한 번 쓰기에 좋고, 서버처럼 여러 일을 동시에 돌릴 때는 `spawn`과 `run`을 쓰세요.
 
 `std::this_thread::sleep_for`는 **쓰면 안 됩니다.** 한 스레드가 모든 연결을 처리하므로 모든 연결이 멈춥니다.
 

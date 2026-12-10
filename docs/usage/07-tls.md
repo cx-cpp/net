@@ -62,7 +62,7 @@ chmod 600 key.pem
 ```cpp
 #include <ieum/itda/tls.hpp>
 
-itda::Task<itda::http::Response> handle(const itda::http::Request &) {
+itda::Async<itda::http::Response> handle(const itda::http::Request &) {
     co_return itda::http::Response{.body = "hello over tls\n"};
 }
 
@@ -87,7 +87,7 @@ openssl s_client -connect 127.0.0.1:8443 -CAfile cert.pem   # 인증서와 협�
 `serve_tls`의 매개변수는 `serve`에 `TlsContext`가 추가된 것입니다.
 
 ```cpp
-Task<> serve_tls(EventLoop &, TcpListener &, TlsContext &, Handler, Timeouts = {}, Limits = {});
+Async<> serve_tls(EventLoop &, TcpListener &, TlsContext &, Handler, Timeouts = {}, Limits = {});
 ```
 
 | 항목 | 설명 |
@@ -102,7 +102,7 @@ Task<> serve_tls(EventLoop &, TcpListener &, TlsContext &, Handler, Timeouts = {
 HTTP 말고 직접 만든 프로토콜을 TLS로 보낼 때 씁니다 (확인함: 컴파일과 에코 동작). `TcpStream`을 받아서 `TlsStream`으로 감싸고, 핸드셰이크한 뒤 평소처럼 `read_some`과 `write_all`을 씁니다.
 
 ```cpp
-itda::Task<> session(itda::TcpStream tcp, itda::TlsContext &context) {
+itda::Async<> session(itda::TcpStream tcp, itda::TlsContext &context) {
     try {
         itda::TlsStream stream(std::move(tcp), context);
         co_await stream.handshake(itda::Clock::now() + std::chrono::seconds(5));

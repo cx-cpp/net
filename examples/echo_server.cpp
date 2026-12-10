@@ -4,12 +4,12 @@
 
 namespace itda = ieum::itda;
 
-itda::Task<> session(itda::TcpStream stream) {
+itda::Async<> session(itda::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
 
-itda::Task<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
+itda::Async<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 

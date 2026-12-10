@@ -8,7 +8,7 @@ int main(int argc, char **argv) {
     itda::http::Router router;
     // A body made piece by piece: curl -N http://127.0.0.1:8084/ticks
     router.get("/ticks", [](Request) {
-        return Response::stream("text/plain", [n = 0]() mutable -> itda::Task<std::optional<std::string>> {
+        return Response::stream("text/plain", [n = 0]() mutable -> itda::Async<std::optional<std::string>> {
             if (n == 5) co_return std::nullopt;
             co_await itda::sleep_for(std::chrono::milliseconds(200));
             co_return "tick " + std::to_string(++n) + "\n";

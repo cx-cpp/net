@@ -7,7 +7,7 @@
 using namespace ieum::itda;
 
 // Upper-cases each line; a client that stays silent for 5 seconds is disconnected.
-Task<> session(TcpStream stream) {
+Async<> session(TcpStream stream) {
     std::array<std::byte, 1024> chunk;
     std::string pending;
     try {
@@ -27,7 +27,7 @@ Task<> session(TcpStream stream) {
     }
 }
 
-Task<> accept_loop(EventLoop &loop, TcpListener &listener) {
+Async<> accept_loop(EventLoop &loop, TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 

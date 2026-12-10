@@ -8,6 +8,7 @@
 namespace ieum::itda {
 
 template <class T = void> class Task;
+template <class T = void> using Async = Task<T>; // the name used in examples: Async<Response>, Async<>
 
 namespace detail {
 

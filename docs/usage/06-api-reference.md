@@ -7,8 +7,15 @@
 | 항목 | 설명 |
 |---|---|
 | `Task<T = void>` | 지연 실행 코루틴 타입. 이동만 가능하고 `[[nodiscard]]` |
+| `Async<T = void>` | `Task<T>`의 별칭. 이 문서와 예제는 `Async`를 씁니다. |
 | `co_await task` | 시작하고 끝날 때까지 기다린 뒤 `T`를 돌려줌. 예외는 다시 던져짐 |
-| `Task<T>::ready(value)` | 이미 끝난 작업. 코루틴 프레임을 할당하지 않음 (`T`가 `void`가 아닐 때) |
+| `Async<T>::ready(value)` | 이미 끝난 작업. 코루틴 프레임을 할당하지 않음 (`T`가 `void`가 아닐 때) |
+
+## `ieum/itda/state.hpp`
+
+| 이름 | 설명 |
+|---|---|
+| `State<T>` | 선언하면 `T` 객체를 하나 만듭니다. 복사본은 모두 같은 객체를 가리킵니다. 멤버는 `->`로 접근합니다. `T`는 기본 생성할 수 있어야 합니다. `http.hpp`가 포함합니다. |
 
 ## `ieum/itda/event_loop.hpp`
 
@@ -18,7 +25,7 @@
 | `Deadline` | `Clock::time_point` |
 | `no_deadline` | 마감 없음 (`Deadline::max()`) |
 | `EventLoop()` | 생성. 실패하면 `std::system_error`. 복사 불가 |
-| `spawn(Task<> task)` | 작업을 즉시 첫 대기 지점까지 실행하고 루프가 소유 |
+| `spawn(Async<> task)` | 작업을 즉시 첫 대기 지점까지 실행하고 루프가 소유 |
 | `run()` | 이벤트 처리. `stop()` 호출 또는 대기 중인 일이 없으면 반환. 다시 호출 가능 |
 | `stop()` | 종료 요청. **다른 스레드와 시그널 핸들러에서 호출 가능한 유일한 함수** |
 | `sleep_for(std::chrono::milliseconds)` | `co_await`용. fd 없이 대기 |
@@ -28,7 +35,7 @@
 | `forget(int fd)` | 직접 관리하는 fd를 닫기 전에 감시 해제 |
 | `static EventLoop &current()` | 이 스레드에서 도는(또는 `spawn` 중인) 루프. 없으면 `std::logic_error` |
 | `itda::sleep_for(std::chrono::milliseconds)` | 현재 루프에서 `co_await`용 대기 |
-| `T itda::block_on(Task<T>)` | 새 루프에서 작업이 끝날 때까지 돌리고 결과를 돌려줌. 예외는 다시 던짐 |
+| `T itda::block_on(Async<T>)` | 새 루프에서 작업이 끝날 때까지 돌리고 결과를 돌려줌. 예외는 다시 던짐 |
 
 ## `ieum/itda/offload.hpp` (dure 필요)
 
@@ -41,15 +48,15 @@
 | 항목 | 설명 |
 |---|---|
 | `TcpListener(EventLoop&, const std::string &host, std::uint16_t port, int backlog = 1024)` | IPv4 서버 소켓. 포트 0은 빈 포트 선택. 복사 불가 |
-| `Task<TcpStream> accept()` | 연결 하나를 받음 |
+| `Async<TcpStream> accept()` | 연결 하나를 받음 |
 | `TcpListener(..., int backlog = 1024, bool reuse_port = false)` | `reuse_port`가 참이면 여러 리스너가 같은 포트를 나눠 받음 (`SO_REUSEPORT`) |
 | `std::uint16_t port() const` | 실제로 열린 포트 |
 | `TcpStream` | 연결된 논블로킹 소켓. 이동만 가능, 소멸 시 닫음 |
-| `Task<std::size_t> read_some(std::span<std::byte>, Deadline = no_deadline)` | 읽은 바이트 수. 0은 상대가 닫음. 마감이 지나면 `std::system_error(timed_out)` |
-| `Task<> write_all(std::span<const std::byte>, Deadline = no_deadline)` | 전부 보냄. 마감이 지나면 `std::system_error(timed_out)` |
+| `Async<std::size_t> read_some(std::span<std::byte>, Deadline = no_deadline)` | 읽은 바이트 수. 0은 상대가 닫음. 마감이 지나면 `std::system_error(timed_out)` |
+| `Async<> write_all(std::span<const std::byte>, Deadline = no_deadline)` | 전부 보냄. 마감이 지나면 `std::system_error(timed_out)` |
 | `void send_now(std::span<const std::byte>) noexcept` | 기다리지 않고 한 번 보냄. 오류 무시 |
 | `void close() noexcept` | 닫기. 여러 번 호출해도 안전 |
-| `Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline = no_deadline)` | 현재 루프에서 IPv4로 접속. 이름 조회는 루프를 막음. 루프를 지정하는 `connect(EventLoop&, ...)`도 있음 |
+| `Async<TcpStream> connect(std::string host, std::uint16_t port, Deadline = no_deadline)` | 현재 루프에서 IPv4로 접속. 이름 조회는 루프를 막음. 루프를 지정하는 `connect(EventLoop&, ...)`도 있음 |
 
 ## `ieum/itda/http.hpp`
 
@@ -64,16 +71,16 @@
 | `router.get(경로, 함수, 값...)`, `run(포트, 함수, 값...)` | 값을 저장해 두고 `함수(request, 값...)`으로 호출 ([4장](04-http-server.md)) |
 | `Error(상태, 메시지)`, `BadRequest` | 핸들러에서 던지면 해당 상태, 400. `Request::param_int`, `query_int`, `itda::attempt`는 [4장](04-http-server.md) |
 | `Router` | `get`, `post`, `put`, `patch`, `del`(`pattern`, 핸들러)로 경로를 등록(체인 가능). 객체 자체를 `run`에 넘기거나 `router(std::move(request))`로 호출. 패턴이 `/`로 시작하지 않으면 `std::invalid_argument` |
-| `Handler` | `std::function<Task<Response>(Request &&)>`. 핸들러는 `Request`를 값이나 `const Request &`로 받아도 됨 |
+| `Handler` | `std::function<Async<Response>(Request &&)>`. 핸들러는 `Request`를 값이나 `const Request &`로 받아도 됨 |
 | `url_decode(text, plus_as_space = false)` | `%XX` 디코딩. 잘못된 표기는 그대로 둠 |
 | `Timeouts` | `idle` 60초, `header` 10초, `body` 30초, `write` 30초, `handshake` 10초 (TLS 전용). 모두 `std::chrono::milliseconds` |
 | `Options::threads` | 1보다 크면 스레드마다 루프와 리스너와 핸들러 복사본을 둠 ([4장](04-http-server.md#여러-스레드로-threads)) |
 | `Limits` | `max_connections`(0 = 자동), `accept_backoff`(50ms) |
 | `Options` | `host`("127.0.0.1"), `port`(8080), `timeouts`, `limits` |
-| `void run(const Options&, F handler)`, `void run(std::uint16_t port, F handler)` | 루프와 리스너를 만들어 서버를 띄우고 SIGINT/SIGTERM에서 멈춰 리턴. `F`는 `Response`나 `Task<Response>`를 돌려주는 `f(Request)`, `f(const Request &)`, `f(loop, request)` |
+| `void run(const Options&, F handler)`, `void run(std::uint16_t port, F handler)` | 루프와 리스너를 만들어 서버를 띄우고 SIGINT/SIGTERM에서 멈춰 리턴. `F`는 `Response`나 `Async<Response>`를 돌려주는 `f(Request)`, `f(const Request &)`, `f(loop, request)` |
 | `ClientOptions` | `timeout`(30초, 접속 포함 전체), `headers`, `ca_file`(https 전용) |
-| `Task<Response> fetch(method, url, body = {}, ClientOptions = {})`, `get(url, opts)`, `post(url, body, opts)` | http:// 클라이언트 ([8장](08-http-client.md)) |
-| `Task<> serve(EventLoop&, TcpListener&, Handler, Timeouts = {}, Limits = {})` | 연결을 받아 요청마다 핸들러를 호출. `spawn`해서 쓰며 루프가 멈출 때까지 돎 |
+| `Async<Response> fetch(method, url, body = {}, ClientOptions = {})`, `get(url, opts)`, `post(url, body, opts)` | http:// 클라이언트 ([8장](08-http-client.md)) |
+| `Async<> serve(EventLoop&, TcpListener&, Handler, Timeouts = {}, Limits = {})` | 연결을 받아 요청마다 핸들러를 호출. `spawn`해서 쓰며 루프가 멈출 때까지 돎 |
 | `Head parse_head(std::string_view)` | 요청 줄과 헤더 해석. `Head`는 `error`, `request`, `content_length`, `chunked`, `keep_alive` |
 | `ChunkedDecoder` | chunked 본문 증분 해석기. `feed(buffer, body)`는 `Status::need_more`, `done`, `error`를 돌려주고 `error()`는 응답할 상태 코드 |
 
@@ -84,10 +91,10 @@
 | `TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem)` | 서버 TLS 설정 (최소 TLS 1.2). 인자는 PEM **파일 경로**. 실패하면 `std::runtime_error`. 복사 불가 |
 | `ssl_ctx_st *native() const` | OpenSSL `SSL_CTX` 핸들 |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 TLS 연결. 이동·복사 불가 |
-| `Task<> handshake(Deadline = no_deadline)` | 핸드셰이크. 실패나 마감 시 `std::system_error` |
-| `Task<std::size_t> read_some(std::span<std::byte>, Deadline = no_deadline)` | 읽은 바이트 수. 0은 상대가 닫음 |
-| `Task<> write_all(std::span<const std::byte>, Deadline = no_deadline)` | 전부 보냄 |
-| `Task<> http::serve_tls(EventLoop&, TcpListener&, TlsContext&, Handler, Timeouts = {}, Limits = {})` | `serve`와 같되 모든 연결이 TLS. `Timeouts::handshake`가 핸드셰이크를 제한 |
+| `Async<> handshake(Deadline = no_deadline)` | 핸드셰이크. 실패나 마감 시 `std::system_error` |
+| `Async<std::size_t> read_some(std::span<std::byte>, Deadline = no_deadline)` | 읽은 바이트 수. 0은 상대가 닫음 |
+| `Async<> write_all(std::span<const std::byte>, Deadline = no_deadline)` | 전부 보냄 |
+| `Async<> http::serve_tls(EventLoop&, TcpListener&, TlsContext&, Handler, Timeouts = {}, Limits = {})` | `serve`와 같되 모든 연결이 TLS. `Timeouts::handshake`가 핸드셰이크를 제한 |
 
 ## `ieum/itda/json.hpp`
 
