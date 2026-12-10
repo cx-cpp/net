@@ -309,6 +309,23 @@ if (!number) throw http::Error(400, "not a number");
 
 요청을 쓰지 않는 함수는 인자를 생략합니다: `Response hello()`, `Response list_todos(std::shared_ptr<App> app)`.
 
+### 블로킹 작업 넘기기: `itda::offload`
+
+핸들러의 블로킹 호출은 모든 연결을 멈춥니다. `co_await itda::offload(pool, 작업)`은 작업을 [dure](../../../dure/README.md)의 스레드 풀에서 실행합니다. 이벤트 루프는 그동안 다른 연결을 처리합니다. `<ieum/itda/offload.hpp>`를 포함하고 `ieum::itda`, `ieum::dure`를 링크합니다. 전체 코드는 [offload.cpp](../../examples/offload.cpp)에 있습니다.
+
+```cpp
+itda::Task<Response> slow(Request, dure::Pool pool) {
+    const auto text = co_await itda::offload(pool, [] { return read_slowly(); });
+    co_return Response::text(text);
+}
+
+router.get("/slow", slow, dure::Pool(4));
+```
+
+- 작업은 필요한 데이터를 값으로 가져야 합니다. 이벤트 루프가 먼저 없어지면 코루틴의 지역 변수는 사라지고 작업은 계속 실행될 수 있습니다.
+- 작업의 예외는 `offload`를 호출한 쪽에 다시 던집니다.
+- 작업 취소와 타임아웃을 지원하지 않습니다.
+
 ## 본문 읽기
 
 - `Content-Length`가 있으면 그 크기만큼, `Transfer-Encoding: chunked`면 chunk를 이어 붙여 `request.body`에 담아서 핸들러를 부릅니다. 핸들러는 둘을 구분할 필요가 없습니다.
