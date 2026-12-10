@@ -124,22 +124,23 @@ def table(runs, kind, conns, servers):
 def report(data):
     c = data["config"]
     lines = ["# 벤치마크 결과", "", f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/run.py`가 생성합니다.", "",
-        "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다. 자세한 설명과 읽을 때의 주의점은 [학습 문서 8장](../learn/08-benchmarking.md)에 있습니다.", "",
+        "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다.", "",
+        "본 문서는 itda와 다른 HTTP 서버, TCP echo 서버를 단일 스레드 조건에서 측정한 결과입니다.", "",
         "## 비교 대상", "", "| 종류 | itda와 비교한 대상 |", "|---|---|",
         "| HTTP/1.1 | Boost.Beast, Drogon, Go `net/http`, Rust `hyper` |", "| TCP echo | Boost.Asio, Go `net`, Rust `tokio` |", "",
         "## 측정 방법", "",
-        f"- 서버는 `taskset`으로 vCPU {SERVER_CPU}에 고정하고, 부하 생성기는 vCPU {LOAD_CPUS}에서 실행",
-        "- 서버는 단일 실행 스레드: Asio/Beast `io_context(1)`, Drogon `setThreadNum(1)`(accept 루프는 별도), Go `GOMAXPROCS=1`, tokio `current_thread`",
-        *([f"- 측정이 중단되어 {data['resumed']}번 이어서 실행함 (회차마다 서버를 번갈아 재므로 중앙값의 의미는 유지)"] if data.get("resumed") else []),
-        f"- 측정마다 서버를 새로 시작, 준비 운전 {c['warmup']}초 후 {c['seconds']}초 측정, {c['repeats']}회 반복 (서버 순서는 회차마다 순환)",
-        "- 값은 중앙값, 처리량의 괄호는 최소–최대",
+        f"- 서버는 `taskset`으로 vCPU {SERVER_CPU}에 고정하고, 부하 생성기는 vCPU {LOAD_CPUS}에서 실행합니다.",
+        "- 서버는 단일 실행 스레드: Asio/Beast `io_context(1)`, Drogon `setThreadNum(1)`(accept 루프는 별도), Go `GOMAXPROCS=1`, tokio `current_thread`를 사용합니다.",
+        *([f"- 측정이 중단되어 {data['resumed']}번 이어서 실행했습니다. 회차마다 서버를 번갈아 측정하므로 중앙값의 의미는 유지됩니다."] if data.get("resumed") else []),
+        f"- 측정마다 서버를 새로 시작, 준비 운전 {c['warmup']}초 후 {c['seconds']}초 측정, {c['repeats']}회 반복합니다. 서버 순서는 회차마다 순환합니다.",
+        "- 값은 중앙값입니다. 처리량의 괄호는 최소–최대입니다.",
         *[f"- {n}" for n in data.get("notes", [])],
-        f"- 동시 연결 {', '.join(map(str, c['connections']))}개, 연결마다 응답을 받은 뒤 다음 요청 (pipelining 없음)",
-        "- HTTP: `wrk -t4`, `GET /`, keep-alive, 응답 본문 `hello, world\\n` 13바이트, Date와 Server 헤더 제거",
-        "- TCP echo: `bench/go/load`, 64바이트 왕복, 서버 읽기 버퍼 4096바이트",
-        "- 빌드: C++ CMake Release, Go 기본 빌드, Rust release + LTO",
-        "- 서버 CPU 100%는 코어 하나를 다 쓴 상태, 부하 CPU는 최대 400%",
-        "- 최대 메모리는 서버 프로세스의 VmHWM", "", "## 환경", "", "| 항목 | 값 |", "|---|---|"]
+        f"- 동시 연결 {', '.join(map(str, c['connections']))}개, 연결마다 응답을 받은 뒤 다음 요청 (pipelining 없음)의 조건입니다.",
+        "- HTTP: `wrk -t4`, `GET /`, keep-alive, 응답 본문 `hello, world\\n` 13바이트, Date와 Server 헤더를 제거합니다.",
+        "- TCP echo: `bench/go/load`, 64바이트 왕복, 서버 읽기 버퍼는 4096바이트입니다.",
+        "- 빌드: C++ CMake Release, Go 기본 빌드, Rust release + LTO입니다.",
+        "- 서버 CPU 100%는 코어 하나를 다 쓴 상태, 부하 CPU의 최댓값은 400%입니다.",
+        "- 최대 메모리는 서버 프로세스의 VmHWM입니다.", "", "## 환경", "", "| 항목 | 값 |", "|---|---|"]
     lines += [f"| {k} | {v} |" for k, v in data["environment"].items()]
     for kind, title, servers in (("http", "HTTP/1.1", HTTP), ("echo", "TCP echo", ECHO)):
         for conns in c["connections"]:
@@ -149,14 +150,14 @@ def report(data):
         headers = [line.split(":")[0] for line in text.split(CRLF + CRLF)[0].split(CRLF)[1:]]
         lines.append(f"| {name} | {len(text)} | {', '.join(headers)} |")
     lines += ["", "## 비교할 때 주의할 점", "",
-        "- 가상 머신의 loopback에서 서버와 부하 생성기를 함께 돌린 **상대 비교**이며 실제 네트워크 성능이 아님",
-        "- vCPU가 물리 코어에 고정됐는지는 VM 안에서 확인하지 않음",
-        "- 기능 범위가 다름: itda는 라우팅, 스트리밍 응답이 없고 TLS는 이 측정에서 쓰지 않아 처리할 일이 적음",
-        "- 타임아웃 설정이 다름: itda HTTP는 기본값, Beast는 읽기 전 30초 설정, Drogon·Go·hyper는 라이브러리 기본값, echo 서버는 모두 없음",
-        "- 소켓 옵션(`TCP_NODELAY` 등)은 맞추지 않고 각 라이브러리의 기본값을 사용",
-        "- 두 부하 생성기는 closed-loop라 서버 정지 시간이 지연에 적게 반영됨 (coordinated omission)",
-        "- 서버 CPU가 100%에 크게 못 미치는 항목은 서버 한계가 아니라 부하 생성기의 영향일 수 있음",
-        "- Ubuntu 패키지와 고정한 버전이라 각 라이브러리의 최신 버전 성능과 다를 수 있음",
+        "- 가상 머신의 loopback에서 서버와 부하 생성기를 함께 돌린 **상대 비교**이며 실제 네트워크 성능이 아닙니다.",
+        "- vCPU가 물리 코어에 고정됐는지는 VM 안에서 확인하지 않았습니다.",
+        "- 기능 범위가 다름: 측정 시점의 itda에는 라우팅과 스트리밍 응답이 없었습니다. TLS도 사용하지 않아 처리하는 작업이 적습니다.",
+        "- 타임아웃 설정이 다름: itda HTTP는 기본값, Beast는 읽기 전 30초 설정, Drogon·Go·hyper는 라이브러리 기본값, echo 서버는 모두 설정하지 않았습니다.",
+        "- 소켓 옵션(`TCP_NODELAY` 등)은 맞추지 않고 각 라이브러리의 기본값을 사용합니다.",
+        "- 두 부하 생성기는 closed-loop라 서버 정지 시간이 지연에 적게 반영됩니다(coordinated omission).",
+        "- 서버 CPU가 100%에 크게 못 미치는 항목은 서버 한계가 아니라 부하 생성기의 영향일 수 있습니다.",
+        "- Ubuntu 패키지와 고정한 버전이라 각 라이브러리의 최신 버전 성능과 다를 수 있습니다.",
         "", "## 재현", "", "```sh", "python3 libs/itda/bench/run.py", "```", ""]
     return "\n".join(lines)
 

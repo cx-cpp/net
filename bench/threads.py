@@ -76,9 +76,10 @@ def report(data):
     kinds = [k for k in SERVERS if any(r["kind"] == k for r in runs)]
     def med(kind, name, n, key): return [r[key] for r in runs if (r["kind"], r["server"], r["threads"]) == (kind, name, n)]
     def head(counts): return "| 서버 | " + " | ".join(f"{n}스레드" for n in counts) + " |", "|---|" + "---|" * len(counts)
-    note = "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다. 자세한 설명과 읽을 때의 주의점은 [학습 문서 8장](../learn/08-benchmarking.md)에 있습니다."
+    note = "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다."
     lines = ["# 멀티스레드 비교", "",
              f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/threads.py`가 생성합니다.", "",
+             "본 문서는 서버의 스레드 수를 늘렸을 때의 처리량과 지연을 측정한 결과입니다.", "",
              f"서버는 `taskset`으로 vCPU 0..N-1에 고정하고(N은 스레드 수), 부하 생성기는 다른 vCPU에서 실행합니다(HTTP는 vCPU {KINDS['http'][0]}에서 `wrk -t{KINDS['http'][1]}`, echo는 vCPU {KINDS['echo'][0]}에서 `bench/go/load`로 64바이트 왕복. echo의 부하 생성기가 CPU를 더 써서 서버를 2스레드까지만 잼). 연결 {cfg['connections']}개, 서버마다 {cfg['repeats']}회 측정해 중앙값(최소–최대)을 적었습니다. 측정 {cfg['seconds']}초, 준비 {cfg['warmup']}초.", "", note, "",
              "## 환경", "", "| 항목 | 값 |", "|---|---|"] + [f"| {k} | {v} |" for k, v in data["environment"].items()]
     limited_all = []
