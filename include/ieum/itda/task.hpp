@@ -56,7 +56,9 @@ public:
     Task &operator=(Task &&) = delete;
     ~Task() { if (handle_) handle_.destroy(); }
 
-    bool await_ready() const noexcept { return !handle_; }
+    bool await_ready() const noexcept { return !handle_ || handle_.done(); }
+    // For a started task that has not finished: who is resumed when it does (std::noop_coroutine() for nobody).
+    void resume_on_finish(std::coroutine_handle<> waiter) noexcept { handle_.promise().continuation = waiter; }
     // Resume the child here so synchronous completion never grows the stack, even at -O0 (single-threaded only).
     bool await_suspend(std::coroutine_handle<> caller) noexcept {
         handle_.resume();

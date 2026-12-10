@@ -35,6 +35,7 @@
 | `sleep_for(ms)` | 대기 |
 | `readable(fd, 마감)`, `writable(fd, 마감)` | fd 대기. 준비되면 `true` |
 | `forget(fd)` | fd 감시 해제 |
+| `wake_at(마감, handle)`, `cancel_wake(timer)` | 취소할 수 있는 타이머 |
 | `suspend_until(start)` | `start(done)`을 호출하고 멈춥니다. `done()`을 한 번 호출하면 원래 루프에서 이어 실행합니다. |
 | `EventLoop::current()` | 현재 스레드의 루프 |
 | `itda::sleep_for(ms)` | 현재 루프에서 대기 |
@@ -84,7 +85,7 @@
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
 | `Options` | `host`, `port`, `threads`, `timeouts`, `limits` |
-| `Timeouts` | `idle`, `header`, `body`, `write`, `handshake` |
+| `Timeouts` | `idle`, `header`, `body`, `write`, `handshake`, `handler` |
 | `Limits` | `max_connections`, `accept_backoff` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
@@ -114,7 +115,7 @@
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
 | `TlsStream(TcpStream, TlsContext &, server_name)` | 클라이언트 쪽 연결 |
-| `handshake`, `read_some`, `write_all` | `TlsStream`의 함수 |
+| `handshake`, `read_some`, `write_all`, `close` | `TlsStream`의 함수 |
 | `Async<> http::serve_tls(loop, listener, context, handler, timeouts, limits)` | HTTPS 서버 |
 
 이 헤더를 포함하면 HTTP 클라이언트가 `https://`를 지원합니다.

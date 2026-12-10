@@ -20,7 +20,7 @@
 
 namespace itda = ieum::itda;
 
-#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stdout, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
 using namespace ieum::itda;
 
@@ -239,6 +239,125 @@ std::string get(int fd) {
     const std::string request = "GET /ok HTTP/1.1\r\nHost: x\r\n\r\n";
     ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
     return read_response(fd);
+}
+
+// Collects what is written to stderr while it lives.
+struct CapturedStderr {
+    std::FILE *file = std::tmpfile();
+    int saved = ::dup(2);
+    CapturedStderr() { CHECK(file && saved >= 0 && ::dup2(::fileno(file), 2) == 2); }
+    std::string take() {
+        std::fflush(stderr);
+        ::dup2(saved, 2);
+        std::rewind(file);
+        std::string out;
+        for (int c; (c = std::fgetc(file)) != EOF;) out += static_cast<char>(c);
+        std::fclose(file);
+        ::close(saved);
+        return out;
+    }
+};
+
+// Takes the request by reference, so it must stay valid after the time limit.
+Task<http::Response> slow_handle(const http::Request &r, int &finished) {
+    if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
+    if (r.path_view() == "/quick") co_await sleep_for(std::chrono::milliseconds(10));
+    CHECK(r.header("host") == "x");
+    if (r.path_view() == "/slow-throw") throw std::runtime_error("too late to matter");
+    ++finished;
+    co_return http::Response{.body = r.target + " " + r.body};
+}
+
+std::string request_for(const std::string &target) { return "GET " + target + " HTTP/1.1\r\nHost: x\r\n\r\n"; }
+
+// Reads until the server closes.
+std::string send_and_drain(int fd, const std::string &request) {
+    timeval tv{.tv_sec = 5, .tv_usec = 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
+    std::string out;
+    char buffer[1024];
+    for (ssize_t n; (n = ::recv(fd, buffer, sizeof buffer, 0)) > 0;) out.append(buffer, static_cast<std::size_t>(n));
+    ::close(fd);
+    return out;
+}
+
+void test_handler_time_limit() {
+    using namespace std::chrono_literals;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    int finished = 0;
+    const auto handler = [&finished](const http::Request &r) { return slow_handle(r, finished); };
+    loop.spawn(http::serve(loop, listener, handler, {.handler = 100ms}, {.max_connections = 1}));
+    CapturedStderr captured;
+    std::thread client([&, port = listener.port()] {
+        const auto wait_for_slot = [port] { // the slot stays taken while the late handler runs
+            for (int i = 0; i < 100; ++i) {
+                const auto out = send_and_drain(open_to(port), "GET /quick HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+                if (out.starts_with("HTTP/1.1 200")) return;
+                std::this_thread::sleep_for(20ms);
+            }
+            CHECK(!"the slot was never freed");
+        };
+        const auto start = Clock::now();
+        const auto late = send_and_drain(open_to(port), request_for("/slow?q=1"));
+        CHECK(late.starts_with("HTTP/1.1 503") && late.find("Connection: close") != std::string::npos);
+        CHECK(late.ends_with("\r\n\r\n{\"error\":\"handler timed out\"}") && Clock::now() - start < 350ms);
+        const auto busy = send_and_drain(open_to(port), "");
+        CHECK(busy.starts_with("HTTP/1.1 503") && busy.find("Retry-After") != std::string::npos);
+        wait_for_slot();
+
+        const auto chunked = send_and_drain(open_to(port), "POST /slow-chunked HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n");
+        CHECK(chunked.starts_with("HTTP/1.1 503"));
+        wait_for_slot();
+        CHECK(send_and_drain(open_to(port), request_for("/slow-throw")).starts_with("HTTP/1.1 503"));
+        wait_for_slot();
+
+        const int gone = open_to(port); // leaves before the limit passes
+        const std::string request = request_for("/slow-gone");
+        ::send(gone, request.data(), request.size(), MSG_NOSIGNAL);
+        const linger reset{.l_onoff = 1, .l_linger = 0};
+        ::setsockopt(gone, SOL_SOCKET, SO_LINGER, &reset, sizeof reset);
+        std::this_thread::sleep_for(20ms);
+        ::close(gone);
+        wait_for_slot();
+
+        const auto kept = send_and_drain(open_to(port), request_for("/quick") + "POST /b HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi");
+        CHECK(count(kept, "HTTP/1.1 200") == 2 && kept.find("/b hi") != std::string::npos);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    const auto log = captured.take();
+    CHECK(log.find("itda: handler timed out: GET /slow\n") != std::string::npos);
+    CHECK(log.find("itda: handler timed out: POST /slow-chunked\n") != std::string::npos);
+    CHECK(count(log, "handler timed out") == 4);
+    CHECK(finished >= 8); // every late handler but the throwing one ran to its end
+}
+
+// Zero means no limit, and a handler that blocks without suspending is not covered.
+void test_handler_without_time_limit() {
+    using namespace std::chrono_literals;
+    for (const auto limit : {0ms, 50ms}) {
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        int finished = 0;
+        http::Router router;
+        router.get("/slow", [&finished](const http::Request &r) { return slow_handle(r, finished); });
+        router.get("/block", [] { std::this_thread::sleep_for(150ms); return http::Response::text("done"); });
+        loop.spawn(http::serve(loop, listener, router, {.handler = limit}));
+        std::thread client([&, port = listener.port()] {
+            const std::string target = limit == 0ms ? "/slow" : "/block";
+            const int fd = open_to(port);
+            const std::string request = request_for(target);
+            ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
+            CHECK(read_response(fd).starts_with("HTTP/1.1 200"));
+            ::close(fd);
+            loop.stop();
+        });
+        loop.run();
+        client.join();
+    }
 }
 
 void test_connection_limit() {
@@ -745,6 +864,8 @@ int main() {
     test_chunked_server();
     test_streaming_and_files();
     test_timeouts();
+    test_handler_time_limit();
+    test_handler_without_time_limit();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();
     test_accept_recovers_from_fd_exhaustion();

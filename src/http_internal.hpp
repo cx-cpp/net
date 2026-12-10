@@ -1,12 +1,13 @@
 #pragma once
 #include "ieum/itda/http.hpp"
 #include <array>
+#include <cstdio>
 #include <memory>
 #include <span>
 #include <stdexcept>
 #include <system_error>
 
-// Connection logic shared by the plain and TLS servers; Stream needs read_some and write_all like TcpStream.
+// Connection logic shared by the plain and TLS servers; Stream needs read_some, write_all and close like TcpStream.
 namespace ieum::itda::http::detail {
 
 bool iequals(std::string_view a, std::string_view b) noexcept;
@@ -72,6 +73,34 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     co_return !source.length || sent == *source.length;
 }
 
+// Starts the task and waits until it finishes or the deadline passes; false means it is still running.
+struct TimeLimit {
+    EventLoop &loop;
+    Task<Response> &task;
+    Deadline deadline;
+    std::optional<EventLoop::Sleepers::iterator> timer{};
+
+    bool await_ready() const noexcept { return false; }
+    bool await_suspend(std::coroutine_handle<> h) {
+        if (!task.await_suspend(h)) return false; // finished without suspending, so no timer
+        timer = loop.wake_at(deadline, h);
+        return true;
+    }
+    bool await_resume() noexcept {
+        if (!task.await_ready()) { task.resume_on_finish(std::noop_coroutine()); return false; } // the timer fired
+        if (timer) loop.cancel_wake(*timer);
+        return true;
+    }
+};
+
+// Waits for a task that outlived its time limit; its result or exception is dropped.
+struct Finish {
+    Task<Response> &task;
+    bool await_ready() const noexcept { return task.await_ready(); }
+    void await_suspend(std::coroutine_handle<> h) noexcept { task.resume_on_finish(h); }
+    void await_resume() const noexcept {}
+};
+
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits) {
     std::string buffer; // may already hold the next pipelined request
     while (true) {
@@ -82,9 +111,16 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4));
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
-        buffer.erase(0, end + 4);
+        // The head stays at the front of buffer for the time limit log; a chunked body needs it gone, so keep a copy then.
+        std::size_t used = end + 4; // bytes of buffer this request takes
+        std::string chunked_line;
+        if (head.chunked) {
+            chunked_line = buffer.substr(0, buffer.find('\r'));
+            buffer.erase(0, used);
+            used = 0;
+        }
         const auto expect = head.request.header_view("expect");
-        const bool body_pending = head.chunked ? buffer.empty() : buffer.size() < head.content_length;
+        const bool body_pending = head.chunked ? buffer.empty() : buffer.size() - used < head.content_length;
         if (head.request.minor_version == 1 && expect && iequals(*expect, "100-continue") && body_pending) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
         const auto body_deadline = Clock::now() + limits.body;
         if (head.chunked) {
@@ -94,19 +130,36 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
                 if (!co_await fill(stream, buffer, body_deadline)) co_return;
             if (status == ChunkedDecoder::Status::error) { co_await send(stream, serialize({.status = decoder.error()}, false, false), limits.write); co_return; }
         } else {
-            while (buffer.size() < head.content_length)
+            while (buffer.size() - used < head.content_length)
                 if (!co_await fill(stream, buffer, body_deadline)) co_return;
-            head.request.body = buffer.substr(0, head.content_length);
-            buffer.erase(0, head.content_length);
+            head.request.body = buffer.substr(used, head.content_length);
+            used += head.content_length;
         }
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
         const bool http11 = head.request.minor_version == 1;
         Response response;
-        try { response = co_await handler(std::move(head.request)); }
+        try {
+            Task<Response> work = handler(std::move(head.request));
+            // A plain function is already finished here and skips this.
+            if (limits.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{EventLoop::current(), work, Clock::now() + limits.handler}) {
+                const Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
+                // Nothing may leave this scope before the handler ends: destroying a suspended handler is unsafe.
+                try { co_await send(stream, serialize(late, false, head_only), limits.write); } catch (const std::system_error &) {}
+                stream.close();
+                const std::string_view line = chunked_line.empty() ? std::string_view(buffer) : std::string_view(chunked_line);
+                const auto method_end = line.find(' ');
+                const auto path_end = line.find_first_of(" ?", method_end + 1);
+                std::fprintf(stderr, "itda: handler timed out: %.*s\n", static_cast<int>(path_end), line.data());
+                co_await Finish{work}; // the connection keeps counting toward max_connections until then
+                co_return;
+            }
+            response = co_await work;
+        }
         catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
         catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
+        buffer.erase(0, used);
         if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
         if (response.body_stream) {
             const bool chunked = !response.body_stream->length && http11 && response.status != 204 && response.status != 304;

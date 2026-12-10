@@ -74,7 +74,12 @@ std::size_t count(const std::string &s, const std::string &what) {
     return n;
 }
 
-Task<http::Response> handle(const http::Request &r) { co_return http::Response{.body = r.method + " " + r.target + " " + std::to_string(r.body.size())}; }
+int late_finished = 0;
+
+Task<http::Response> handle(const http::Request &r) {
+    if (r.target == "/slow") { co_await sleep_for(400ms); late_finished += r.header("host") == "x"; }
+    co_return http::Response{.body = r.method + " " + r.target + " " + std::to_string(r.body.size())};
+}
 
 // Runs the client body against a TLS server and stops the loop when it returns.
 template <class F> void with_server(TlsContext &context, http::Timeouts timeouts, F client_body) {
@@ -155,6 +160,12 @@ int main() {
         CHECK(https(port, "GET /again HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").ends_with("GET /again 0")); // the server survived
     });
 
+    with_server(context, {.handler = 100ms}, [](std::uint16_t port) {
+        const auto late = https(port, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n");
+        CHECK(late.starts_with("HTTP/1.1 503") && late.ends_with("{\"error\":\"handler timed out\"}"));
+        std::this_thread::sleep_for(500ms); // the handler still runs to its end
+    });
+    CHECK(late_finished == 1);
     with_server(context, {.handshake = 200ms}, [](std::uint16_t port) {
         const int fd = open_to(port); // connects and never speaks
         const auto start = Clock::now();

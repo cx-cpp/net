@@ -97,8 +97,14 @@ TlsStream::TlsStream(TcpStream tcp, TlsContext &context, const std::string &serv
     else if (SSL_set_tlsext_host_name(ssl_, server_name.c_str()) != 1 || SSL_set1_host(ssl_, server_name.c_str()) != 1) fail_with_queue("setting the expected host name");
 }
 
-TlsStream::~TlsStream() {
+void TlsStream::close() noexcept {
     if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); } // one best-effort attempt, the socket is still open here
+    established_ = false;
+    tcp_.close();
+}
+
+TlsStream::~TlsStream() {
+    close();
     SSL_free(ssl_);
     ERR_clear_error();
 }

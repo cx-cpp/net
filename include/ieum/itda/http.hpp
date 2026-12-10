@@ -137,13 +137,14 @@ private:
 // The server moves each request in, so a handler may take it by value (Request), by const reference or by rvalue reference.
 using Handler = std::function<Task<Response>(Request &&)>;
 
-// Connections are closed when a limit passes; the handler itself is not timed.
+// Connections are closed when a limit passes.
 struct Timeouts {
     std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
     std::chrono::milliseconds header{10'000}; // whole header, from its first byte
     std::chrono::milliseconds body{30'000};   // whole body
     std::chrono::milliseconds write{30'000};  // whole response; each piece of a streamed one
     std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
+    std::chrono::milliseconds handler{30'000}; // a handler that suspends: 503 and close, but it still runs to its end; 0 means no limit
 };
 
 struct Limits {
