@@ -13,13 +13,21 @@ struct H2Stream {
     std::optional<std::uint64_t> expected{}; // the content-length of the request
     bool remote_closed = false, reset = false;
     Deadline body_deadline = no_deadline, stall_deadline = no_deadline; // of receiving the body, of waiting for window
+    // A body read through http::Body:
+    bool streaming = false, reading = false, closed = false; // closed: the handler returned
+    bool expect_continue = false, too_large = false;
+    std::string inbox{};                    // received, not yet taken by next()
+    std::int64_t recv_window = 0;           // what the peer may still send
+    std::uint64_t received = 0;
+    Deadline read_deadline = no_deadline;   // of the next() that is waiting
+    Signal arrived{};                       // data, the end of the body, or a read that finished
 };
 
 class H2 {
 public:
     static constexpr std::string_view preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
-    H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts);
+    H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, std::size_t max_streamed_body);
     void process(std::string &buffer); // handles every complete frame in it
     void tick();                       // acts on the deadlines that have passed
     Deadline next_deadline() const;
@@ -48,12 +56,18 @@ private:
     bool idle_stream(std::uint32_t id) const noexcept { return id % 2 == 0 || id > last_stream_; }
     void end_request(std::uint32_t id);
     void start(std::uint32_t id, int status);   // runs the handler, or answers with status when it is not 0
+    void start_streaming(std::uint32_t id, bool ended);
+    void send_continue(std::uint32_t id);
+    void wake(H2Stream &stream) noexcept { stream.arrived.notify(loop); }
+    Task<std::optional<std::string>> read_body(std::uint32_t id, std::shared_ptr<H2Stream> stream); // one Body::next()
     void reap();
     Task<> serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int status);
     Task<> respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response response, bool head_only);
+    Task<bool> send_data(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::string_view data, bool last); // false: the stream is gone
 
     const Handler &handler_;
     Timeouts timeouts_;
+    std::size_t max_streamed_body_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them
@@ -86,8 +100,8 @@ template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::mil
 }
 
 // buffer holds what was read already, from the start of the client preface.
-template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::string buffer) {
-    const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits);
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body, std::string buffer) {
+    const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, max_streamed_body);
     Task<> writer = h2_write(stream, *h2, limits.write);
     co_await Start{writer};
     try {

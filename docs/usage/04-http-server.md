@@ -1,6 +1,6 @@
 # 4. HTTP 서버
 
-itda의 HTTP 서버는 경로에 등록한 함수를 요청마다 호출합니다. 이 함수를 핸들러(handler)라고 합니다. 서버는 HTTP/1.1과 HTTP/1.0을 지원합니다. keep-alive(연결 하나로 여러 요청 처리)와 pipelining(응답을 기다리지 않고 보낸 요청 처리)을 지원합니다.
+itda의 HTTP 서버는 경로에 등록한 함수를 요청마다 호출합니다. 이 함수를 핸들러(handler)라고 합니다. 서버는 HTTP/2, HTTP/1.1, HTTP/1.0을 지원합니다. keep-alive(연결 하나로 여러 요청 처리)와 pipelining(응답을 기다리지 않고 보낸 요청 처리)을 지원합니다.
 
 요청 해석, 응답 전송, 제한 시간 관리는 서버가 수행합니다. 핸들러는 `Request`를 받아 `Response`를 반환하는 부분만 담당합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
 
@@ -299,7 +299,7 @@ itda: handler timed out: GET /report
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
 | `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
-| `http2` | `false` | [HTTP/2](11-http2.md) 사용 |
+| `http2` | `true` | [HTTP/2](11-http2.md) 사용 |
 
 헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
 

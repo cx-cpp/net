@@ -175,7 +175,7 @@ struct Limits {
     std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
     std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
     std::size_t max_send_queue = 4 * 1024 * 1024; // WebSocket messages waiting to be written; more disconnects
-    bool http2 = false; // accept HTTP/2: by ALPN over TLS, by its preface on plain connections. Streamed responses are not sent over it yet
+    bool http2 = true; // accept HTTP/2: by ALPN over TLS, by its preface on plain connections
 };
 
 // Accepts connections until the loop stops.

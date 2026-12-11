@@ -205,7 +205,7 @@ template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
     }
 }
 
-template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::string buffer); // http2_internal.hpp
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body, std::string buffer); // http2_internal.hpp
 
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
     bool first = true; // an HTTP/2 preface can only open a connection
@@ -217,7 +217,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
         if (std::exchange(first, false) && sizes.http2 && buffer.starts_with("PRI * HTTP/2.0\r\n\r\n")) {
-            co_await h2_session(stream, handler, limits, std::move(buffer));
+            co_await h2_session(stream, handler, limits, sizes.max_streamed_body, std::move(buffer));
             co_return;
         }
         // The size of a Content-Length body is checked after routing, which decides the limit.

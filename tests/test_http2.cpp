@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <netinet/in.h>
 #include <string>
@@ -110,6 +111,11 @@ struct Client {
     }
     // The next frame, skipping SETTINGS and WINDOW_UPDATE; type -1 when the connection ended.
     Frame next() {
+        Frame out = any();
+        while (out.type == window_update) out = any();
+        return out;
+    }
+    Frame any() {
         while (true) {
             while (buffer.size() < 9) if (!more()) return {};
             const auto byte = [&](int i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(buffer[static_cast<std::size_t>(i)])); };
@@ -117,7 +123,7 @@ struct Client {
             while (buffer.size() < 9 + length) if (!more()) return {};
             Frame out{static_cast<int>(byte(3)), static_cast<int>(byte(4)), (byte(5) << 24 | byte(6) << 16 | byte(7) << 8 | byte(8)), buffer.substr(9, length)};
             buffer.erase(0, 9 + length);
-            if (out.type != settings && out.type != window_update) return out;
+            if (out.type != settings) return out;
         }
     }
     struct Reply { std::string status, body; std::map<std::string, std::string> headers; int reset = -1; };
@@ -147,10 +153,209 @@ struct Client {
     }
 };
 
+// Sends a request body as fast as the windows allow and returns the first frame that is not a WINDOW_UPDATE.
+Frame upload_body(Client &client, std::uint32_t id, const std::string &body, std::int64_t &connection) {
+    std::int64_t window = 65535;
+    const auto grow = [&](const Frame &f) {
+        const auto byte = [&](int i) { return static_cast<std::int64_t>(static_cast<unsigned char>(f.payload[static_cast<std::size_t>(i)])); };
+        const std::int64_t n = byte(0) << 24 | byte(1) << 16 | byte(2) << 8 | byte(3);
+        if (f.stream == 0) connection += n;
+        if (f.stream == id) window += n;
+    };
+    const auto unwanted = [](const Frame &f) { return f.type == rst && f.payload[3] == 0; }; // of an earlier request
+    for (std::size_t at = 0; at < body.size();) {
+        const auto n = std::min<std::int64_t>({static_cast<std::int64_t>(body.size() - at), window, connection, 16384});
+        if (n <= 0) {
+            const Frame f = client.any();
+            if (unwanted(f)) continue;
+            if (f.type != window_update) return f;
+            grow(f);
+            continue;
+        }
+        client.send(frame(data, at + static_cast<std::size_t>(n) == body.size() ? 1 : 0, id, body.substr(at, static_cast<std::size_t>(n))));
+        at += static_cast<std::size_t>(n);
+        window -= n;
+        connection -= n;
+    }
+    Frame f = client.next();
+    while (unwanted(f)) f = client.next();
+    return f;
+}
+
+struct Uploads { int completed = 0, failed = 0; };
+
+Task<Response> upload(Request request, http::Body body, State<Uploads> seen) {
+    std::size_t size = 0, sum = 0;
+    try {
+        while (auto piece = co_await body.next()) {
+            CHECK(!piece->empty());
+            size += piece->size();
+            for (const char c : *piece) sum = sum * 31 + static_cast<unsigned char>(c);
+        }
+    } catch (const std::system_error &) { ++seen->failed; throw; }
+    ++seen->completed;
+    co_return Response::text(request.path() + " " + std::to_string(size) + " " + std::to_string(sum));
+}
+
+std::string expected(const std::string &path, const std::string &body) {
+    std::size_t sum = 0;
+    for (const char c : body) sum = sum * 31 + static_cast<unsigned char>(c);
+    return path + " " + std::to_string(body.size()) + " " + std::to_string(sum);
+}
+
+Task<Response> reject(Request, http::Body) { co_return Response::text("no", 403); }
+
+Task<> read_aside(http::Body body, State<Uploads> seen) {
+    try { co_await body.next(); ++seen->completed; co_await body.next(); }
+    catch (const std::logic_error &) { ++seen->completed; }
+}
+Task<Response> leave_reading(Request, http::Body body, State<Uploads> seen) {
+    EventLoop::current().spawn(read_aside(std::move(body), seen));
+    co_return Response::text("early");
+}
+
+Task<Response> sit_on_it(Request, http::Body) {
+    co_await sleep_for(200ms);
+    co_return Response::text("read nothing");
+}
+
+Response count_to_three() {
+    return Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
+        if (n == 3) return std::nullopt;
+        return std::to_string(++n);
+    });
+}
+Response endless() { return Response::stream("text/plain", []() -> std::optional<std::string> { return std::string(1000, 'e'); }); }
+Response broken() {
+    return Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
+        if (n++ == 0) return "part";
+        throw std::runtime_error("boom");
+    });
+}
+
+std::string post(std::uint32_t id, const std::string &path, const std::vector<std::pair<std::string, std::string>> &extra = {}) { return frame(headers, 4, id, head("POST", path, extra)); }
+
+void test_streamed_responses() {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("itda-h2-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    const std::string big(300'000, 'f');
+    {
+        std::FILE *file = std::fopen((dir / "big.bin").c_str(), "wb");
+        CHECK(file && std::fwrite(big.data(), 1, big.size(), file) == big.size());
+        std::fclose(file);
+    }
+    http::Router router;
+    router.get("/count", count_to_three).get("/endless", endless).get("/broken", broken).get("/", hello).files("/static", dir.string());
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        Client c(port, std::string("\0\4", 2) + u32(1'000'000));
+        c.send(frame(window_update, 0, 0, u32(10'000'000)));
+        c.send(get(1, "/count") + get(3, "/static/big.bin") + frame(headers, 5, 5, head("HEAD", "/static/big.bin")) + get(7, "/broken") + frame(headers, 5, 9, head("HEAD", "/count")));
+        auto got = c.replies(5);
+        CHECK(got[1].status == "200" && got[1].body == "123" && !got[1].headers.contains("content-length"));
+        CHECK(got[3].body == big && got[3].headers["content-length"] == "300000");
+        CHECK(got[5].headers["content-length"] == "300000" && got[5].body.empty() && got[9].body.empty());
+        CHECK(got[7].body == "part" && got[7].reset == 2); // incomplete: the stream is reset, not ended
+
+        c.send(get(11, "/endless"));
+        Frame f = c.next();
+        CHECK(f.type == headers);
+        f = c.next();
+        CHECK(f.type == data);
+        c.send(frame(rst, 0, 11, u32(8)) + get(13, "/"));
+        while ((f = c.next()).stream == 11) {}
+        CHECK(f.stream == 13 && f.type == headers);
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    fs::remove_all(dir);
+}
+
+void test_streamed_bodies() {
+    State<Uploads> seen;
+    http::Router router;
+    router.post("/upload", upload, seen).post("/reject", reject).post("/leave", leave_reading, seen).post("/sit", sit_on_it).get("/", hello);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    constexpr std::size_t limit = 4 * 1024 * 1024;
+    loop.spawn(http::serve(loop, listener, std::move(router), {.body = 200ms, .handler = 50ms}, {.max_streamed_body = limit}));
+    std::thread client([&, port = listener.port()] {
+        Client c(port);
+        std::int64_t connection = 65535;
+        std::string big(3 * 1024 * 1024, '\0');
+        for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<char>(i * 7 + i / 251);
+        c.send(post(1, "/upload"));
+        CHECK(upload_body(c, 1, big, connection).type == headers);
+        CHECK(c.next().payload == expected("/upload", big));
+
+        // Pieces that arrive slowly pass the handler time limit; trailers end the body.
+        c.send(post(3, "/upload", {{"expect", "100-continue"}}));
+        Frame f = c.next();
+        std::vector<http::Header> fields;
+        bool too_large = false;
+        CHECK(f.type == headers && f.flags == 4 && c.decoder.decode(f.payload, fields, 1000, too_large) && fields.at(0).value == "100");
+        for (const char *piece : {"a", "b", "c"}) {
+            std::this_thread::sleep_for(80ms);
+            c.send(frame(data, 0, 3, piece));
+        }
+        std::string trailer;
+        http::detail::hpack_encode(trailer, "x-sum", "1");
+        c.send(get(5, "/") + frame(headers, 5, 3, trailer)); // another request goes on meanwhile
+        auto both = c.replies(2);
+        CHECK(both[5].body == "hello\n" && both[3].body == expected("/upload", "abc"));
+
+        c.send(post(7, "/reject")); // answered without reading
+        CHECK(c.replies(1)[7].status == "403");
+
+        c.send(post(9, "/upload", {{"content-length", std::to_string(limit + 1)}}));
+        CHECK(c.replies(1)[9].status == "413");
+        c.send(post(11, "/upload"));
+        const Frame refused = upload_body(c, 11, std::string(limit + 1, 'x'), connection);
+        CHECK(refused.type == headers && refused.stream == 11);
+        std::string status;
+        fields.clear();
+        CHECK(c.decoder.decode(refused.payload, fields, 1000, too_large) && fields.at(0).value == "413");
+        while (!(c.next().flags & 1)) {}
+
+        // A cancelled or stalled body must not look like its end.
+        c.send(post(13, "/upload") + frame(data, 0, 13, "abc") + frame(rst, 0, 13, u32(8)));
+        c.send(post(15, "/upload") + frame(data, 0, 15, "abc"));
+        f = c.next();
+        while (f.type == rst && f.payload[3] == 0) f = c.next();
+        CHECK(f.type == rst && f.stream == 15 && f.payload[3] == 8);
+        c.send(post(17, "/upload", {{"content-length", "5"}}) + frame(data, 1, 17, "abc"));
+        f = c.next();
+        CHECK(f.type == rst && f.stream == 17 && f.payload[3] == 1);
+
+        // The response waits for a read that the handler left behind.
+        c.send(post(19, "/leave"));
+        std::this_thread::sleep_for(30ms);
+        c.send(frame(data, 0, 19, "abc"));
+        CHECK(c.replies(1)[19].body == "early");
+
+        Client greedy(port); // ignores the window
+        greedy.send(post(1, "/sit"));
+        for (int i = 0; i < 40; ++i) greedy.send(frame(data, 0, 1, std::string(16384, 'g')));
+        f = greedy.next();
+        while (!(f.type == rst && f.payload[3] == 3) && f.type != -1) f = greedy.next();
+        CHECK(f.type == rst);
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->completed >= 4 && seen->failed == 3);
+}
+
 template <class F> void with_server(http::Timeouts timeouts, F body) {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
-    loop.spawn(http::serve(loop, listener, routes(), timeouts, {.http2 = true}));
+    loop.spawn(http::serve(loop, listener, routes(), timeouts));
     std::thread client([&, port = listener.port()] {
         body(port);
         std::this_thread::sleep_for(50ms);
@@ -264,7 +469,7 @@ void test_destroy_loop() {
     std::unique_ptr<Client> client;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
-    loop.spawn(http::serve(loop, listener, routes(), {}, {.http2 = true}));
+    loop.spawn(http::serve(loop, listener, routes(), {}));
     std::thread thread([&, port = listener.port()] {
         client = std::make_unique<Client>(port);
         client->send(get(1, "/stuck") + get(3, "/big") + frame(headers, 4, 5, head("POST", "/echo")));
@@ -275,11 +480,11 @@ void test_destroy_loop() {
     thread.join();
 }
 
-// Without Limits::http2 the preface is answered as before.
-void test_off_by_default() {
+// With Limits::http2 off the preface is answered as before.
+void test_turned_off() {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
-    loop.spawn(http::serve(loop, listener, routes()));
+    loop.spawn(http::serve(loop, listener, routes(), {}, {.http2 = false}));
     std::thread client([&, port = listener.port()] {
         Client old(port);
         CHECK(old.more() && old.buffer.starts_with("HTTP/1.1 505"));
@@ -296,6 +501,8 @@ int main() {
     test_flow_control();
     test_connection_errors();
     test_destroy_loop();
-    test_off_by_default();
+    test_streamed_responses();
+    test_streamed_bodies();
+    test_turned_off();
     std::puts("all http2 tests passed");
 }
