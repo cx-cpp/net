@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Writes the starting inputs: seeds.py <dir>, one sub-directory per target."""
+import pathlib, struct, sys
+
+out = pathlib.Path(sys.argv[1])
+
+def write(target, *inputs):
+    (out / target).mkdir(parents=True, exist_ok=True)
+    for i, data in enumerate(inputs):
+        (out / target / f"seed{i}").write_bytes(data)
+
+def request(line, headers=b"", body=b""):
+    return line + b" HTTP/1.1\r\nHost: x\r\n" + headers + b"\r\n" + body
+
+def frame(kind, flags, stream, payload=b""):
+    return struct.pack(">I", len(payload))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + payload
+
+def ws(first, payload):
+    return bytes([first, 0x80 | len(payload)]) + b"\0\0\0\0" + payload
+
+preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0)
+get = b"\x82\x86\x84\x41\x01x"  # :method GET, :scheme http, :path /, :authority x
+post = b"\x83\x86\x44\x07/upload\x41\x01x"
+upgrade = request(b"GET /ws", b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
+chunked = b"Transfer-Encoding: chunked\r\n"
+
+# The first byte is the size of each read, 0 for as much as fits.
+write("server", *(bytes([piece]) + data for piece in (0, 7) for data in [
+    request(b"GET /a/1?q=%41+b", b"x: y\r\n") + request(b"GET /stream", b"Connection: close\r\n"),
+    request(b"POST /json", b"Content-Length: 9\r\n", b'{"a":[1]}'),
+    request(b"POST /json", chunked, b"3;e=1\r\n[1,\r\n2\r\n2]\r\n0\r\nT: v\r\n\r\n"),
+    request(b"POST /upload", chunked + b"Expect: 100-continue\r\n", b"3\r\nabc\r\n0\r\n\r\n"),
+    upgrade + ws(0x01, b"he") + ws(0x89, b"p") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"),
+    preface + frame(1, 5, 1, get) + frame(8, 0, 0, struct.pack(">I", 100000)) + frame(6, 0, 0, b"12345678"),
+    preface + frame(1, 4, 1, post) + frame(0, 0, 1, b"abc") + frame(0, 1, 1, b"def") + frame(7, 0, 0, bytes(8)),
+    preface + frame(1, 0, 1, get[:2]) + frame(9, 5, 1, get[2:]) + frame(3, 0, 1, struct.pack(">I", 8)),
+]))
+write("hpack", bytes([len(get)]) + get + b"\x01\xbe", b"\x12\x40\x0acustom-key\x05value\x01\xbe", b"\x0e\x00\x84\x62\x7b\x7b\xff\x07content\x01\x20")
+write("json", b'{"a":[1,-2.5e3,true,null,"\\u00e9\\ud83d\\ude00"]}', b"[[[[0]]]]", b"9223372036854775808", b'"\\n"')
+write("client", b"\0http://[::1]:8080/a?b#c\nHTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+      b"\x03https://example.com\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", b"\x02http://a\nHTTP/1.0 200 OK\r\n\r\nrest")
