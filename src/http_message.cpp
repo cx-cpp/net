@@ -6,20 +6,9 @@
 // Parsing and writing HTTP/1.1 messages, and the accessors of Request and Response.
 namespace ieum::itda::http {
 
+using detail::failed, detail::iequals, detail::is_token, detail::is_value, detail::is_target, detail::lower, detail::trim;
+
 namespace {
-
-char lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-bool iequals(std::string_view a, std::string_view b) noexcept { return std::ranges::equal(a, b, {}, lower, lower); }
-bool is_alnum(char c) noexcept { return (c >= '0' && c <= '9') || (lower(c) >= 'a' && lower(c) <= 'z'); }
-bool is_token(std::string_view s) noexcept { return !s.empty() && std::ranges::all_of(s, [](char c) { return is_alnum(c) || std::string_view("!#$%&'*+-.^_`|~").find(c) != std::string_view::npos; }); }
-bool is_value(std::string_view s) noexcept { return std::ranges::all_of(s, [](unsigned char c) { return c == '\t' || (c >= 0x20 && c != 0x7f); }); }
-bool is_target(std::string_view s) noexcept { return !s.empty() && std::ranges::all_of(s, [](unsigned char c) { return c > 0x20 && c < 0x7f; }); }
-
-std::string_view trim(std::string_view s) noexcept {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
-    return s;
-}
 
 // True if a comma-separated header value contains the token.
 bool has_token(std::string_view list, std::string_view token) noexcept {
@@ -30,8 +19,6 @@ bool has_token(std::string_view list, std::string_view token) noexcept {
         list.remove_prefix(comma + 1);
     }
 }
-
-Head failed(int status) { Head head; head.error = status; return head; }
 
 std::string_view reason(int status) noexcept {
     switch (status) {
@@ -57,6 +44,11 @@ std::string_view reason(int status) noexcept {
     }
 }
 
+} // namespace
+
+namespace detail {
+Head failed(int status) { Head head; head.error = status; return head; }
+
 // Rejects values that would allow response splitting or conflicting framing.
 bool valid(const Response &r) noexcept {
     return r.status >= 200 && r.status <= 599 && std::ranges::all_of(r.headers, [](const Header &h) {
@@ -81,16 +73,6 @@ std::string serialize(const Response &r, bool keep_alive, bool head_only) {
     return out;
 }
 
-} // namespace
-
-namespace detail {
-bool iequals(std::string_view a, std::string_view b) noexcept { return http::iequals(a, b); }
-bool is_token(std::string_view s) noexcept { return http::is_token(s); }
-bool is_value(std::string_view s) noexcept { return http::is_value(s); }
-bool is_target(std::string_view s) noexcept { return http::is_target(s); }
-bool valid(const Response &r) noexcept { return http::valid(r); }
-std::string serialize(const Response &r, bool keep_alive, bool head_only) { return http::serialize(r, keep_alive, head_only); }
-std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked) { return http::serialize_head(r, keep_alive, length, chunked); }
 std::string chunk_frame(std::string_view data) {
     char size[20];
     const auto end = std::to_chars(size, size + sizeof size, data.size(), 16).ptr;
@@ -98,7 +80,6 @@ std::string chunk_frame(std::string_view data) {
     out.append("\r\n").append(data).append("\r\n");
     return out;
 }
-Head failed(int status) { return http::failed(status); }
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed) {
     const auto origin = request.header_view("origin");
     if (!origin) return true;

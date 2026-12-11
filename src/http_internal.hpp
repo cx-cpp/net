@@ -1,15 +1,12 @@
 #pragma once
 #include "ieum/itda/http.hpp"
+#include "text_internal.hpp"
 #include <array>
 #include <span>
 
 // Pieces shared by the HTTP code; Stream needs read_some, write_all and close like TcpStream.
 namespace ieum::itda::http::detail {
 
-bool iequals(std::string_view a, std::string_view b) noexcept;
-bool is_token(std::string_view s) noexcept;
-bool is_value(std::string_view s) noexcept;
-bool is_target(std::string_view s) noexcept;
 bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only);
 std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked);
@@ -20,8 +17,6 @@ const Handler *special_handler(const Handler &handler, const Request &request); 
 std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one
 std::string websocket_accept(std::string_view key);
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
-
-std::string_view trim(std::string_view s) noexcept;
 
 template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { co_await stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
 
