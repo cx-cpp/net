@@ -18,7 +18,7 @@
 namespace ieum::itda::http {
 
 inline constexpr std::size_t max_head_size = 8 * 1024;
-inline constexpr std::size_t max_body_size = 1024 * 1024;
+inline constexpr std::size_t max_body_size = 1024 * 1024; // of a body received whole; Limits::max_streamed_body is for http::Body
 
 struct Header { std::string name, value; };
 
@@ -38,11 +38,34 @@ public:
     using std::invalid_argument::invalid_argument;
 };
 
+namespace detail {
+struct BodyStream {
+    std::function<Task<std::optional<std::string>>()> next; // std::nullopt ends the body
+    std::optional<std::uint64_t> length{};                  // known size: Content-Length instead of chunked
+};
+} // namespace detail
+
+// A request body received piece by piece: a handler with a parameter of this type is called as soon as the header has arrived.
+// Take it by value and use it only until the handler returns.
+class Body {
+public:
+    explicit Body(std::shared_ptr<detail::BodyStream> source) noexcept : source_(std::move(source)) {}
+    Body(Body &&) = default;
+    Body &operator=(Body &&) = default;
+    // The next piece, never empty, or std::nullopt after the last one. Throws when the body cannot be completed:
+    // std::system_error when the client leaves or a piece takes longer than Timeouts::body, Error for a bad or too large body.
+    Task<std::optional<std::string>> next() { return source_->next(); }
+
+private:
+    std::shared_ptr<detail::BodyStream> source_;
+};
+
 struct Request {
     std::string method, target, body;
     int minor_version = 1;
     std::vector<Header> headers;
     std::vector<Header> params{}; // path parameters filled in by Router, values are not percent-decoded
+    std::shared_ptr<detail::BodyStream> body_source{}; // set by the server for a handler that takes http::Body; body is empty then
 
     // Lookups return copies (fallback when missing), so nothing here can dangle.
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
@@ -63,13 +86,6 @@ struct Request {
 
 // Decodes %XX escapes; a malformed escape is kept as is. In query strings '+' also means a space.
 std::string url_decode(std::string_view text, bool plus_as_space = false);
-
-namespace detail {
-struct BodyStream {
-    std::function<Task<std::optional<std::string>>()> next; // std::nullopt ends the body
-    std::optional<std::uint64_t> length{};                  // known size: Content-Length instead of chunked
-};
-} // namespace detail
 
 struct Response {
     int status = 200;
@@ -116,13 +132,14 @@ struct Head {
     bool keep_alive = true;
 };
 
-// Parses a request line and headers ending in an empty line.
-Head parse_head(std::string_view head);
+// Parses a request line and headers ending in an empty line; a Content-Length above max_length is an error 413.
+Head parse_head(std::string_view head, std::size_t max_length = max_body_size);
 
 // Incremental decoder for a chunked request body. Feed it whatever has been read so far.
 class ChunkedDecoder {
 public:
     enum class Status { need_more, done, error };
+    explicit ChunkedDecoder(std::size_t max_size = max_body_size) noexcept : max_size_(max_size) {}
     // Consumes bytes from the front of buffer and appends decoded data to body; bytes after the body stay in buffer.
     Status feed(std::string &buffer, std::string &body);
     int error() const noexcept { return error_; } // HTTP status to reply with after Status::error
@@ -130,7 +147,7 @@ public:
 private:
     Status fail(int status) noexcept { error_ = status; return Status::error; }
     enum class State { size, data, data_end, trailer } state_ = State::size;
-    std::size_t remaining_ = 0, total_ = 0, trailer_bytes_ = 0;
+    std::size_t max_size_, remaining_ = 0, total_ = 0, trailer_bytes_ = 0;
     int error_ = 0;
 };
 
@@ -141,15 +158,16 @@ using Handler = std::function<Task<Response>(Request &&)>;
 struct Timeouts {
     std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
     std::chrono::milliseconds header{10'000}; // whole header, from its first byte
-    std::chrono::milliseconds body{30'000};   // whole body
+    std::chrono::milliseconds body{30'000};   // whole body; each piece for a handler that takes http::Body
     std::chrono::milliseconds write{30'000};  // whole response; each piece of a streamed one
     std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
-    std::chrono::milliseconds handler{30'000}; // a handler that suspends: 503 and close, but it still runs to its end; 0 means no limit
+    std::chrono::milliseconds handler{30'000}; // a handler that suspends: 503 and close, but it still runs to its end; 0 means no limit; not applied with http::Body
 };
 
 struct Limits {
     std::size_t max_connections = 0; // 0 means RLIMIT_NOFILE minus a reserve; extra connections get 503 and are closed
     std::chrono::milliseconds accept_backoff{50}; // pause after accept fails for lack of fds or memory
+    std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
 };
 
 // Accepts connections until the loop stops.
@@ -180,11 +198,25 @@ struct Options {
     Limits limits{};
 };
 
+class Router;
+
 namespace detail {
 void run_impl(const Options &options, Handler handler);
 
+// What a Handler holds for a function that takes http::Body; the server looks for this type before it reads a body.
+struct StreamingHandler {
+    std::function<Task<Response>(Request &&, Body)> call;
+    Task<Response> operator()(Request &&request) const; // a request that was already received whole gives its body as one piece
+};
+
+template <class F> Handler streaming(F call) {
+    if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request &&, Body>, Task<Response>>) return StreamingHandler{std::move(call)};
+    else return StreamingHandler{[call = std::move(call)](Request &&request, Body body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
+}
+
 // Accepts f(), f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
-template <class F> Handler adapt(F f) {
+// With http::Body: f(request, body), f(body) or f(loop, request, body).
+template <class F> Handler buffered(F f) {
     auto call = [f = std::move(f)](Request &&request) {
         if constexpr (std::is_invocable_v<const F &, EventLoop &, Request>) return f(EventLoop::current(), std::move(request));
         else if constexpr (std::is_invocable_v<const F &, Request>) return f(std::move(request));
@@ -194,12 +226,27 @@ template <class F> Handler adapt(F f) {
     else return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
 }
 
-// handler(request, args...) or handler(args...) as a one-argument handler. The args are stored once and copied into by-value parameters per request.
+template <class F> Handler adapt(F f) {
+    if constexpr (std::is_same_v<F, Router>) return f; // not wrapped, so the server can ask it about each route
+    else if constexpr (std::is_invocable_v<const F &, EventLoop &, Request, Body>)
+        return streaming([f = std::move(f)](Request &&request, Body body) { return f(EventLoop::current(), std::move(request), std::move(body)); });
+    else if constexpr (std::is_invocable_v<const F &, Request, Body>)
+        return streaming([f = std::move(f)](Request &&request, Body body) { return f(std::move(request), std::move(body)); });
+    else if constexpr (std::is_invocable_v<const F &, EventLoop &, Request> || std::is_invocable_v<const F &, Request> || std::is_invocable_v<const F &>)
+        return buffered(std::move(f));
+    else return streaming([f = std::move(f)](Request &&, Body body) { return f(std::move(body)); });
+}
+
+// handler(request, args...) or handler(args...) as a handler without the args; with http::Body, handler(request, body, args...) or handler(body, args...). The args are stored once and copied into by-value parameters per request.
 template <class F, class... Args> auto bind(F f, Args... args) {
     if constexpr (sizeof...(Args) == 0) return f;
+    else if constexpr (std::is_invocable_v<const F &, Request, Body, const Args &...>)
+        return [f = std::move(f), ... args = std::move(args)](Request &&request, Body body) { return f(std::move(request), std::move(body), args...); };
+    else if constexpr (std::is_invocable_v<const F &, Body, const Args &...>)
+        return [f = std::move(f), ... args = std::move(args)](Request &&, Body body) { return f(std::move(body), args...); };
     else {
         static_assert(std::is_invocable_v<const F &, Request, const Args &...> || std::is_invocable_v<const F &, const Args &...>,
-                      "itda: the handler must be callable as handler(Request, args...) or handler(args...)");
+                      "itda: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
         if constexpr (std::is_invocable_v<const F &, Request, const Args &...>)
             return [f = std::move(f), ... args = std::move(args)](Request &&request) { return f(std::move(request), args...); }; // by reference: a coroutine may keep const Request&
         else return [f = std::move(f), ... args = std::move(args)](Request &&) { return f(args...); };
@@ -221,10 +268,13 @@ public:
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
     Router &files(std::string prefix, const std::string &directory);
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
+    bool streams_body(const Request &request) const; // whether the matching handler takes http::Body
 
 private:
     struct Route { std::string method, pattern; std::vector<std::string> segments; bool dynamic; Handler handler; }; // static routes compare whole paths
     Router &add(std::string method, std::string pattern, Handler handler);
+    const Route *find(const Request &request, std::vector<Header> &params, std::string *allowed) const;
+    bool streaming_ = false; // some route takes http::Body; without one, requests are not matched twice
     struct Mount { std::string prefix, root; };
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;

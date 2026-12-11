@@ -175,7 +175,7 @@ Task<> tls_session(TcpStream tcp, std::shared_ptr<detail::Shared> shared, TlsCon
     try {
         TlsStream stream(std::move(tcp), *context);
         co_await stream.handshake(Clock::now() + shared->timeouts.handshake);
-        co_await detail::exchange(stream, shared->handler, shared->timeouts);
+        co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->max_streamed_body);
     } catch (const std::system_error &) {}
 }
 } // namespace

@@ -93,7 +93,7 @@ std::string serialize(const Response &r, bool keep_alive, bool head_only) {
 // Timeouts and peer resets just end the connection without logging.
 Task<> plain_session(TcpStream stream, std::shared_ptr<detail::Shared> shared) {
     struct Active { detail::Shared &s; ~Active() { --s.active; } } active{*shared}; // the caller already counted this connection
-    try { co_await detail::exchange(stream, shared->handler, shared->timeouts); } catch (const std::system_error &) {}
+    try { co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->max_streamed_body); } catch (const std::system_error &) {}
 }
 
 } // namespace
@@ -111,6 +111,23 @@ std::string chunk_frame(std::string_view data) {
     return out;
 }
 Head failed(int status) { return http::failed(status); }
+bool streams_body(const Handler &handler, const Request &request) {
+    if (handler.target<StreamingHandler>()) return true;
+    const Router *router = handler.target<Router>();
+    return router && router->streams_body(request);
+}
+Task<Response> StreamingHandler::operator()(Request &&request) const {
+    auto source = std::move(request.body_source);
+    if (!source) {
+        source = std::make_shared<BodyStream>();
+        source->next = [rest = std::make_shared<std::string>(request.body)] {
+            std::optional<std::string> piece;
+            if (!rest->empty()) piece = std::exchange(*rest, {});
+            return Task<std::optional<std::string>>::ready(std::move(piece));
+        };
+    }
+    return call(std::move(request), Body{std::move(source)});
+}
 bool out_of_resources(const std::error_code &e) noexcept { return e == std::errc::too_many_files_open || e == std::errc::too_many_files_open_in_system || e == std::errc::no_buffer_space || e == std::errc::not_enough_memory; }
 std::size_t default_max_connections() noexcept {
     rlimit limit{};
@@ -227,6 +244,7 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     std::vector<std::string> segments;
     for (const auto part : split_path(pattern)) segments.emplace_back(part);
     const bool dynamic = std::ranges::any_of(segments, [](const std::string &s) { return s.starts_with(':'); });
+    streaming_ = streaming_ || handler.target<detail::StreamingHandler>() || (handler.target<Router>() && handler.target<Router>()->streaming_);
     routes_.push_back({std::move(method), std::move(pattern), std::move(segments), dynamic, std::move(handler)});
     return *this;
 }
@@ -241,23 +259,37 @@ Router &Router::files(std::string prefix, const std::string &directory) {
     return *this;
 }
 
-Task<Response> Router::operator()(Request &&request) const {
+// The first route for the path and method; when only other methods match the path, they are listed in *allowed.
+const Router::Route *Router::find(const Request &request, std::vector<Header> &params, std::string *allowed) const {
     const std::string_view path = request.path_view();
     std::vector<std::string_view> parts; // split once, and only when a pattern has parameters
     bool split = false;
-    std::vector<Header> params;
-    std::string allowed;
     for (const auto &route : routes_) {
         if (route.dynamic) {
             if (!split) { parts = split_path(path); split = true; }
             if (!match(route.segments, parts, params)) continue;
         } else if (route.pattern != path) continue;
-        if (route.method == request.method || (route.method == "GET" && request.method == "HEAD")) {
-            if (route.dynamic) request.params = std::move(params);
-            return route.handler(std::move(request));
-        }
-        if (allowed.find(route.method) == std::string::npos) allowed += (allowed.empty() ? "" : ", ") + route.method;
+        if (route.method == request.method || (route.method == "GET" && request.method == "HEAD")) return &route;
+        if (allowed && allowed->find(route.method) == std::string::npos) *allowed += (allowed->empty() ? "" : ", ") + route.method;
     }
+    return nullptr;
+}
+
+bool Router::streams_body(const Request &request) const {
+    if (!streaming_) return false;
+    std::vector<Header> params;
+    const Route *route = find(request, params, nullptr);
+    return route && detail::streams_body(route->handler, request);
+}
+
+Task<Response> Router::operator()(Request &&request) const {
+    std::vector<Header> params;
+    std::string allowed;
+    if (const Route *route = find(request, params, &allowed)) {
+        if (route->dynamic) request.params = std::move(params);
+        return route->handler(std::move(request));
+    }
+    const std::string_view path = request.path_view();
     if (allowed.empty() && (request.method == "GET" || request.method == "HEAD"))
         for (const auto &mount : mounts_)
             if (path.starts_with(mount.prefix)) return Task<Response>::ready(detail::file_under(mount.root, path.substr(mount.prefix.size())));
@@ -265,7 +297,7 @@ Task<Response> Router::operator()(Request &&request) const {
     return Task<Response>::ready(Response{.status = 404, .body = "not found\n"});
 }
 
-Head parse_head(std::string_view text) {
+Head parse_head(std::string_view text, std::size_t max_length) {
     if (!text.ends_with("\r\n\r\n")) return failed(400);
     text.remove_suffix(2);
     auto next_line = [&text] {
@@ -304,7 +336,7 @@ Head parse_head(std::string_view text) {
         if (iequals(name, "content-length")) {
             const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), head.content_length);
             if (has_length || value.empty() || ptr != value.data() + value.size()) return failed(400);
-            if (ec != std::errc{} || head.content_length > max_body_size) return failed(413);
+            if (ec != std::errc{} || head.content_length > max_length) return failed(413);
             has_length = true;
         }
         if (iequals(name, "host")) ++hosts;
@@ -334,7 +366,7 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
             if (std::from_chars(digits.data(), digits.data() + digits.size(), size, 16).ec != std::errc{}) return fail(413);
             buffer.erase(0, end + 2);
             if (size == 0) { state_ = State::trailer; break; }
-            if (size > max_body_size - total_) return fail(413);
+            if (size > max_size_ - total_) return fail(413);
             total_ += size;
             remaining_ = size;
             state_ = State::data;

@@ -69,6 +69,7 @@
 |---|---|
 | `Header { name, value }` | 헤더 한 줄 |
 | `Request` | `method`, `target`, `body`, `minor_version`, `headers`, `params` |
+| `Body` | 조각으로 받는 요청 본문. `Async<std::optional<std::string>> next()` |
 | `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `path`, `header_view`, `path_view` |
 | `Response` | `status`, `headers`, `body`, `header(name)` |
 | `Response`의 정적 함수 | `text`, `html`, `json`, `redirect`, `file`, `stream` |
@@ -86,7 +87,7 @@
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
 | `Options` | `host`, `port`, `threads`, `timeouts`, `limits` |
 | `Timeouts` | `idle`, `header`, `body`, `write`, `handshake`, `handler` |
-| `Limits` | `max_connections`, `accept_backoff` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
@@ -102,8 +103,8 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Head parse_head(text)` | `error`, `request`, `content_length`, `chunked`, `keep_alive` |
-| `ChunkedDecoder` | `feed(buffer, body)`, `error()` |
+| `Head parse_head(text, max_length = max_body_size)` | `error`, `request`, `content_length`, `chunked`, `keep_alive` |
+| `ChunkedDecoder` | `ChunkedDecoder(max_size = max_body_size)`, `feed(buffer, body)`, `error()` |
 | `url_decode(text, plus_as_space = false)` | 퍼센트 디코딩 |
 
 ## `<ieum/itda/tls.hpp>` (`ITDA_TLS=ON`)

@@ -74,7 +74,14 @@ std::size_t count(const std::string &s, const std::string &what) {
     return n;
 }
 
-int late_finished = 0;
+int late_finished = 0, uploads_failed = 0;
+
+Task<http::Response> upload(http::Request, http::Body body) {
+    std::size_t size = 0;
+    try { while (auto piece = co_await body.next()) size += piece->size(); }
+    catch (...) { ++uploads_failed; throw; }
+    co_return http::Response::text("got " + std::to_string(size));
+}
 
 Task<http::Response> handle(const http::Request &r) {
     if (r.target == "/slow") { co_await sleep_for(400ms); late_finished += r.header("host") == "x"; }
@@ -133,6 +140,36 @@ void test_https_client(TlsContext &context, const std::filesystem::path &dir) {
     loop.run();
 }
 
+void test_streaming_body(TlsContext &context) {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.post("/upload", upload);
+    loop.spawn(http::serve_tls(loop, listener, context, router, {.body = 200ms}, {.max_streamed_body = 3 * 1024 * 1024}));
+    std::thread client([&, port = listener.port()] {
+        const std::string head = "POST /upload HTTP/1.1\r\nHost: x\r\nConnection: close\r\n";
+        const std::string size = "200000", data(0x200000, 'x'); // 2 MiB, over the limit for buffered bodies
+        const std::string chunk = size + "\r\n" + data + "\r\n";
+        CHECK(https(port, head + "Content-Length: " + std::to_string(data.size()) + "\r\n\r\n" + data).ends_with("got 2097152"));
+        CHECK(https(port, head + "Transfer-Encoding: chunked\r\n\r\n" + chunk + "0\r\n\r\n").ends_with("got 2097152"));
+        CHECK(https(port, head + "Transfer-Encoding: chunked\r\n\r\n" + chunk + chunk + "0\r\n\r\n").starts_with("HTTP/1.1 413"));
+        CHECK(https(port, head + "Content-Length: 10\r\n\r\nabc").empty()); // the body stalls
+        const int fd = open_to(port); // leaves in the middle of the body
+        SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+        SSL *ssl = SSL_new(ctx);
+        SSL_set_fd(ssl, fd);
+        const std::string partial = head + "Content-Length: 10\r\n\r\nabc";
+        CHECK(SSL_connect(ssl) == 1 && SSL_write(ssl, partial.data(), static_cast<int>(partial.size())) > 0);
+        SSL_free(ssl);
+        SSL_CTX_free(ctx);
+        ::close(fd);
+        std::this_thread::sleep_for(100ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 int main() {
     char pattern[] = "/tmp/itda-tls-XXXXXX";
     CHECK(::mkdtemp(pattern));
@@ -174,6 +211,9 @@ int main() {
         CHECK(Clock::now() - start < 5s);
         ::close(fd);
     });
+
+    test_streaming_body(context);
+    CHECK(uploads_failed == 3);
 
     test_https_client(context, dir);
 

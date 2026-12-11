@@ -48,6 +48,7 @@ int main() {
 | `itda::Async<Response> f(Request)` | `co_await`를 사용합니다. |
 | `... f(Request, 값...)` 또는 `... f(값...)` | 등록할 때 지정한 값을 받습니다. |
 | `... f(itda::EventLoop &, Request)` | 이벤트 루프를 사용합니다. |
+| `itda::Async<Response> f(Request, http::Body)` | [본문을 조각으로 받습니다](#스트리밍-요청-본문). |
 
 `Request`는 값 또는 `const Request &`로 받을 수 있습니다.
 
@@ -97,7 +98,7 @@ itda::Async<Response> slow(Request) {
 | `target` | 쿼리를 포함한 요청 대상 |
 | `minor_version` | HTTP/1.1이면 1 |
 | `headers` | 받은 순서대로의 헤더 |
-| `body` | 전체 본문. chunked 요청은 이어 붙인 결과입니다. |
+| `body` | 전체 본문. chunked 요청은 이어 붙인 결과입니다. [`http::Body`](#스트리밍-요청-본문)를 받는 핸들러에서는 비어 있습니다. |
 
 | 함수 | 반환 |
 |---|---|
@@ -149,6 +150,48 @@ Response count() {
 - 앞 조각을 보낸 뒤에 함수를 다시 호출합니다. 빈 문자열 조각은 건너뜁니다.
 - 함수가 예외를 던지면 마지막 조각 없이 연결을 닫습니다.
 - `HEAD` 요청에는 함수를 호출하지 않습니다.
+
+## 스트리밍 요청 본문
+
+핸들러에 `http::Body` 인자가 있으면 서버는 헤더를 받은 직후 핸들러를 호출합니다. 핸들러는 본문을 도착하는 대로 조각 단위로 읽습니다. 큰 업로드를 메모리에 모두 담지 않을 때 사용합니다. 인자가 없는 핸들러는 본문을 전부 받은 뒤에 호출합니다.
+
+```cpp
+itda::Async<Response> upload(Request request, http::Body body) {
+    std::size_t size = 0;
+    while (auto piece = co_await body.next()) size += piece->size();   // piece는 std::string
+    co_return Response::text("received " + std::to_string(size) + " bytes\n");
+}
+
+router.post("/upload", upload);
+```
+
+- `next()`는 조각을 `std::optional<std::string>`으로 반환하고, 본문이 끝나면 `std::nullopt`를 반환합니다. 조각의 크기는 정해져 있지 않으며 빈 조각은 없습니다.
+- `Content-Length` 본문과 chunked 본문, HTTP와 HTTPS에서 동작합니다.
+- 등록할 때 지정한 값은 `Body` 다음의 인자로 받습니다: `router.post("/upload", save, dir)`는 `save(request, body, dir)`을 호출합니다.
+- `Body`는 값으로 받고, 핸들러가 반환하기 전까지만 사용하세요. 이동만 가능합니다. 반환한 뒤에 `next()`를 호출하면 `std::logic_error`를 던집니다. 따라서 `Response::stream`의 함수에서는 읽을 수 없습니다.
+- `Router`나 `http::run`에 등록해야 조각으로 받습니다. `Router`를 다른 함수로 감싸면 본문을 전부(최대 1 MiB) 받은 뒤 한 조각으로 전달합니다.
+
+### 크기와 시간 제한
+
+- 본문은 최대 `Limits::max_streamed_body`(기본 100 MiB)입니다. 넘으면 413을 보냅니다. `Content-Length`가 이미 넘으면 핸들러를 호출하지 않습니다.
+- `Timeouts::body`(30초)는 `next()` 한 번마다 적용합니다.
+- `Timeouts::handler`는 적용하지 않습니다. 업로드가 끝난 뒤에 핸들러가 오래 멈춰도 제한이 없고, 조금씩 보내는 클라이언트는 연결을 오래 차지할 수 있습니다.
+
+### 본문을 끝까지 받지 못한 경우
+
+`next()`는 `std::nullopt` 대신 예외를 던지므로, 반복문 뒤의 코드는 본문을 모두 받은 경우에만 실행됩니다.
+
+| 상황 | 예외 | 응답 |
+|---|---|---|
+| 클라이언트가 연결을 끊음, 시간 초과 | `std::system_error` | 없이 연결을 닫음 |
+| 본문 크기 초과 | `http::Error` (413) | 413 |
+| 잘못된 chunk | `http::Error` (400, 431) | 해당 상태 |
+
+받던 파일을 지우는 등의 정리가 필요하면 예외를 잡거나 소멸자를 사용하세요. 예외를 잡아도 연결은 닫습니다. 본문 오류(413, 400, 431)에서 핸들러가 400 이상의 응답을 반환하면 그 응답을, 그 밖에는 해당 오류 상태를 보냅니다.
+
+### 본문을 다 읽지 않은 경우
+
+인증 실패처럼 본문을 다 읽지 않고 응답해도 됩니다. 서버는 응답을 보낸 뒤 연결을 닫으므로 남은 본문을 다음 요청으로 해석하지 않습니다. 클라이언트가 응답을 받을 수 있도록 닫기 전에 최대 `Timeouts::body` 동안 남은 본문을 읽어서 버립니다. `Expect: 100-continue` 요청에는 처음 `next()`를 호출할 때 `100 Continue`를 보냅니다.
 
 ## 파일 서빙
 
@@ -218,10 +261,10 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 |---|---|---|
 | `idle` | 60초 | 다음 요청의 첫 바이트 대기 |
 | `header` | 10초 | 헤더 전체 |
-| `body` | 30초 | 본문 전체 |
+| `body` | 30초 | 본문 전체. [스트리밍 요청 본문](#스트리밍-요청-본문)은 `next()`마다 |
 | `write` | 30초 | 응답 전체. 스트리밍은 조각마다 |
 | `handshake` | 10초 | TLS 핸드셰이크 |
-| `handler` | 30초 | 핸들러 실행. 0은 제한 없음 |
+| `handler` | 30초 | 핸들러 실행. 0은 제한 없음. `http::Body`를 받는 핸들러에는 적용하지 않음 |
 
 ### 핸들러 실행 시간 제한
 
@@ -247,8 +290,9 @@ itda: handler timed out: GET /report
 |---|---|---|
 | `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
+| `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
 
-헤더는 최대 8 KiB, 본문은 최대 1 MiB입니다.
+헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
 
 ## 오류 응답
 
@@ -265,13 +309,13 @@ const auto number = itda::attempt([&] { return std::stod(text); });
 if (!number) throw http::Error(400, "not a number");
 ```
 
-핸들러를 호출하기 전에 서버가 거절하는 요청은 다음과 같습니다. 응답 후 연결을 닫습니다.
+서버가 거절하는 요청은 다음과 같습니다. 응답 후 연결을 닫습니다. `http::Body`를 받는 핸들러에서는 본문 오류를 읽는 도중에 알 수 있습니다.
 
 | 상황 | 응답 |
 |---|---|
 | 잘못된 요청 줄이나 헤더, `Host` 누락 또는 중복 | 400 |
 | 잘못된 `Content-Length`, `Transfer-Encoding`과 `Content-Length` 동시 사용, 잘못된 chunk | 400 |
-| 본문이 1 MiB 초과 | 413 |
+| 본문이 1 MiB 초과 (`http::Body`는 `max_streamed_body` 초과) | 413 |
 | 헤더 또는 트레일러가 8 KiB 초과 | 431 |
 | chunked가 아닌 `Transfer-Encoding` | 501 |
 | 지원하지 않는 HTTP 버전 | 505 |
@@ -303,7 +347,7 @@ int main() {
 ## 제한 사항
 
 - [핸들러 실행 시간 제한](#핸들러-실행-시간-제한)은 핸들러를 중단하지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 실행하세요.
-- 본문을 전부 받은 뒤에 핸들러를 호출합니다.
+- 응답을 보내는 동안에는 요청 본문을 읽을 수 없습니다.
 - 파일 읽기는 이벤트 루프를 블로킹합니다.
 - 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다.
 - `http::run`은 TLS를 지원하지 않습니다. [`serve_tls`](07-tls.md)를 사용합니다.
