@@ -387,6 +387,7 @@ void test_unread_messages() {
         CHECK(got == std::pair(close_frame, code_of(1008) + "messages not read"));
         stopped->raw(frame(close_frame, code_of(1008)));
         while (stopped->frame().first != -1) {}
+        std::this_thread::sleep_for(300ms); // the handlers learn of it at their next send, up to 100 ms later
     });
     CHECK(seen->ended == 2);
 }
