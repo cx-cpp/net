@@ -398,7 +398,7 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
                 Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
                 co_await respond(id, stream, std::move(late), head_only);
                 std::fprintf(stderr, "itda: handler timed out: %s\n", line.c_str());
-                co_await Finish{work};
+                co_await Joined{work};
                 co_return;
             }
             response = co_await work;

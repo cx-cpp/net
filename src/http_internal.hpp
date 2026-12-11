@@ -84,34 +84,6 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     co_return !source.length || sent == *source.length;
 }
 
-// Starts the task and waits until it finishes or the deadline passes; false means it is still running.
-struct TimeLimit {
-    EventLoop &loop;
-    Task<Response> &task;
-    Deadline deadline;
-    std::optional<EventLoop::Sleepers::iterator> timer{};
-
-    bool await_ready() const noexcept { return false; }
-    bool await_suspend(std::coroutine_handle<> h) {
-        if (!task.await_suspend(h)) return false; // finished without suspending, so no timer
-        timer = loop.wake_at(deadline, h);
-        return true;
-    }
-    bool await_resume() noexcept {
-        if (!task.await_ready()) { task.resume_on_finish(std::noop_coroutine()); return false; } // the timer fired
-        if (timer) loop.cancel_wake(*timer);
-        return true;
-    }
-};
-
-// Waits for a task that outlived its time limit; its result or exception is dropped.
-struct Finish {
-    Task<Response> &task;
-    bool await_ready() const noexcept { return task.await_ready(); }
-    void await_suspend(std::coroutine_handle<> h) noexcept { task.resume_on_finish(h); }
-    void await_resume() const noexcept {}
-};
-
 // The unread part of a streamed request body. buffer holds what was received after the head.
 struct Incoming {
     std::string &buffer;
@@ -294,7 +266,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
                 const auto method_end = line.find(' ');
                 const auto path_end = line.find_first_of(" ?", method_end + 1);
                 std::fprintf(stderr, "itda: handler timed out: %.*s\n", static_cast<int>(path_end), line.data());
-                co_await Finish{work}; // the connection keeps counting toward max_connections until then
+                co_await Joined{work}; // the connection keeps counting toward max_connections until then
                 co_return;
             }
             response = co_await work;
