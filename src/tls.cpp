@@ -71,13 +71,19 @@ int select_protocol(SSL *ssl, const unsigned char **out, unsigned char *out_leng
     return SSL_TLSEXT_ERR_NOACK;
 }
 
+// The settings that servers and clients share.
+SSL_CTX *new_context(const SSL_METHOD *method) {
+    SSL_CTX *ctx = SSL_CTX_new(method);
+    if (!ctx) fail_with_queue("SSL_CTX_new");
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION | SSL_OP_IGNORE_UNEXPECTED_EOF); // a peer that just closes the socket reads as a plain EOF
+    SSL_CTX_set_mode(ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER | SSL_MODE_RELEASE_BUFFERS);
+    return ctx;
+}
+
 } // namespace
 
-TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(SSL_CTX_new(TLS_server_method())) {
-    if (!ctx_) fail_with_queue("SSL_CTX_new");
-    SSL_CTX_set_min_proto_version(ctx_, TLS1_2_VERSION);
-    SSL_CTX_set_options(ctx_, SSL_OP_NO_RENEGOTIATION | SSL_OP_IGNORE_UNEXPECTED_EOF); // a peer that just closes the socket reads as a plain EOF
-    SSL_CTX_set_mode(ctx_, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER | SSL_MODE_RELEASE_BUFFERS);
+TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_context(TLS_server_method())) {
     if (SSL_CTX_use_certificate_chain_file(ctx_, certificate_chain_pem.c_str()) != 1 || SSL_CTX_use_PrivateKey_file(ctx_, private_key_pem.c_str(), SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(ctx_) != 1) {
         SSL_CTX_free(ctx_);
         fail_with_queue("loading the certificate and key");
@@ -85,11 +91,7 @@ TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::stri
     SSL_CTX_set_alpn_select_cb(ctx_, select_protocol, nullptr);
 }
 
-TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(SSL_CTX_new(TLS_client_method())) {
-    if (!ctx_) fail_with_queue("SSL_CTX_new");
-    SSL_CTX_set_min_proto_version(ctx_, TLS1_2_VERSION);
-    SSL_CTX_set_options(ctx_, SSL_OP_NO_RENEGOTIATION | SSL_OP_IGNORE_UNEXPECTED_EOF);
-    SSL_CTX_set_mode(ctx_, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER | SSL_MODE_RELEASE_BUFFERS);
+TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(new_context(TLS_client_method())) {
     SSL_CTX_set_verify(ctx_, SSL_VERIFY_PEER, nullptr);
     if ((ca_file.empty() ? SSL_CTX_set_default_verify_paths(ctx_) : SSL_CTX_load_verify_locations(ctx_, ca_file.c_str(), nullptr)) != 1) {
         SSL_CTX_free(ctx_);
