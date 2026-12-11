@@ -296,7 +296,7 @@ itda: handler timed out: GET /report
 
 | 필드 | 기본값 | 설명 |
 |---|---|---|
-| `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. |
+| `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. `threads`가 2 이상이면 스레드 수로 나눠 스레드마다 적용합니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
