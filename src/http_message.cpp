@@ -1,20 +1,9 @@
-#include "accept_internal.hpp"
-#include "http1_internal.hpp"
+#include "http_internal.hpp"
 #include <algorithm>
-#include <array>
 #include <charconv>
-#include <filesystem>
-#include <atomic>
-#include <csignal>
-#include <memory>
-#include <mutex>
-#include <span>
-#include <sys/resource.h>
 #include <stdexcept>
-#include <system_error>
-#include <thread>
-#include <vector>
 
+// Parsing and writing HTTP/1.1 messages, and the accessors of Request and Response.
 namespace ieum::itda::http {
 
 namespace {
@@ -92,12 +81,6 @@ std::string serialize(const Response &r, bool keep_alive, bool head_only) {
     return out;
 }
 
-// Timeouts and peer resets just end the connection without logging.
-Task<> plain_session(TcpStream stream, std::shared_ptr<detail::Shared> shared) {
-    struct Active { detail::Shared &s; ~Active() { --s.active; } } active{*shared}; // the caller already counted this connection
-    try { co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits); } catch (const std::system_error &) {}
-}
-
 } // namespace
 
 namespace detail {
@@ -116,11 +99,6 @@ std::string chunk_frame(std::string_view data) {
     return out;
 }
 Head failed(int status) { return http::failed(status); }
-const Handler *special_handler(const Handler &handler, const Request &request) {
-    if (handler.target<StreamingHandler>() || handler.target<WebSocketHandler>()) return &handler;
-    const Router *router = handler.target<Router>();
-    return router ? router->special_handler(request) : nullptr;
-}
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed) {
     const auto origin = request.header_view("origin");
     if (!origin) return true;
@@ -143,30 +121,6 @@ std::string upgrade_reply(const Head &head) {
     if (!upgrade || !connection || !version || *version != "13" || !key || key->size() != 24 || !key->ends_with("==") ||
         !std::ranges::all_of(key->substr(0, 22), [](char c) { return is_alnum(c) || c == '+' || c == '/'; })) return {};
     return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + websocket_accept(*key) + "\r\n\r\n";
-}
-namespace {
-Task<Response> holding(Task<Response> work, std::unique_ptr<Body>) { co_return co_await std::move(work); }
-} // namespace
-Task<Response> StreamingHandler::operator()(Request &&request) const {
-    auto source = std::move(request.body_source);
-    if (!source) {
-        source = std::make_shared<BodyStream>();
-        source->next = [rest = std::make_shared<std::string>(request.body)] {
-            std::optional<std::string> piece;
-            if (!rest->empty()) piece = std::exchange(*rest, {});
-            return Task<std::optional<std::string>>::ready(std::move(piece));
-        };
-    }
-    // Not a coroutine up to here: call() must take the request now, while the caller still has it.
-    auto body = std::make_unique<Body>(std::move(source));
-    Task<Response> work = call(std::move(request), std::move(*body));
-    return holding(std::move(work), std::move(body));
-}
-bool out_of_resources(const std::error_code &e) noexcept { return e == std::errc::too_many_files_open || e == std::errc::too_many_files_open_in_system || e == std::errc::no_buffer_space || e == std::errc::not_enough_memory; }
-std::size_t default_max_connections() noexcept {
-    rlimit limit{};
-    if (::getrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY) return 100'000;
-    return limit.rlim_cur > 64 ? limit.rlim_cur - 32 : 32; // keep a reserve for the listener, files and the loop
 }
 } // namespace detail
 
@@ -248,89 +202,6 @@ std::string Request::query(std::string_view name, std::string fallback) const {
     return find_query(target, name, &value) ? value : fallback;
 }
 bool Request::has_query(std::string_view name) const { return find_query(target, name, nullptr); }
-
-namespace {
-std::vector<std::string_view> split_path(std::string_view path) {
-    std::vector<std::string_view> parts;
-    for (std::size_t at = 0;;) {
-        const auto slash = path.find('/', at);
-        parts.push_back(path.substr(at, slash == std::string_view::npos ? slash : slash - at));
-        if (slash == std::string_view::npos) return parts;
-        at = slash + 1;
-    }
-}
-
-bool match(const std::vector<std::string> &pattern, const std::vector<std::string_view> &parts, std::vector<Header> &params) {
-    if (pattern.size() != parts.size()) return false;
-    params.clear();
-    for (std::size_t i = 0; i < pattern.size(); ++i) {
-        if (pattern[i].starts_with(':')) {
-            if (parts[i].empty()) return false;
-            params.push_back({pattern[i].substr(1), std::string(parts[i])});
-        } else if (pattern[i] != parts[i]) return false;
-    }
-    return true;
-}
-} // namespace
-
-Router &Router::add(std::string method, std::string pattern, Handler handler) {
-    if (pattern.empty() || pattern.front() != '/') throw std::invalid_argument("route pattern must start with '/'");
-    std::vector<std::string> segments;
-    for (const auto part : split_path(pattern)) segments.emplace_back(part);
-    const bool dynamic = std::ranges::any_of(segments, [](const std::string &s) { return s.starts_with(':'); });
-    const Router *nested = handler.target<Router>();
-    special_ = special_ || handler.target<detail::StreamingHandler>() || handler.target<detail::WebSocketHandler>() || (nested && nested->special_);
-    routes_.push_back({std::move(method), std::move(pattern), std::move(segments), dynamic, std::move(handler)});
-    return *this;
-}
-
-Router &Router::files(std::string prefix, const std::string &directory) {
-    if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("file prefix must start with '/'");
-    if (prefix.back() != '/') prefix += '/';
-    std::error_code error;
-    const auto root = std::filesystem::canonical(directory, error);
-    if (error || !std::filesystem::is_directory(root)) throw std::invalid_argument("not a directory: " + directory);
-    mounts_.push_back({std::move(prefix), root.string()});
-    return *this;
-}
-
-// The first route for the path and method; when only other methods match the path, they are listed in *allowed.
-const Router::Route *Router::find(const Request &request, std::vector<Header> &params, std::string *allowed) const {
-    const std::string_view path = request.path_view();
-    std::vector<std::string_view> parts; // split once, and only when a pattern has parameters
-    bool split = false;
-    for (const auto &route : routes_) {
-        if (route.dynamic) {
-            if (!split) { parts = split_path(path); split = true; }
-            if (!match(route.segments, parts, params)) continue;
-        } else if (route.pattern != path) continue;
-        if (route.method == request.method || (route.method == "GET" && request.method == "HEAD")) return &route;
-        if (allowed && allowed->find(route.method) == std::string::npos) *allowed += (allowed->empty() ? "" : ", ") + route.method;
-    }
-    return nullptr;
-}
-
-const Handler *Router::special_handler(const Request &request) const {
-    if (!special_) return nullptr;
-    std::vector<Header> params;
-    const Route *route = find(request, params, nullptr);
-    return route ? detail::special_handler(route->handler, request) : nullptr;
-}
-
-Task<Response> Router::operator()(Request &&request) const {
-    std::vector<Header> params;
-    std::string allowed;
-    if (const Route *route = find(request, params, &allowed)) {
-        if (route->dynamic) request.params = std::move(params);
-        return route->handler(std::move(request));
-    }
-    const std::string_view path = request.path_view();
-    if (allowed.empty() && (request.method == "GET" || request.method == "HEAD"))
-        for (const auto &mount : mounts_)
-            if (path.starts_with(mount.prefix)) return Task<Response>::ready(detail::file_under(mount.root, path.substr(mount.prefix.size())));
-    if (!allowed.empty()) return Task<Response>::ready(Response{.status = 405, .headers = {{"Allow", std::move(allowed)}}, .body = "method not allowed\n"});
-    return Task<Response>::ready(Response{.status = 404, .body = "not found\n"});
-}
 
 Head parse_head(std::string_view text, std::size_t max_length) {
     if (!text.ends_with("\r\n\r\n")) return failed(400);
@@ -437,69 +308,6 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
         }
         }
     }
-}
-
-Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts, Limits limits) { return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, true, plain_session); }
-
-namespace {
-std::atomic<const std::vector<EventLoop *> *> g_loops{nullptr};
-void on_signal(int) { if (const auto *loops = g_loops.load()) for (EventLoop *loop : *loops) loop->stop(); } // stop() is signal-safe
-} // namespace
-
-namespace {
-detail::MakeTls g_make_tls = nullptr;
-detail::ServeTls g_serve_tls = nullptr;
-} // namespace
-void detail::set_tls_server(MakeTls make, ServeTls serve) noexcept { g_make_tls = make; g_serve_tls = serve; }
-
-void detail::run_impl(const Options &options, Handler handler) {
-    std::shared_ptr<void> tls; // one context for all threads
-    if (!options.certificate.empty() || !options.private_key.empty()) {
-        if (!g_make_tls) throw std::logic_error("itda: HTTPS needs the TLS module: link ieum::itda_tls and include <ieum/itda/tls.hpp>");
-        tls = g_make_tls(options.certificate, options.private_key);
-    }
-    const std::size_t count = std::max<std::size_t>(options.threads, 1);
-    Limits limits = options.limits;
-    if (count > 1) limits.max_connections = ((limits.max_connections ? limits.max_connections : default_max_connections()) + count - 1) / count; // the total is split evenly
-    std::vector<std::unique_ptr<EventLoop>> loops;
-    std::vector<std::unique_ptr<TcpListener>> listeners;
-    std::uint16_t port = options.port;
-    for (std::size_t i = 0; i < count; ++i) {
-        loops.push_back(std::make_unique<EventLoop>());
-        listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
-        port = listeners.front()->port(); // with port 0 the first listener picks it and the rest join it
-    }
-    std::vector<EventLoop *> all;
-    for (const auto &loop : loops) all.push_back(loop.get());
-    for (std::size_t i = 0; i < count; ++i) // each loop gets a copy of the handler
-        loops[i]->spawn(tls ? g_serve_tls(*loops[i], *listeners[i], tls.get(), handler, options.timeouts, limits) : serve(*loops[i], *listeners[i], handler, options.timeouts, limits));
-
-    struct sigaction action{}, old_int{}, old_term{};
-    action.sa_handler = on_signal;
-    sigemptyset(&action.sa_mask);
-    g_loops = &all;
-    sigaction(SIGINT, &action, &old_int);
-    sigaction(SIGTERM, &action, &old_term);
-
-    std::mutex mutex;
-    std::exception_ptr error;
-    const auto run_loop = [&](EventLoop &loop) {
-        try { loop.run(); }
-        catch (...) {
-            { const std::lock_guard lock(mutex); if (!error) error = std::current_exception(); }
-            for (EventLoop *other : all) other->stop();
-        }
-    };
-    std::vector<std::thread> workers;
-    for (std::size_t i = 1; i < count; ++i) workers.emplace_back(run_loop, std::ref(*loops[i]));
-    run_loop(*loops[0]);
-    for (EventLoop *loop : all) loop->stop(); // the main loop is done, so stop the others
-    for (auto &worker : workers) worker.join();
-
-    sigaction(SIGINT, &old_int, nullptr);
-    sigaction(SIGTERM, &old_term, nullptr);
-    g_loops = nullptr;
-    if (error) std::rethrow_exception(error);
 }
 
 } // namespace ieum::itda::http
