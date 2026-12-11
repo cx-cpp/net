@@ -39,3 +39,19 @@ write("hpack", bytes([len(get)]) + get + b"\x01\xbe", b"\x12\x40\x0acustom-key\x
 write("json", b'{"a":[1,-2.5e3,true,null,"\\u00e9\\ud83d\\ude00"]}', b"[[[[0]]]]", b"9223372036854775808", b'"\\n"')
 write("client", b"\0http://[::1]:8080/a?b#c\nHTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
       b"\x03https://example.com\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", b"\x02http://a\nHTTP/1.0 200 OK\r\n\r\nrest")
+
+for piece in (0, 7, 0x80):
+    for i, data in enumerate([
+        request(b"GET /static/big.bin") + request(b"GET /static/sub"), request(b"HEAD /static/a.txt"),
+        request(b"GET /reflect?v=%0d%0a&n=3", b"x: y\r\n") + request(b"GET /n/12"), request(b"GET /slow"),
+        request(b"PUT /ignore", b"Content-Length: 4\r\n", b"abcd"),
+        upgrade.replace(b"/ws", b"/talk") + b"".join(ws(0x81, o) for o in (b"s", b"b", b"g", b"x", b"p", b"c")) + ws(0x88, b"\x03\xe8"),
+        upgrade.replace(b"/ws", b"/shout") + ws(0x82, bytes(120)) * 12,
+        upgrade.replace(b"\r\n\r\n", b"\r\nOrigin: http://ok\r\n\r\n") + ws(0x89, b""),
+    ]):
+        (out / "server" / f"more{piece}-{i}").write_bytes(bytes([piece]) + data)
+write("socket", *(bytes([how]) + data for how in (0, 5, 0x40, 0x80) for data in [
+    request(b"GET /static/big.bin") * 3, request(b"POST /", b"Content-Length: 3\r\n", b"abc") + request(b"GET /static/a.txt")]))
+write("files", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
+write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
+write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
