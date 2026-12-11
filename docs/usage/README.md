@@ -53,7 +53,7 @@ hello
 | 전송 | IPv4, IPv6 TCP | UDP, Unix 도메인 소켓 |
 | HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버, HTTP/2 서버 | WebSocket 클라이언트, HTTP/2 클라이언트 |
 | HTTP 클라이언트 | `http://`, `https://` | 연결 재사용, 리다이렉트 |
-| TLS | TLS 1.2, TLS 1.3 | 서버의 SNI, ALPN, 클라이언트 인증서 |
+| TLS | TLS 1.2, TLS 1.3 | 선택적 클라이언트 인증서, 인증서 폐기 확인, kTLS |
 | 동시성 | 스레드별 이벤트 루프, 스레드 풀로 작업 넘기기 | 작업 취소, 핸들러 실행 시간 제한 |
 | JSON | 값 타입 | 구조체 자동 변환 |
 

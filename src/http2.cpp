@@ -390,6 +390,7 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
     const bool head_only = stream->request.method == "HEAD", streaming = stream->streaming;
     Response response{.status = status};
     if (!status) {
+        stream->request.client_name = client_name;
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
         // Only this request fails on a timeout; the connection goes on.
         RunHandler run(handler_, std::move(stream->request), streaming ? std::chrono::milliseconds(0) : timeouts_.handler);

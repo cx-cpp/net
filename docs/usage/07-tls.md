@@ -60,6 +60,49 @@ chmod 600 key.pem
 | 키 | 암호가 없는 키를 사용합니다. |
 | 갱신 | 인증서를 바꾸면 서버를 다시 시작해야 합니다. |
 
+## 도메인별 인증서 (SNI)
+
+서버 하나에서 도메인 여러 개를 받으려면 `add_certificate`로 이름마다 인증서를 추가하세요. 클라이언트가 보낸 SNI 이름으로 인증서를 고릅니다.
+
+```cpp
+itda::TlsContext context("default.pem", "default.key");
+context.add_certificate("example.com", "example.pem", "example.key");
+context.add_certificate("*.example.org", "org.pem", "org.key");
+```
+
+- 정확히 일치하는 이름을 먼저 찾고, 없으면 와일드카드를 찾습니다.
+- `*.`는 한 단계만 대신합니다. `*.example.org`는 `a.example.org`에 맞고, `example.org`와 `a.b.example.org`에는 맞지 않습니다.
+- 일치하는 이름이 없거나 SNI를 보내지 않으면 생성자에 지정한 인증서를 사용합니다.
+- 이름은 대소문자를 구분하지 않습니다. 같은 이름을 다시 추가하면 새 인증서로 바뀝니다.
+- 서버를 시작하기 전에 호출하세요. 실행 중에는 호출할 수 없습니다.
+- `http::run`은 인증서를 하나만 받습니다. 여러 개를 쓰려면 `serve_tls`를 사용하세요.
+
+## 클라이언트 인증서 (mTLS)
+
+`require_client_certificate`를 호출하면 지정한 CA가 서명한 인증서를 가진 클라이언트만 접속할 수 있습니다. 핸들러에서는 `Request::client_name`으로 인증서의 CN을 읽습니다.
+
+```cpp
+itda::Async<Response> handle(Request request) { co_return Response::text("hello " + request.client_name); }
+
+itda::TlsContext context("server.pem", "server.key");
+context.require_client_certificate("client-ca.pem");
+```
+
+- 인증서가 없거나 검증에 실패하면 핸드셰이크에서 연결을 끊습니다. 핸들러를 호출하지 않습니다.
+- `add_certificate`로 추가한 이름에도 똑같이 적용합니다.
+- 인증서에 CN이 없거나 CN에 NUL 문자가 있으면 `client_name`은 빈 문자열입니다.
+- 서버를 시작하기 전에 호출하세요.
+- 인증서 폐기 확인(CRL, OCSP)을 하지 않습니다.
+
+클라이언트는 `ClientOptions`에 인증서와 키를 지정합니다.
+
+```cpp
+itda::http::ClientOptions options;
+options.certificate = "client.pem";
+options.private_key = "client.key";
+auto response = co_await itda::http::get("https://example.com/", options);
+```
+
 ## `http::serve_tls`
 
 ```cpp
@@ -111,7 +154,9 @@ HTTP 요청은 [`http::get`](08-http-client.md#https)을 사용합니다.
 | 호출 | 상황 | 예외 |
 |---|---|---|
 | `TlsContext(cert, key)` | 파일 없음, 형식 오류, 인증서와 키 불일치 | `std::runtime_error` |
-| `TlsContext(client, ca_file)` | 인증서 파일을 읽지 못함 | `std::runtime_error` |
+| `add_certificate` | 위와 같은 파일 오류, 빈 이름, 클라이언트 설정에서 호출 | `std::runtime_error` |
+| `require_client_certificate` | CA 파일을 읽지 못함, 클라이언트 설정에서 호출 | `std::runtime_error` |
+| `TlsContext(client, ...)` | 인증서나 키 파일을 읽지 못함 | `std::runtime_error` |
 | `handshake` | 서버 인증서 검증 실패 | `std::runtime_error` |
 | `handshake` | 마감 지남, 상대가 닫음 | `std::system_error` |
 | `handshake`, `read_some`, `write_all` | 프로토콜 오류, 소켓 오류 | `std::system_error` |
@@ -123,6 +168,6 @@ HTTP 요청은 [`http::get`](08-http-client.md#https)을 사용합니다.
 - 포트 하나에서 평문과 TLS를 함께 받을 수 없습니다.
 - `max_connections`를 초과한 연결에는 503 없이 연결을 닫습니다.
 - `http::run`에 인증서와 키를 지정하면 HTTPS를 실행합니다. [HTTP/2](11-http2.md#https) 문서를 확인하세요.
-- 서버의 SNI, 클라이언트 인증서, kTLS를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
+- 클라이언트 인증서를 선택 사항으로 받는 설정, kTLS를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
 - 인증서 재적재, 핸드셰이크 속도 제한, 암호 목록 설정을 지원하지 않습니다.
 - 핸드셰이크는 비용이 큽니다. 클라이언트는 keep-alive를 사용하는 것이 좋습니다.

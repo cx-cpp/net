@@ -70,6 +70,7 @@ struct Request {
     std::shared_ptr<detail::BodyStream> body_source{}; // set by the server for a handler that takes http::Body; body is empty then
     std::shared_ptr<detail::WsState> upgrade{};        // set by the server for a WebSocket handshake
     int major_version = 1;                             // 2 over HTTP/2, where minor_version is 0
+    std::string client_name{};                         // CN of the verified client certificate (TlsContext::require_client_certificate), else empty
 
     // Lookups return copies (fallback when missing), so nothing here can dangle.
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
@@ -187,6 +188,7 @@ struct ClientOptions {
     std::chrono::milliseconds timeout{30'000}; // the whole exchange, including connecting
     std::vector<Header> headers{};             // Host, Content-Length, Transfer-Encoding and Connection are set by the client
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
+    std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
 inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
