@@ -1,7 +1,10 @@
 #pragma once
 #include "hpack.hpp"
+#include "coroutine_internal.hpp"
 #include "http_internal.hpp"
+#include <deque>
 #include <map>
+#include <memory>
 #include <sys/socket.h>
 
 // An HTTP/2 connection (RFC 9113). H2 holds the protocol state; one coroutine reads, one writes and each request runs in its own.

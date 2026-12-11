@@ -1,5 +1,7 @@
 #include "ieum/itda/tls.hpp"
-#include "http2_internal.hpp"
+#include "accept_internal.hpp"
+#include "client_internal.hpp"
+#include "http1_internal.hpp"
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
