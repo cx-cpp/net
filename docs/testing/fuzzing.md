@@ -4,9 +4,11 @@ libFuzzer로 itda에 무작위 입력을 넣어 크래시, 메모리 오류, 잘
 
 ## 요약
 
-- 대상 8개를 각각 1시간 실행했습니다.
+- 대상 11개와 큰 입력 설정 1개를 각각 1시간 실행했습니다.
 - 라이브러리 버그 1건을 찾아 고쳤습니다. 크기 줄과 트레일러 제한이 데이터가 나뉘어 도착하는 방식에 따라 다르게 적용됐습니다.
-- 그 밖의 크래시, 메모리 오류, 누수, 10초를 넘는 입력은 없었습니다.
+- 그 밖의 크래시, 메모리 오류, 누수, 데이터 경합, 제한 시간을 넘는 입력은 없었습니다.
+- 여러 스레드 대상에서 [멈춘 루프에 `send`하면 끝나지 않는 경우](#멈춘-루프의-연결에-보내면-끝나지-않음)를 확인했습니다. 코드는 바꾸지 않고 문서에 적었습니다.
+- TLS를 포함한 줄 커버리지는 92%입니다.
 - 이 결과는 "이 조건에서 찾지 못했다"는 뜻입니다. [퍼징하지 않은 범위](#퍼징하지-않은-범위)를 함께 확인하세요.
 
 ## 대상
@@ -21,12 +23,15 @@ libFuzzer로 itda에 무작위 입력을 넣어 크래시, 메모리 오류, 잘
 | `json` | `Json::parse`와 `dump` | 왕복한 값이 다르면 실패 |
 | `client` | 클라이언트의 URL과 응답 해석 | - |
 | `message` | 클라이언트가 보내는 요청 헤더와 서버가 보내는 응답 헤더 | 받아들인 값 때문에 줄이 늘어나면(헤더 주입) 실패 |
+| `tls` | 소켓 위의 TLS 서버: 핸드셰이크, SNI, ALPN, 클라이언트 인증서, 그 위의 HTTP, 깨뜨린 바이트와 TLS가 아닌 입력 | `client_name`이 인증서의 CN과 다르면 실패 (NUL, CN 없음, 긴 CN 포함) |
+| `fetch` | `connect`와 `fetch`: 루프백의 서버가 입력을 응답으로 보냅니다. http, https, IPv4, IPv6, 시간 초과 | - |
+| `threads` | 루프 2개의 WebSocket에 다른 스레드가 `send`, `post`, `close`, `Group`을 호출. `offload` 사용 | ThreadSanitizer의 데이터 경합 |
 
-모든 대상은 AddressSanitizer(누수 검사 포함)와 UBSan으로 빌드합니다.
+`threads`는 ThreadSanitizer로, 나머지는 AddressSanitizer(누수 검사 포함)와 UBSan으로 빌드합니다. `server`는 입력 크기를 300KB까지 늘린 설정(`-max_len=300000`)으로도 실행했습니다.
 
 ## 결과
 
-CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 8개를 동시에 실행했습니다.
+CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 처음 8개는 동시에, 나중 4개 설정도 동시에 실행했습니다.
 
 | 대상 | 실행 횟수 | 시간 | 커밋 | 발견 |
 |---|---|---|---|---|
@@ -39,21 +44,27 @@ CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 8개를 �
 | `json` | 16,628,366 | 1시간 | `e9292bb` | 없음 |
 | `client` | 5,475,492 | 1시간 | `e9292bb` | 없음 |
 | `message` | 47,056,998 | 1시간 | `e9292bb` | 없음 |
+| `tls` | 312,917 | 1시간 | `13e2605` | 없음 |
+| `fetch` | 562,758 | 1시간 | `13e2605` | 없음 |
+| `threads` | 276,019 | 1시간 | `13e2605` | 없음 |
+| `server` (큰 입력) | 6,502,533 | 1시간 | `13e2605` | 없음 |
 
-`e9292bb`와 `ccf1bf6`의 라이브러리 차이는 chunked 제한 수정뿐입니다.
+`e9292bb`와 `ccf1bf6`, `13e2605`의 라이브러리 코드 차이는 chunked 제한 수정뿐입니다.
 
 ## 커버리지
 
-위 실행으로 늘어난 입력 모음을 다시 실행해 측정한 줄 커버리지입니다. 전체는 `libs/itda/src`의 89.6%입니다(TLS 제외).
+위 실행으로 늘어난 입력 모음을 다시 실행해 측정한 줄 커버리지입니다. `libs/itda`의 `src`와 `include` 전체에서 92.3%입니다.
 
 | 파일 | 줄 | 파일 | 줄 |
 |---|---|---|---|
-| `http1_internal.hpp` | 100% | `websocket.cpp` | 90% |
-| `hpack.cpp` | 100% | `json.cpp` | 89% |
-| `http_files.cpp` | 100% | `http_router.cpp` | 88% |
-| `websocket_internal.hpp` | 94% | `http_client.cpp` | 85% |
-| `http_message.cpp` | 93% | `event_loop.cpp` | 78% |
-| `http2.cpp` | 92% | `tcp.cpp` | 30% |
+| `http1_internal.hpp` | 100% | `websocket_internal.hpp` | 94% |
+| `websocket.cpp` | 100% | `http_message.cpp` | 93% |
+| `http_client.cpp` | 100% | `http2.cpp` | 92% |
+| `hpack.cpp` | 100% | `tcp.cpp` | 90% |
+| `http_files.cpp` | 100% | `json.cpp` | 89% |
+| `offload.hpp` | 100% | `http_router.cpp` | 88% |
+| `event_loop.cpp` | 99% | `tls.cpp` | 85% |
+| | | `http_server.cpp` | 18% |
 
 코루틴 일부는 측정 도구가 실행하지 않은 것으로 표시합니다(예: `send_file`).
 
@@ -66,6 +77,12 @@ CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 8개를 �
 - **영향:** 메모리 안전 문제는 아닙니다. 제한을 읽기 한 번 크기만큼 넘길 수 있었고, 같은 요청의 결과가 TCP 분할에 따라 달라졌습니다.
 - **수정:** 커밋 `ccf1bf6`. 회귀 테스트는 `test_chunked_limits_when_split`이며 수정 전 코드에서 실패합니다.
 
+### 멈춘 루프의 연결에 보내면 끝나지 않음
+
+- **증상:** 루프를 `stop()`만 하고 소멸시키지 않은 상태에서 다른 스레드가 `co_await ws.send()`를 하면 영원히 기다립니다. 그 스레드를 `join`하면 교착 상태가 됩니다.
+- **범위:** `EventLoop`를 직접 실행할 때만 해당합니다. 루프를 소멸시키면 대기가 풀립니다. `http::run`은 `run()` 뒤에 루프를 소멸시킵니다.
+- **처리:** 코드는 바꾸지 않았습니다. [WebSocket 사용법](../usage/10-websocket.md)에 주의 사항을 추가했습니다.
+
 ### 퍼저의 검사 조건이 틀렸던 경우
 
 `server` 대상에 "보낸 응답에 특정 문자열이 있으면 실패"하는 검사를 넣었더니 두 번 실패했습니다. 요청 값을 본문에 그대로 돌려주는 핸들러 때문이었고, 라이브러리 문제는 아니었습니다. 검사를 `message`와 `files` 대상으로 옮겼습니다.
@@ -74,12 +91,11 @@ CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 8개를 �
 
 | 범위 | 이유와 영향 |
 |---|---|
-| TLS 모듈 (SNI, mTLS, `TlsStream`) | 대상이 없습니다. 핸드셰이크 해석은 OpenSSL이 하지만, itda의 인증서 선택과 CN 읽기는 단위 테스트만 있습니다. |
-| 클라이언트 `connect`와 `fetch` | 해석 함수만 시험합니다. 실제 연결 과정은 시험하지 않습니다. |
-| 여러 스레드 | `WebSocket`의 다른 스레드 `send`/`post`/`close`, `Group` 동시 사용, 여러 루프는 시험하지 않습니다. |
-| `offload` (dure 연동) | 대상이 없습니다. |
-| 시간에 따른 동작 | 가짜 스트림의 시간 초과만 흉내 냅니다. 긴 시간의 누수와 자원 고갈은 장시간 부하 테스트가 필요합니다. |
-| 큰 입력 | libFuzzer 기본 설정은 입력이 수 KB입니다. 큰 본문과 많은 스트림은 드물게 시험합니다. |
+| `http::run`, `serve_tls`의 연결 수락 | 시그널 처리, 여러 스레드 실행, `max_connections`, fd 고갈은 단위 테스트만 있습니다. |
+| 시간에 따른 동작 | 짧은 시간 초과만 시험합니다. 긴 시간의 누수와 자원 고갈은 장시간 부하 테스트가 필요합니다. |
+| 외부 네트워크 | 모두 루프백과 소켓 쌍입니다. 패킷 손실, 지연, 이름 해석 실패는 시험하지 않습니다. |
+| OpenSSL 내부 | OpenSSL은 계측 없이 사용합니다. 핸드셰이크 해석의 결함은 이 퍼징으로 찾기 어렵습니다. |
+| 여러 스레드의 실행 순서 | ThreadSanitizer는 실제로 일어난 실행에서만 경합을 찾습니다. 드문 순서는 남을 수 있습니다. |
 
 ## 실행 방법
 
@@ -89,12 +105,14 @@ clang과 libFuzzer가 필요합니다.
 sudo apt-get install -y clang libclang-rt-18-dev
 cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DIEUM_FUZZ=ON -DIEUM_BUILD_TESTS=OFF -DIEUM_BUILD_EXAMPLES=OFF
 cmake --build build-fuzz -j
+# TLS 대상(tls, fetch)은 -DITDA_TLS=ON, threads 대상은 -DIEUM_FUZZ_THREADS=ON을 추가해 따로 빌드합니다.
 python3 libs/itda/fuzz/seeds.py corpus
 build-fuzz/libs/itda/itda_fuzz_server -max_total_time=3600 -timeout=10 -dict=libs/itda/fuzz/http.dict corpus/server
 ```
 
-- 대상 이름을 바꿔 가며 실행하세요: `server`, `socket`, `files`, `split`, `hpack`, `json`, `client`, `message`.
+- 대상 이름을 바꿔 가며 실행하세요: `server`, `socket`, `files`, `split`, `hpack`, `json`, `client`, `message`, `tls`, `fetch`, `threads`.
+- `threads`는 `-timeout=0`으로 실행하세요. 타이머 신호가 있으면 ThreadSanitizer가 잘못된 경고를 냅니다. `-dict` 옵션은 필요 없습니다.
 - 문제를 찾으면 `crash-...` 파일이 남습니다. 대상 프로그램에 그 파일을 인자로 주면 재현됩니다.
 - 고친 뒤에는 `libs/itda/tests`에 회귀 테스트를 추가하세요.
-- CI는 push마다 대상별로 45초씩 실행합니다. 코드를 크게 바꾼 뒤에는 길게 실행하세요.
+- CI는 push마다 대상 11개를 45초씩 실행합니다. 코드를 크게 바꾼 뒤에는 길게 실행하세요.
 - 입력 모음(`corpus`)은 저장소에 넣지 않았습니다. 새로 실행하면 `seeds.py`의 시작 입력부터 다시 늘어납니다.
