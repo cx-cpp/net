@@ -1,6 +1,7 @@
 #include "ieum/itda/tls.hpp"
 #include <arpa/inet.h>
 #include <array>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -184,6 +185,65 @@ void test_websocket(TlsContext &context) {
     client.join();
 }
 
+// Connects offering these ALPN protocols and returns the one chosen, plus the first bytes the server sends after input.
+std::pair<std::string, std::string> negotiate(std::uint16_t port, const std::string &offer, const std::string &input) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *ssl = SSL_new(ctx);
+    const int fd = open_to(port);
+    SSL_set_fd(ssl, fd);
+    SSL_set_alpn_protos(ssl, reinterpret_cast<const unsigned char *>(offer.data()), static_cast<unsigned int>(offer.size()));
+    CHECK(SSL_connect(ssl) == 1);
+    const unsigned char *name = nullptr;
+    unsigned int length = 0;
+    SSL_get0_alpn_selected(ssl, &name, &length);
+    const std::string chosen(reinterpret_cast<const char *>(name), length);
+    CHECK(SSL_write(ssl, input.data(), static_cast<int>(input.size())) > 0);
+    std::array<char, 4096> buffer;
+    const int n = SSL_read(ssl, buffer.data(), buffer.size());
+    CHECK(n > 0);
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+    ::close(fd);
+    return {chosen, std::string(buffer.data(), static_cast<std::size_t>(n))};
+}
+
+http::Response plain_hello() { return http::Response::text("hi"); }
+
+// http::run with a certificate serves HTTPS, and HTTP/2 when asked to.
+void test_run_with_certificate(const std::filesystem::path &dir) {
+    const std::string offer = "\x02h2\x08http/1.1";
+    const std::string preface = std::string("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + std::string("\0\0\0\4\0\0\0\0\0", 9);
+    const std::string get = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    for (const bool http2 : {true, false}) {
+        std::uint16_t port;
+        { EventLoop loop; TcpListener probe(loop, "127.0.0.1", 0); port = probe.port(); }
+        std::thread client([&] {
+            for (int i = 0; i < 100; ++i) { // until run() is listening
+                const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+                sockaddr_in address{};
+                address.sin_family = AF_INET;
+                address.sin_port = htons(port);
+                ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+                const bool up = ::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0;
+                ::close(fd);
+                if (up) break;
+                std::this_thread::sleep_for(10ms);
+            }
+            if (http2) {
+                const auto [chosen, reply] = negotiate(port, offer, preface);
+                CHECK(chosen == "h2" && reply.size() >= 9 && reply[3] == 4); // the server's SETTINGS
+            }
+            const auto [chosen, reply] = negotiate(port, http2 ? "\x08http/1.1" : offer, get);
+            CHECK(chosen == (http2 ? "http/1.1" : "") && reply.starts_with("HTTP/1.1 200"));
+            std::this_thread::sleep_for(50ms);
+            ::kill(::getpid(), SIGINT);
+        });
+        http::Options options{.port = port, .limits = {.http2 = http2}, .certificate = (dir / "cert.pem").string(), .private_key = (dir / "key.pem").string()};
+        http::run(options, plain_hello);
+        client.join();
+    }
+}
+
 void test_streaming_body(TlsContext &context) {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -260,6 +320,7 @@ int main() {
     CHECK(uploads_failed == 3);
 
     test_websocket(context);
+    test_run_with_certificate(dir);
     test_https_client(context, dir);
 
     std::filesystem::remove_all(dir);

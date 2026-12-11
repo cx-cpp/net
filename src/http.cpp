@@ -1,4 +1,4 @@
-#include "http_internal.hpp"
+#include "http2_internal.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -101,6 +101,9 @@ Task<> plain_session(TcpStream stream, std::shared_ptr<detail::Shared> shared) {
 
 namespace detail {
 bool iequals(std::string_view a, std::string_view b) noexcept { return http::iequals(a, b); }
+bool is_token(std::string_view s) noexcept { return http::is_token(s); }
+bool is_value(std::string_view s) noexcept { return http::is_value(s); }
+bool is_target(std::string_view s) noexcept { return http::is_target(s); }
 bool valid(const Response &r) noexcept { return http::valid(r); }
 std::string serialize(const Response &r, bool keep_alive, bool head_only) { return http::serialize(r, keep_alive, head_only); }
 std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked) { return http::serialize_head(r, keep_alive, length, chunked); }
@@ -442,7 +445,18 @@ std::atomic<const std::vector<EventLoop *> *> g_loops{nullptr};
 void on_signal(int) { if (const auto *loops = g_loops.load()) for (EventLoop *loop : *loops) loop->stop(); } // stop() is signal-safe
 } // namespace
 
+namespace {
+detail::MakeTls g_make_tls = nullptr;
+detail::ServeTls g_serve_tls = nullptr;
+} // namespace
+void detail::set_tls_server(MakeTls make, ServeTls serve) noexcept { g_make_tls = make; g_serve_tls = serve; }
+
 void detail::run_impl(const Options &options, Handler handler) {
+    std::shared_ptr<void> tls; // one context for all threads
+    if (!options.certificate.empty() || !options.private_key.empty()) {
+        if (!g_make_tls) throw std::logic_error("itda: HTTPS needs the TLS module: link ieum::itda_tls and include <ieum/itda/tls.hpp>");
+        tls = g_make_tls(options.certificate, options.private_key);
+    }
     const std::size_t count = std::max<std::size_t>(options.threads, 1);
     Limits limits = options.limits;
     if (count > 1) limits.max_connections = ((limits.max_connections ? limits.max_connections : default_max_connections()) + count - 1) / count; // the total is split evenly
@@ -456,7 +470,8 @@ void detail::run_impl(const Options &options, Handler handler) {
     }
     std::vector<EventLoop *> all;
     for (const auto &loop : loops) all.push_back(loop.get());
-    for (std::size_t i = 0; i < count; ++i) loops[i]->spawn(serve(*loops[i], *listeners[i], handler, options.timeouts, limits)); // each loop gets a copy of the handler
+    for (std::size_t i = 0; i < count; ++i) // each loop gets a copy of the handler
+        loops[i]->spawn(tls ? g_serve_tls(*loops[i], *listeners[i], tls.get(), handler, options.timeouts, limits) : serve(*loops[i], *listeners[i], handler, options.timeouts, limits));
 
     struct sigaction action{}, old_int{}, old_term{};
     action.sa_handler = on_signal;

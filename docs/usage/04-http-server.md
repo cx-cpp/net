@@ -246,6 +246,7 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 | `threads` | 1 | 이벤트 루프를 실행할 스레드 수 |
 | `timeouts` | 아래 표 | |
 | `limits` | 아래 표 | |
+| `certificate`, `private_key` | 없음 | PEM 파일 경로. 지정하면 [HTTPS](11-http2.md#https) |
 
 `http::run`은 SIGINT 또는 SIGTERM을 받으면 서버를 멈추고 반환합니다. 한 프로세스에서 `run` 하나만 실행할 수 있습니다.
 
@@ -298,6 +299,7 @@ itda: handler timed out: GET /report
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
 | `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
+| `http2` | `false` | [HTTP/2](11-http2.md) 사용 |
 
 헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
 
@@ -357,4 +359,4 @@ int main() {
 - 응답을 보내는 동안에는 요청 본문을 읽을 수 없습니다.
 - 파일 읽기는 이벤트 루프를 블로킹합니다.
 - 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다.
-- `http::run`은 TLS를 지원하지 않습니다. [`serve_tls`](07-tls.md)를 사용합니다.
+- `http::run`으로 HTTPS를 실행하려면 인증서와 키를 지정하고 TLS 모듈을 포함하세요. 루프를 직접 다루려면 [`serve_tls`](07-tls.md)를 사용합니다.

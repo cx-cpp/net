@@ -1,5 +1,6 @@
 #include "ieum/itda/tls.hpp"
-#include "http_internal.hpp"
+#include "http2_internal.hpp"
+#include <cstring>
 #include <cerrno>
 #include <cstdint>
 #include <new>
@@ -54,6 +55,20 @@ BIO_METHOD *bio_method() {
     return method;
 }
 
+// Marks the connections that offer HTTP/2.
+int http2_index() { static const int index = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr); return index; }
+int select_protocol(SSL *ssl, const unsigned char **out, unsigned char *out_length, const unsigned char *in, unsigned int length, void *) {
+    if (!SSL_get_ex_data(ssl, http2_index())) return SSL_TLSEXT_ERR_NOACK;
+    for (const std::string_view wanted : {"h2", "http/1.1"})
+        for (unsigned int at = 0; at < length; at += 1u + in[at])
+            if (in[at] == wanted.size() && at + 1 + wanted.size() <= length && std::memcmp(in + at + 1, wanted.data(), wanted.size()) == 0) {
+                *out = in + at + 1;
+                *out_length = in[at];
+                return SSL_TLSEXT_ERR_OK;
+            }
+    return SSL_TLSEXT_ERR_NOACK;
+}
+
 } // namespace
 
 TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(SSL_CTX_new(TLS_server_method())) {
@@ -65,6 +80,7 @@ TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::stri
         SSL_CTX_free(ctx_);
         fail_with_queue("loading the certificate and key");
     }
+    SSL_CTX_set_alpn_select_cb(ctx_, select_protocol, nullptr);
 }
 
 TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(SSL_CTX_new(TLS_client_method())) {
@@ -107,6 +123,21 @@ TlsStream::~TlsStream() {
     close();
     SSL_free(ssl_);
     ERR_clear_error();
+}
+
+void TlsStream::offer_http2() noexcept { SSL_set_ex_data(ssl_, http2_index(), this); }
+
+bool TlsStream::negotiated_http2() const noexcept {
+    const unsigned char *name = nullptr;
+    unsigned int length = 0;
+    SSL_get0_alpn_selected(ssl_, &name, &length);
+    return length == 2 && std::memcmp(name, "h2", 2) == 0;
+}
+
+void TlsStream::shutdown_send() noexcept {
+    if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); }
+    established_ = false;
+    ::shutdown(tcp_.fd(), SHUT_WR);
 }
 
 Task<bool> TlsStream::next(int result, const char *what, Deadline deadline) {
@@ -174,8 +205,10 @@ Task<> tls_session(TcpStream tcp, std::shared_ptr<detail::Shared> shared, TlsCon
     struct Active { detail::Shared &s; ~Active() { --s.active; } } active{*shared}; // the caller already counted this connection
     try {
         TlsStream stream(std::move(tcp), *context);
+        if (shared->limits.http2) stream.offer_http2();
         co_await stream.handshake(Clock::now() + shared->timeouts.handshake);
-        co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits);
+        if (stream.negotiated_http2()) co_await detail::h2_session(stream, shared->handler, shared->timeouts, {});
+        else co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits);
     } catch (const std::system_error &) {}
 }
 } // namespace
@@ -197,7 +230,17 @@ Task<Response> https_fetch(std::string method, std::string url, std::string body
 }
 } // namespace
 
-void detail::enable_https() { detail::set_https_fetch(&https_fetch); }
+namespace {
+std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key) { return std::make_shared<TlsContext>(certificate, private_key); }
+Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits) {
+    return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits);
+}
+} // namespace
+
+void detail::enable_https() {
+    detail::set_https_fetch(&https_fetch);
+    detail::set_tls_server(&make_context, &serve_context);
+}
 
 Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts, Limits limits) {
     return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, false, [&context](TcpStream stream, std::shared_ptr<detail::Shared> shared) { return tls_session(std::move(stream), std::move(shared), &context); });

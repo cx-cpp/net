@@ -89,9 +89,9 @@
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
-| `Options` | `host`, `port`, `threads`, `timeouts`, `limits` |
+| `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key` |
 | `Timeouts` | `idle`, `header`, `body`, `write`, `handshake`, `handler`, `ping` |
-| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `max_message_size`, `max_send_queue` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `max_message_size`, `max_send_queue`, `http2` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
@@ -119,6 +119,7 @@
 | `TlsContext(TlsContext::client, ca_file = "")` | 클라이언트 설정 |
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
+| `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |
 | `TlsStream(TcpStream, TlsContext &, server_name)` | 클라이언트 쪽 연결 |
 | `handshake`, `read_some`, `write_all`, `close` | `TlsStream`의 함수 |
 | `Async<> http::serve_tls(loop, listener, context, handler, timeouts, limits)` | HTTPS 서버 |

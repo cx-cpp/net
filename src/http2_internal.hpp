@@ -1,0 +1,133 @@
+#pragma once
+#include "hpack.hpp"
+#include "http_internal.hpp"
+#include <map>
+#include <sys/socket.h>
+
+// An HTTP/2 connection (RFC 9113). H2 holds the protocol state; one coroutine reads, one writes and each request runs in its own.
+namespace ieum::itda::http::detail {
+
+struct H2Stream {
+    std::int64_t send_window = 0;
+    Request request{};
+    std::optional<std::uint64_t> expected{}; // the content-length of the request
+    bool remote_closed = false, reset = false;
+    Deadline body_deadline = no_deadline, stall_deadline = no_deadline; // of receiving the body, of waiting for window
+};
+
+class H2 {
+public:
+    static constexpr std::string_view preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+    H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts);
+    void process(std::string &buffer); // handles every complete frame in it
+    void tick();                       // acts on the deadlines that have passed
+    Deadline next_deadline() const;
+    void fail() noexcept;              // the connection broke
+    void stop() noexcept;              // nothing more will be read: streams are dropped, running handlers are left to finish
+
+    EventLoop &loop;
+    int fd; // -1 once the connection is closed
+    std::string out{};
+    std::uint64_t queued = 0, written = 0;
+    bool dead = false, closing = false; // closing: GOAWAY is queued or the peer is gone
+    Signal outgoing{}, progress{};      // something to write; a window grew or a write finished
+    std::map<std::uint32_t, Task<>> tasks{}; // last member: destroyed first
+
+private:
+    void frame(int type, int flags, std::uint32_t stream, std::string_view payload);
+    void handle(int type, int flags, std::uint32_t id, std::string_view payload);
+    void data(int flags, std::uint32_t id, std::string_view payload);
+    void headers(int flags, std::uint32_t id, std::string_view payload);
+    void header_block();
+    void settings(int flags, std::uint32_t id, std::string_view payload);
+    void window_update(std::uint32_t id, std::string_view payload);
+    void error(int code);                       // connection error: GOAWAY
+    void reset(std::uint32_t id, int code);     // stream error: RST_STREAM
+    void close_stream(std::uint32_t id, bool by_us);
+    bool idle_stream(std::uint32_t id) const noexcept { return id % 2 == 0 || id > last_stream_; }
+    void end_request(std::uint32_t id);
+    void start(std::uint32_t id, int status);   // runs the handler, or answers with status when it is not 0
+    void reap();
+    Task<> serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int status);
+    Task<> respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response response, bool head_only);
+
+    const Handler &handler_;
+    Timeouts timeouts_;
+    HpackDecoder decoder_;
+    std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
+    std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them
+    std::uint32_t last_stream_ = 0;
+    std::int64_t send_window_ = 65535, initial_window_ = 65535;
+    std::size_t max_frame_ = 16384;                    // what the peer accepts
+    std::uint32_t continuing_ = 0;                     // the stream of a header block that is not complete
+    int block_flags_ = 0;
+    std::string block_;
+    Deadline block_deadline_ = no_deadline, idle_since_ = Clock::now();
+    bool greeted_ = false;                             // the peer's SETTINGS arrived
+    std::size_t resets_ = 0, completed_ = 0;
+};
+
+inline void shutdown_send(TcpStream &stream) noexcept { ::shutdown(stream.fd(), SHUT_WR); }
+template <class Stream> void shutdown_send(Stream &stream) noexcept { stream.shutdown_send(); }
+
+template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::milliseconds limit) {
+    try {
+        while (!h2.dead) {
+            while (h2.out.empty() && !h2.dead && !h2.closing) co_await h2.outgoing.wait();
+            if (h2.dead || h2.out.empty()) break;
+            std::string batch;
+            batch.swap(h2.out);
+            co_await stream.write_all(std::as_bytes(std::span(batch)), Clock::now() + limit);
+            h2.written += batch.size();
+            h2.progress.notify(h2.loop);
+        }
+    } catch (const std::exception &) { h2.fail(); }
+}
+
+// buffer holds what was read already, from the start of the client preface.
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::string buffer) {
+    const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits);
+    Task<> writer = h2_write(stream, *h2, limits.write);
+    co_await Start{writer};
+    try {
+        const auto preface_deadline = Clock::now() + limits.header;
+        while (buffer.size() < H2::preface.size() && H2::preface.starts_with(buffer))
+            if (!co_await fill(stream, buffer, preface_deadline)) break;
+        if (buffer.starts_with(H2::preface)) {
+            buffer.erase(0, H2::preface.size());
+            std::array<char, 16384> chunk;
+            while (true) {
+                h2->process(buffer);
+                if (h2->closing || h2->dead) break;
+                std::size_t n = 0;
+                bool quiet = false;
+                try { n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), h2->next_deadline()); }
+                catch (const std::system_error &e) {
+                    if (e.code() != std::errc::timed_out) throw;
+                    quiet = true;
+                }
+                if (!quiet) {
+                    if (n == 0) break;
+                    buffer.append(chunk.data(), n);
+                }
+                h2->tick();
+            }
+        }
+    } catch (const std::exception &) { h2->fail(); }
+    h2->stop();
+    co_await Within{h2->loop, writer, Clock::now() + limits.write};
+    if (!writer.await_ready()) h2->fail();
+    co_await Joined{writer};
+    if (!h2->dead) {
+        // Reading to the end first: closing with unread data would reset the connection and lose the GOAWAY.
+        shutdown_send(stream);
+        const auto deadline = Clock::now() + std::chrono::seconds(1);
+        try { for (std::string rest; co_await fill(stream, rest, deadline); rest.clear()) {} } catch (const std::system_error &) {}
+    }
+    h2->fd = -1;
+    stream.close();
+    for (auto &[id, task] : h2->tasks) co_await Joined{task}; // the connection counts until its handlers end
+}
+
+} // namespace ieum::itda::http::detail

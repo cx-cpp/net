@@ -44,13 +44,14 @@ hello
 | [8. HTTP 클라이언트](08-http-client.md) | `get`, `post`, `fetch` |
 | [9. JSON](09-json.md) | `Json` 타입 |
 | [10. WebSocket](10-websocket.md) | 핸들러, 보내기, 제한 |
+| [11. HTTP/2](11-http2.md) | HTTPS 실행, 지원 범위 |
 
 ## 지원 범위
 
 | 영역 | 지원 | 미지원 |
 |---|---|---|
 | 전송 | IPv4, IPv6 TCP | UDP, Unix 도메인 소켓 |
-| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버 | HTTP/2, WebSocket 클라이언트 |
+| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버, HTTP/2 일반 요청 (선택) | HTTP/2 스트리밍과 파일, WebSocket 클라이언트 |
 | HTTP 클라이언트 | `http://`, `https://` | 연결 재사용, 리다이렉트 |
 | TLS | TLS 1.2, TLS 1.3 | 서버의 SNI, ALPN, 클라이언트 인증서 |
 | 동시성 | 스레드별 이벤트 루프, 스레드 풀로 작업 넘기기 | 작업 취소, 핸들러 실행 시간 제한 |
