@@ -8,9 +8,11 @@ namespace ieum::itda::http::detail {
 namespace {
 enum Type { data_frame = 0, headers_frame = 1, priority_frame = 2, rst_frame = 3, settings_frame = 4, push_frame = 5, ping_frame = 6, goaway_frame = 7, window_frame = 8, continuation_frame = 9 };
 enum Flag { end_stream = 1, ack = 1, end_headers = 4, padded = 8, with_priority = 0x20 };
-enum Code { no_error = 0, protocol_error = 1, flow_control_error = 3, stream_closed = 5, frame_size_error = 6, refused_stream = 7, cancel = 8, compression_error = 9, enhance_your_calm = 11 };
+enum Code { no_error = 0, protocol_error = 1, internal_error = 2, flow_control_error = 3, stream_closed = 5, frame_size_error = 6, refused_stream = 7, cancel = 8, compression_error = 9, enhance_your_calm = 11 };
 constexpr std::size_t max_frame = 16384, max_block = 64 * 1024, max_streams = 100;
 constexpr std::int64_t max_window = 0x7fffffff;
+// Windows given out: what one streamed body may have waiting, and the whole connection.
+constexpr std::int64_t default_window = 65535, stream_window = 256 * 1024, connection_window = 4 * 1024 * 1024;
 
 std::uint32_t read_u32(std::string_view s, std::size_t at = 0) {
     std::uint32_t v = 0;
@@ -66,9 +68,11 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
 }
 } // namespace
 
-H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts) : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts) {
+H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, std::size_t max_streamed_body)
+    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(max_streamed_body) {
     const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size);
     frame(settings_frame, 0, 0, settings);
+    frame(window_frame, 0, 0, u32(connection_window - default_window));
 }
 
 void H2::frame(int type, int flags, std::uint32_t stream, std::string_view payload) {
@@ -94,7 +98,10 @@ void H2::fail() noexcept {
 
 void H2::stop() noexcept {
     closing = true;
-    for (auto &[id, stream] : streams_) stream->reset = true;
+    for (auto &[id, stream] : streams_) {
+        stream->reset = true;
+        wake(*stream);
+    }
     streams_.clear();
     outgoing.notify(loop);
     progress.notify(loop);
@@ -108,7 +115,8 @@ void H2::error(int code) {
 
 void H2::close_stream(std::uint32_t id, bool by_us) {
     if (const auto it = streams_.find(id); it != streams_.end()) {
-        it->second->reset = true; // for the coroutine that may be sending
+        it->second->reset = true; // for the coroutine that may be sending or reading
+        wake(*it->second);
         streams_.erase(it);
         if (streams_.empty()) idle_since_ = Clock::now();
         progress.notify(loop);
@@ -188,6 +196,25 @@ void H2::data(int flags, std::uint32_t id, std::string_view payload) {
     }
     H2Stream &stream = *it->second;
     if (stream.remote_closed) return reset(id, stream_closed);
+    if (stream.streaming) {
+        if (size > stream.recv_window) return reset(id, flow_control_error);
+        stream.recv_window -= size;
+        stream.received += payload.size();
+        if (stream.received > max_streamed_body_) stream.too_large = true;
+        if ((stream.closed && !stream.reading) || stream.too_large) { // nothing more is wanted; the response ends the stream
+            wake(stream);
+            if (flags & end_stream) stream.remote_closed = true;
+            return;
+        }
+        stream.inbox += payload;
+        // The window opens again as next() takes the data; padding is done with at once.
+        if (const auto padding = size - static_cast<std::uint32_t>(payload.size()); padding && !(flags & end_stream)) {
+            stream.recv_window += padding;
+            frame(window_frame, 0, id, u32(padding));
+        }
+        if (flags & end_stream) return end_request(id);
+        return wake(stream);
+    }
     if (tasks.contains(id)) return; // answered already (413)
     if (stream.request.body.size() + payload.size() > max_body_size) return start(id, 413);
     stream.request.body += payload;
@@ -219,7 +246,7 @@ void H2::header_block() {
     if (const auto it = streams_.find(id); it != streams_.end()) { // trailers
         if (it->second->remote_closed) return reset(id, stream_closed);
         if (!(block_flags_ & end_stream) || std::ranges::any_of(fields, [](const Header &h) { return h.name.starts_with(':'); })) return reset(id, protocol_error);
-        if (!tasks.contains(id)) end_request(id);
+        if (it->second->streaming || !tasks.contains(id)) end_request(id);
         return;
     }
     if (id <= last_stream_) {
@@ -243,7 +270,12 @@ void H2::header_block() {
         return start(id, 431);
     }
     if (!make_request(fields, stream->request, stream->expected)) return reset(id, protocol_error);
+    const auto expect = stream->request.header_view("expect");
+    stream->expect_continue = !ended && expect && iequals(*expect, "100-continue");
+    const Handler *special = special_handler(handler_, stream->request);
+    if (special && special->target<StreamingHandler>()) return start_streaming(id, ended);
     if (ended) return end_request(id);
+    if (std::exchange(stream->expect_continue, false)) send_continue(id);
     if (stream->expected && *stream->expected > max_body_size) return start(id, 413);
     stream->body_deadline = Clock::now() + timeouts_.body;
 }
@@ -252,8 +284,55 @@ void H2::end_request(std::uint32_t id) {
     H2Stream &stream = *streams_.at(id);
     stream.remote_closed = true;
     stream.body_deadline = no_deadline;
-    if (stream.expected && *stream.expected != stream.request.body.size()) return reset(id, protocol_error);
+    const std::uint64_t length = stream.streaming ? stream.received : stream.request.body.size();
+    if (stream.expected && *stream.expected != length) return reset(id, protocol_error);
+    if (stream.streaming) wake(stream); // its handler runs already
+    else start(id, 0);
+}
+
+void H2::send_continue(std::uint32_t id) {
+    std::string block;
+    hpack_encode(block, ":status", "100");
+    frame(headers_frame, end_headers, id, block);
+}
+
+// The handler runs as soon as the header is in and reads the body itself.
+void H2::start_streaming(std::uint32_t id, bool ended) {
+    const auto stream = streams_.at(id);
+    if (stream->expected && *stream->expected > max_streamed_body_) {
+        stream->remote_closed = ended;
+        return start(id, 413);
+    }
+    if (ended && stream->expected && *stream->expected) return reset(id, protocol_error);
+    stream->streaming = true;
+    stream->remote_closed = ended;
+    stream->recv_window = stream_window;
+    if (!ended) frame(window_frame, 0, id, u32(stream_window - default_window));
+    stream->request.body_source = std::make_shared<BodyStream>();
+    stream->request.body_source->next = [this, id, stream] { return read_body(id, stream); };
     start(id, 0);
+}
+
+Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr<H2Stream> stream) {
+    // A Body that outlives its handler must not reach for the connection.
+    if (stream->closed) throw std::logic_error("itda: http::Body used after its handler returned");
+    if (stream->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
+    if (std::exchange(stream->expect_continue, false) && stream->inbox.empty() && !stream->remote_closed && !stream->reset) send_continue(id);
+    stream->reading = true;
+    stream->read_deadline = Clock::now() + timeouts_.body;
+    while (stream->inbox.empty() && !stream->remote_closed && !stream->reset && !stream->too_large) co_await stream->arrived.wait();
+    stream->reading = false;
+    stream->read_deadline = no_deadline;
+    if (stream->closed) wake(*stream); // the handler returned and waits for this call
+    if (stream->too_large) throw Error(413, "request body too large");
+    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short");
+    if (stream->inbox.empty()) co_return std::nullopt;
+    std::string piece = std::exchange(stream->inbox, {});
+    if (!stream->remote_closed) {
+        stream->recv_window += static_cast<std::int64_t>(piece.size());
+        frame(window_frame, 0, id, u32(static_cast<std::uint32_t>(piece.size())));
+    }
+    co_return std::move(piece);
 }
 
 void H2::settings(int flags, std::uint32_t id, std::string_view payload) {
@@ -308,13 +387,13 @@ void H2::reap() {
 }
 
 Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int status) {
-    const bool head_only = stream->request.method == "HEAD";
+    const bool head_only = stream->request.method == "HEAD", streaming = stream->streaming;
     Response response{.status = status};
     if (!status) {
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
         try {
             Task<Response> work = handler_(std::move(stream->request));
-            if (timeouts_.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{loop, work, Clock::now() + timeouts_.handler}) {
+            if (!streaming && timeouts_.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{loop, work, Clock::now() + timeouts_.handler}) {
                 // Only this request fails; the handler is not destroyed while it is suspended.
                 Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
                 co_await respond(id, stream, std::move(late), head_only);
@@ -327,7 +406,13 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
         catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
         catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { response = {.status = 500}; }
-        if (!valid(response) || response.body_stream) response = {.status = 500}; // streamed responses are not sent over HTTP/2 yet
+        if (!valid(response)) response = {.status = 500};
+    }
+    if (streaming) {
+        stream->closed = true;
+        while (stream->reading) co_await stream->arrived.wait(); // a next() that the handler left behind
+        if (stream->too_large && response.status < 400) response = {.status = 413};
+        stream->inbox.clear();
     }
     co_await respond(id, std::move(stream), std::move(response), head_only);
 }
@@ -335,6 +420,9 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
 Task<> H2::respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response response, bool head_only) {
     if (stream->reset || dead) co_return;
     const bool bodiless = response.status == 204 || response.status == 304;
+    const auto source = response.body_stream;
+    std::optional<std::uint64_t> length = response.body.size();
+    if (source) length = source->length;
     std::string block;
     hpack_encode(block, ":status", std::to_string(response.status));
     for (const auto &h : response.headers) {
@@ -342,15 +430,41 @@ Task<> H2::respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response 
         for (char &c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         hpack_encode(block, name, h.value);
     }
-    if (!bodiless) hpack_encode(block, "content-length", std::to_string(response.body.size()));
-    const bool headers_only = head_only || bodiless || response.body.empty();
+    if (!bodiless && length) hpack_encode(block, "content-length", std::to_string(*length));
+    const bool headers_only = head_only || bodiless || (!source && response.body.empty());
     for (std::size_t at = 0; at == 0 || at < block.size(); at += max_frame_) {
         const bool last = at + max_frame_ >= block.size();
         const int flags = (last ? end_headers : 0) | (at == 0 && headers_only ? end_stream : 0);
         frame(at == 0 ? headers_frame : continuation_frame, flags, id, std::string_view(block).substr(at, max_frame_));
     }
-    for (std::size_t at = 0; !headers_only && at < response.body.size();) {
-        if (stream->reset || dead) co_return;
+    if (!headers_only && !source) {
+        if (!co_await send_data(id, stream, response.body, true)) co_return;
+    } else if (!headers_only) {
+        std::uint64_t sent = 0;
+        while (true) {
+            std::optional<std::string> piece;
+            bool failed = false;
+            try { piece = co_await source->next(); }
+            catch (...) { failed = true; }
+            if (stream->reset || dead) co_return;
+            if (piece) sent += piece->size();
+            // The status is already out, so a reset is the only way to say that the body is incomplete.
+            if (failed || (length && (sent > *length || (!piece && sent != *length)))) co_return reset(id, internal_error);
+            if (!piece) break;
+            if (!co_await send_data(id, stream, *piece, false)) co_return;
+            co_await loop.sleep_for(std::chrono::milliseconds(0)); // let others run when nothing makes this wait
+        }
+        frame(data_frame, end_stream, id, {});
+    }
+    if (stream->reset || dead) co_return;
+    ++completed_;
+    if (stream->remote_closed) close_stream(id, false);
+    else reset(id, no_error); // answered before the request ended: the rest is not wanted
+}
+
+Task<bool> H2::send_data(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::string_view data, bool last) {
+    for (std::size_t at = 0; at < data.size();) {
+        if (stream->reset || dead) co_return false;
         const std::int64_t window = std::min(send_window_, stream->send_window);
         if (queued - written > 256 * 1024) { co_await progress.wait(); continue; } // the socket is slower than this loop
         if (window <= 0) {
@@ -359,16 +473,13 @@ Task<> H2::respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response 
             continue;
         }
         stream->stall_deadline = no_deadline;
-        const std::size_t n = std::min({response.body.size() - at, max_frame_, max_frame, static_cast<std::size_t>(window)});
-        frame(data_frame, at + n == response.body.size() ? end_stream : 0, id, std::string_view(response.body).substr(at, n));
+        const std::size_t n = std::min({data.size() - at, max_frame_, max_frame, static_cast<std::size_t>(window)});
+        frame(data_frame, last && at + n == data.size() ? end_stream : 0, id, data.substr(at, n));
         send_window_ -= static_cast<std::int64_t>(n);
         stream->send_window -= static_cast<std::int64_t>(n);
         at += n;
     }
-    if (stream->reset || dead) co_return;
-    ++completed_;
-    if (stream->remote_closed) close_stream(id, false);
-    else reset(id, no_error); // answered before the request ended: the rest is not wanted
+    co_return !stream->reset && !dead;
 }
 
 void H2::tick() {
@@ -376,7 +487,7 @@ void H2::tick() {
     if (now >= block_deadline_) return error(protocol_error);
     std::vector<std::uint32_t> late;
     for (const auto &[id, stream] : streams_)
-        if ((now >= stream->body_deadline && !tasks.contains(id)) || now >= stream->stall_deadline) late.push_back(id);
+        if ((now >= stream->body_deadline && !tasks.contains(id)) || now >= stream->stall_deadline || now >= stream->read_deadline) late.push_back(id);
     for (const auto id : late) reset(id, cancel);
     reap();
     if (streams_.empty() && tasks.empty() && now >= idle_since_ + timeouts_.idle) error(no_error);

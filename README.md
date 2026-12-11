@@ -33,7 +33,7 @@ int main() {
 | 코루틴 | `Async<T>`, epoll 이벤트 루프 |
 | TCP | `TcpListener`, `TcpStream`, `connect`, 마감 시각 |
 | HTTP 서버 | HTTP/1.1, 라우터, 스트리밍 요청 본문과 응답, 파일 서빙, 타임아웃, 요청 크기와 연결 수 제한, 멀티스레드 |
-| HTTP/2 서버 | `Limits::http2`로 사용. 일반 요청과 응답 ([지원 범위](docs/usage/11-http2.md)) |
+| HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
 | HTTP 클라이언트 | `http://`, `https://` |
 | TLS | TLS 1.2, TLS 1.3 서버와 클라이언트 (선택, OpenSSL 3) |
@@ -76,14 +76,13 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | 서버의 SNI, 클라이언트 인증서, kTLS, HTTP/2의 파일과 스트리밍, io_uring |
+| 향후 지원 예정 | 서버의 SNI, 클라이언트 인증서, kTLS, HTTP/2 클라이언트, io_uring |
 
 ## 제한 사항
 
 - 작업 취소를 지원하지 않습니다. [핸들러 실행 시간 제한](docs/usage/04-http-server.md#핸들러-실행-시간-제한)을 넘겨도 핸들러는 끝까지 실행되며, `co_await` 없이 계산하는 코드에는 제한이 적용되지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 사용하세요.
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 시간 제한은 조각마다 적용하므로 조금씩 보내는 클라이언트는 연결을 오래 차지할 수 있습니다.
-- HTTP/2에서는 파일과 스트리밍 응답을 보내지 못합니다.
 - WebSocket 클라이언트, 압축, 하위 프로토콜은 지원하지 않습니다.
 - HTTP 클라이언트는 연결 재사용과 리다이렉트를 지원하지 않습니다.
 - 이름 조회(`getaddrinfo`)와 파일 읽기는 이벤트 루프를 블로킹합니다.

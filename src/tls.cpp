@@ -207,7 +207,7 @@ Task<> tls_session(TcpStream tcp, std::shared_ptr<detail::Shared> shared, TlsCon
         TlsStream stream(std::move(tcp), *context);
         if (shared->limits.http2) stream.offer_http2();
         co_await stream.handshake(Clock::now() + shared->timeouts.handshake);
-        if (stream.negotiated_http2()) co_await detail::h2_session(stream, shared->handler, shared->timeouts, {});
+        if (stream.negotiated_http2()) co_await detail::h2_session(stream, shared->handler, shared->timeouts, shared->limits.max_streamed_body, {});
         else co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits);
     } catch (const std::system_error &) {}
 }

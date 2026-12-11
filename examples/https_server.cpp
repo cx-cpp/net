@@ -10,5 +10,5 @@ int main(int argc, char **argv) {
     if (argc != 3) { std::fprintf(stderr, "usage: %s cert.pem key.pem\n", argv[0]); return 2; }
     http::Router router;
     router.get("/", hello);
-    http::run({.port = 8443, .limits = {.http2 = true}, .certificate = argv[1], .private_key = argv[2]}, router);
+    http::run({.port = 8443, .certificate = argv[1], .private_key = argv[2]}, router);
 }
