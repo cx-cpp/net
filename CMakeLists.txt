@@ -76,7 +76,7 @@ endif()
 
 # libFuzzer targets (clang). Configure with -DIEUM_FUZZ=ON, which instruments the library too.
 if(IEUM_FUZZ)
-  foreach(name server hpack json client)
+  foreach(name server socket files split hpack json client message)
     add_executable(itda_fuzz_${name} fuzz/${name}.cpp)
     target_include_directories(itda_fuzz_${name} PRIVATE src)
     target_link_libraries(itda_fuzz_${name} PRIVATE ieum::itda)
