@@ -57,6 +57,8 @@ ws.onopen = () => ws.send("hello");
 
 `receive()`는 그 연결의 핸들러에서 한 번에 하나만 호출할 수 있습니다. 다른 스레드나 동시에 호출하면 `std::logic_error`를 던집니다. 나머지 함수 중 `send`, `post`, `close`, `is_open`, `close_code`는 어느 스레드에서든 호출할 수 있습니다.
 
+다른 스레드의 `co_await send`는 연결이 속한 루프가 응답해야 끝납니다. 루프를 직접 실행한다면, `run()`이 끝난 뒤 그 스레드를 `join`하기 전에 루프를 소멸시키세요. 멈추기만 하고 살아 있는 루프를 두고 `join`하면 교착 상태가 됩니다. `http::run`을 쓰면 해당하지 않습니다.
+
 ## 여러 명에게 보내기: `http::Group`
 
 ```cpp

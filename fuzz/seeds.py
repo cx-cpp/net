@@ -55,3 +55,11 @@ write("socket", *(bytes([how]) + data for how in (0, 5, 0x40, 0x80) for data in 
 write("files", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
 write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
 write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
+
+get = request(b"GET /", b"Connection: close\r\n")
+write("tls", *(bytes([client, name, damage]) + get for client in (0, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85) for name in (0, 1, 2) for damage in (0,)),
+      *(bytes([0x80, name, 0]) + preface + frame(1, 5, 1, get[:0] + b"\x82\x87\x84\x41\x01x") for name in (0x81, 0x85)),
+      *(bytes([0x80, 1, damage]) + get for damage in (1, 20, 60, 200)), b"\x70\x00\x00" + get)
+answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+write("fetch", *(bytes([how]) + b"GET\x01a?b\x01v\x01\x01" + reply for how in (0, 1, 2, 3, 4, 5, 16, 17, 49, 64, 65, 73) for reply in (answer, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")))
+write("threads", bytes([3]) + bytes(range(64)), bytes([0x87]) + bytes(range(64, 128)), bytes([5]) + bytes([0x12, 0x25, 0x38, 0x4b] * 16))
