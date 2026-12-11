@@ -73,3 +73,13 @@ if(TARGET ieum::dure)
     set_tests_properties(itda_offload_tests PROPERTIES TIMEOUT 60)
   endif()
 endif()
+
+# libFuzzer targets (clang). Configure with -DIEUM_FUZZ=ON, which instruments the library too.
+if(IEUM_FUZZ)
+  foreach(name server hpack json client)
+    add_executable(itda_fuzz_${name} fuzz/${name}.cpp)
+    target_include_directories(itda_fuzz_${name} PRIVATE src)
+    target_link_libraries(itda_fuzz_${name} PRIVATE ieum::itda)
+    target_link_options(itda_fuzz_${name} PRIVATE -fsanitize=fuzzer)
+  endforeach()
+endif()
