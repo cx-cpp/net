@@ -1,8 +1,8 @@
 #pragma once
 #include "ieum/itda/http.hpp"
+#include "coroutine_internal.hpp"
 #include <array>
 #include <atomic>
-#include <coroutine>
 #include <deque>
 #include <exception>
 #include <span>
@@ -15,22 +15,6 @@
 namespace ieum::itda::http::detail {
 
 enum Opcode { ws_continuation = 0, ws_text = 1, ws_binary = 2, ws_close = 8, ws_ping = 9, ws_pong = 10 };
-
-// Coroutines waiting for a change; they check their condition again when resumed.
-struct Signal {
-    std::vector<std::coroutine_handle<>> waiters{};
-    struct Awaiter {
-        Signal &signal;
-        bool await_ready() const noexcept { return false; }
-        void await_suspend(std::coroutine_handle<> h) { signal.waiters.push_back(h); }
-        void await_resume() const noexcept {}
-    };
-    Awaiter wait() noexcept { return {*this}; }
-    void notify(EventLoop &loop) {
-        for (const auto h : waiters) loop.resume_later(h);
-        waiters.clear();
-    }
-};
 
 struct WsState {
     EventLoop &loop;
@@ -155,39 +139,6 @@ template <class Stream> Task<> ws_write(Stream &stream, WsState &state, std::chr
     } catch (const std::exception &) { state.fail(); }
     if (state.finished()) { state.fd = -1; stream.close(); }
 }
-
-// Waits until a started task finishes or the deadline passes.
-struct Within {
-    EventLoop &loop;
-    Task<> &task;
-    Deadline deadline;
-    std::optional<EventLoop::Sleepers::iterator> timer{};
-
-    bool await_ready() const noexcept { return task.await_ready(); }
-    void await_suspend(std::coroutine_handle<> h) {
-        task.resume_on_finish(h);
-        timer = loop.wake_at(deadline, h);
-    }
-    void await_resume() noexcept {
-        if (!timer) return;
-        if (task.await_ready()) loop.cancel_wake(*timer);
-        else task.resume_on_finish(std::noop_coroutine()); // the timer fired
-    }
-};
-
-struct Joined {
-    Task<> &task;
-    bool await_ready() const noexcept { return task.await_ready(); }
-    void await_suspend(std::coroutine_handle<> h) noexcept { task.resume_on_finish(h); }
-    void await_resume() const noexcept {}
-};
-
-struct Start { // runs the task until it first waits
-    Task<> &task;
-    bool await_ready() const noexcept { return false; }
-    bool await_suspend(std::coroutine_handle<>) noexcept { task.await_suspend(std::noop_coroutine()); return false; }
-    void await_resume() const noexcept {}
-};
 
 // Runs the connection after the 101 reply until both the handler and the closing handshake are over.
 template <class Stream> Task<> ws_session(Stream &stream, std::shared_ptr<WsState> state, std::string buffer, Timeouts limits, Task<Response> handler) {

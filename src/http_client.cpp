@@ -1,4 +1,4 @@
-#include "http_internal.hpp"
+#include "client_internal.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
@@ -10,9 +10,8 @@ namespace ieum::itda::http {
 namespace detail {
 
 namespace {
-bool clean(std::string_view s) noexcept { return std::ranges::none_of(s, [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }); }
+// Looser than is_value: only what would break the request apart.
 bool value_ok(std::string_view s) noexcept { return std::ranges::none_of(s, [](unsigned char c) { return c == '\r' || c == '\n' || c == 0; }); }
-
 } // namespace
 
 Url parse_url(const std::string &url) {
@@ -45,14 +44,8 @@ Url parse_url(const std::string &url) {
         if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || port == 0 || port > 65535) throw std::invalid_argument("itda: bad port in URL");
         out.port = static_cast<std::uint16_t>(port);
     }
-    if (out.host.empty() || bad_host || !clean(out.authority) || !clean(out.target) || out.authority.find('@') != std::string::npos) throw std::invalid_argument("itda: bad URL: " + url);
+    if (out.host.empty() || bad_host || !visible(out.authority) || !visible(out.target) || out.authority.find('@') != std::string::npos) throw std::invalid_argument("itda: bad URL: " + url);
     return out;
-}
-
-std::string_view trim(std::string_view s) noexcept {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
-    return s;
 }
 
 [[noreturn]] void malformed(const char *why) { throw std::runtime_error(std::string("itda: malformed response: ") + why); }
@@ -75,7 +68,7 @@ Response parse_response_head(std::string_view text) {
             continue;
         }
         const auto colon = line.find(':');
-        if (colon == std::string_view::npos || colon == 0 || !clean(line.substr(0, colon))) malformed("bad header");
+        if (colon == std::string_view::npos || colon == 0 || !visible(line.substr(0, colon))) malformed("bad header");
         response.headers.push_back({std::string(line.substr(0, colon)), std::string(trim(line.substr(colon + 1)))});
     }
     if (first) malformed("empty head");
@@ -96,9 +89,9 @@ std::size_t content_length(const Response &response) {
 }
 
 void check_request(const std::string &method, const ClientOptions &options) {
-    if (method.empty() || !clean(method) || method.find_first_of("()<>@,;:\\\"/[]?={}") != std::string::npos) throw std::invalid_argument("itda: bad method");
+    if (!is_token(method)) throw std::invalid_argument("itda: bad method");
     for (const auto &h : options.headers) {
-        if (h.name.empty() || !clean(h.name) || h.name.find(':') != std::string::npos || !value_ok(h.value)) throw std::invalid_argument("itda: bad header: " + h.name);
+        if (h.name.empty() || !visible(h.name) || h.name.find(':') != std::string::npos || !value_ok(h.value)) throw std::invalid_argument("itda: bad header: " + h.name);
         for (const char *own : {"host", "content-length", "transfer-encoding", "connection"})
             if (iequals(h.name, own)) throw std::invalid_argument("itda: the client sets the " + h.name + " header itself");
     }

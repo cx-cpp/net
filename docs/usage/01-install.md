@@ -53,7 +53,8 @@ TLS 없이 사용할 때의 명령입니다.
 ```sh
 S=vendor/ieum/libs/itda/src
 g++ -std=c++20 -O2 -pthread -I vendor/ieum/libs/itda/include main.cpp \
-    $S/event_loop.cpp $S/tcp.cpp $S/http.cpp $S/http_client.cpp $S/http_files.cpp $S/json.cpp -o app
+    $S/event_loop.cpp $S/tcp.cpp $S/http_message.cpp $S/http_router.cpp $S/http_server.cpp $S/http_client.cpp \
+    $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/encoding.cpp $S/json.cpp -o app
 ```
 
 TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합니다.
