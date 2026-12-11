@@ -48,7 +48,7 @@ hello
 
 | 영역 | 지원 | 미지원 |
 |---|---|---|
-| 전송 | IPv4 TCP | IPv6, UDP, Unix 도메인 소켓 |
+| 전송 | IPv4, IPv6 TCP | UDP, Unix 도메인 소켓 |
 | HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 응답, 파일 서빙 | HTTP/2, WebSocket, 요청 본문의 스트리밍 수신 |
 | HTTP 클라이언트 | `http://`, `https://` | 연결 재사용, 리다이렉트 |
 | TLS | TLS 1.2, TLS 1.3 | 서버의 SNI, ALPN, 클라이언트 인증서 |

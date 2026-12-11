@@ -41,7 +41,7 @@ printf 'hello' | nc -q1 127.0.0.1 9000
 | `co_await listener.accept()` | 연결 하나를 받아 `TcpStream`을 반환합니다. |
 | `listener.port()` | 열린 포트를 반환합니다. |
 
-주소는 IPv4 숫자 형식만 받습니다. 모든 인터페이스에서 받으려면 `"0.0.0.0"`을 지정합니다.
+주소는 IPv4 또는 IPv6 숫자 형식만 받습니다. 모든 인터페이스에서 받으려면 `"0.0.0.0"`(IPv4) 또는 `"::"`(IPv4와 IPv6)를 지정하세요.
 
 ## TcpStream
 
@@ -79,13 +79,13 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 | `connect(host, port, deadline)` | 현재 루프에서 접속합니다. |
 | `connect(loop, host, port, deadline)` | 지정한 루프에서 접속합니다. |
 
-`host`는 IPv4 주소 또는 이름입니다. 이름 조회(`getaddrinfo`)는 루프를 블로킹합니다.
+`host`는 IPv4 주소, IPv6 주소 또는 이름입니다. 이름에 주소가 여러 개면 차례로 연결을 시도합니다. 이름 조회(`getaddrinfo`)는 루프를 블로킹합니다.
 
 ## 오류
 
 | 상황 | 예외 |
 |---|---|
-| `TcpListener`의 주소가 IPv4 형식이 아님 | `std::invalid_argument` |
+| `TcpListener`의 주소가 IPv4, IPv6 형식이 아님 | `std::invalid_argument` |
 | 포트 사용 중, 권한 없음 | `std::system_error` |
 | 접속 거절, 연결 재설정, 마감 지남 | `std::system_error` |
 | `connect`의 이름 조회 실패 | `std::runtime_error` |
@@ -98,4 +98,4 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 
 - TCP에는 메시지 경계가 없습니다. 구분자나 길이로 경계를 나눠야 합니다. [tcp_line_server.cpp](../../examples/tcp_line_server.cpp)가 줄 단위 처리 예제입니다.
 - 한쪽만 닫는 `shutdown`을 지원하지 않습니다.
-- IPv6, UDP, Unix 도메인 소켓을 지원하지 않습니다.
+- UDP, Unix 도메인 소켓을 지원하지 않습니다.

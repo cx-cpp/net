@@ -1,5 +1,6 @@
 #include "http_internal.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <charconv>
 #include <stdexcept>
@@ -26,8 +27,17 @@ Url parse_url(const std::string &url) {
     out.authority = rest.substr(0, slash);
     out.target = slash == std::string::npos ? "/" : rest.substr(slash);
     if (out.target.front() == '?') out.target.insert(0, "/");
-    const auto colon = out.authority.rfind(':');
-    out.host = out.authority.substr(0, colon);
+    // An IPv6 address is written in brackets, so that its colons are not taken for the port: [::1]:8080
+    const bool bracketed = out.authority.starts_with('[');
+    const auto close = bracketed ? out.authority.find(']') : std::string::npos;
+    auto colon = out.authority.rfind(':');
+    if (bracketed) {
+        if (close == std::string::npos || (close + 1 != out.authority.size() && out.authority[close + 1] != ':')) throw std::invalid_argument("itda: bad URL: " + url);
+        out.host = out.authority.substr(1, close - 1);
+        colon = close + 1 == out.authority.size() ? std::string::npos : close + 1;
+    } else out.host = out.authority.substr(0, colon);
+    in6_addr address;
+    const bool bad_host = bracketed ? ::inet_pton(AF_INET6, out.host.c_str(), &address) != 1 : out.host.find_first_of(":[]") != std::string::npos;
     if (colon != std::string::npos) {
         const std::string_view digits = std::string_view(out.authority).substr(colon + 1);
         unsigned port = 0;
@@ -35,7 +45,7 @@ Url parse_url(const std::string &url) {
         if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || port == 0 || port > 65535) throw std::invalid_argument("itda: bad port in URL");
         out.port = static_cast<std::uint16_t>(port);
     }
-    if (out.host.empty() || !clean(out.authority) || !clean(out.target) || out.authority.find_first_of("@[]") != std::string::npos) throw std::invalid_argument("itda: bad URL: " + url);
+    if (out.host.empty() || bad_host || !clean(out.authority) || !clean(out.target) || out.authority.find('@') != std::string::npos) throw std::invalid_argument("itda: bad URL: " + url);
     return out;
 }
 

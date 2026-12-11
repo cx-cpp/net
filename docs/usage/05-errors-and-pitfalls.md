@@ -7,7 +7,7 @@
 | 호출 | 상황 | 예외 |
 |---|---|---|
 | `EventLoop()` | epoll, eventfd 생성 실패 | `std::system_error` |
-| `TcpListener(...)` | IPv4 주소가 아님 | `std::invalid_argument` |
+| `TcpListener(...)` | IPv4, IPv6 주소가 아님 | `std::invalid_argument` |
 | `TcpListener(...)` | 포트 사용 중, 권한 없음 | `std::system_error` |
 | `accept()` | fd 고갈, 메모리 부족 | `std::system_error` |
 | `connect(...)` | 거절, 도달 불가, 마감 지남 | `std::system_error` |
