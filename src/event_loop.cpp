@@ -49,7 +49,8 @@ EventLoop::EventLoop() {
 
 EventLoop::~EventLoop() {
     while (!roots_.empty()) std::coroutine_handle<>::from_address(*roots_.begin()).destroy();
-    { const std::lock_guard lock(inbox_->mutex); inbox_->wake_fd = -1; } // before the fd is closed and reused
+    std::vector<std::function<void()>> dropped; // destroyed outside the lock
+    { const std::lock_guard lock(inbox_->mutex); inbox_->wake_fd = -1; dropped.swap(inbox_->calls); } // before the fd is closed and reused
     close_fds();
 }
 
@@ -92,6 +93,15 @@ void EventLoop::ExternalAwaiter::await_suspend(std::coroutine_handle<> h) {
             [[maybe_unused]] auto n = ::write(inbox->wake_fd, &one, sizeof one);
         });
     } catch (...) { --owner.pending_; throw; }
+}
+
+bool EventLoop::Remote::call(std::function<void()> work) const {
+    const std::lock_guard lock(inbox_->mutex);
+    if (inbox_->wake_fd < 0) return false;
+    inbox_->calls.push_back(std::move(work));
+    const std::uint64_t one = 1;
+    [[maybe_unused]] auto n = ::write(inbox_->wake_fd, &one, sizeof one);
+    return true;
 }
 
 void EventLoop::watch(IoAwaiter &waiter) {
@@ -178,8 +188,10 @@ void EventLoop::run() {
                 std::uint64_t value;
                 [[maybe_unused]] auto n = ::read(wake_fd_, &value, sizeof value);
                 std::vector<std::coroutine_handle<>> ready;
-                { const std::lock_guard lock(inbox_->mutex); ready.swap(inbox_->ready); }
+                std::vector<std::function<void()>> calls;
+                { const std::lock_guard lock(inbox_->mutex); ready.swap(inbox_->ready); calls.swap(inbox_->calls); }
                 for (const auto handle : ready) { --pending_; handle.resume(); }
+                for (const auto &work : calls) work();
                 continue;
             }
             auto it = watches_.find(fd);

@@ -76,6 +76,7 @@ itda::Async<Response> slow(Request) {
 | 함수 | 설명 |
 |---|---|
 | `get`, `post`, `put`, `patch`, `del` | 메서드별로 경로를 등록합니다. 이어서 호출할 수 있습니다. |
+| `websocket(경로, 함수)` | [WebSocket](10-websocket.md) 핸들러를 등록합니다. |
 | `files(접두사, 폴더)` | 폴더의 파일을 제공합니다. |
 
 | 규칙 | 설명 |
@@ -267,6 +268,7 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 | `body` | 30초 | 본문 전체. [스트리밍 요청 본문](#스트리밍-요청-본문)은 `next()`마다 |
 | `write` | 30초 | 응답 전체. 스트리밍은 조각마다 |
 | `handshake` | 10초 | TLS 핸드셰이크 |
+| `ping` | 30초 | [WebSocket](10-websocket.md#제한과-시간) 연결 확인 |
 | `handler` | 30초 | 핸들러 실행. 0은 제한 없음. `http::Body`를 받는 핸들러에는 적용하지 않음 |
 
 ### 핸들러 실행 시간 제한
@@ -294,6 +296,8 @@ itda: handler timed out: GET /report
 | `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
+| `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
+| `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
 
 헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
 
