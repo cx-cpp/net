@@ -9,6 +9,10 @@ struct ssl_ctx_st;
 
 namespace ieum::itda {
 
+namespace detail {
+struct TlsSocket { int fd; bool more; }; // what the BIO sends to; more: another record follows at once
+} // namespace detail
+
 // TLS settings (TLS 1.2+); keep it alive while any TlsStream or serve_tls uses it. Sharing one context between threads is fine.
 class TlsContext {
 public:
@@ -53,13 +57,15 @@ public:
     bool negotiated_http2() const noexcept;   // after the handshake
     std::string client_name() const;          // server side, after the handshake: CN of the verified client certificate, else empty
     void shutdown_send() noexcept;            // close_notify and no more writing; reading still works
+    void hold(bool more) noexcept { hold_ = more; } // as TcpStream::hold
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
 
 private:
     Task<bool> next(int result, const char *what, Deadline deadline); // waits for the socket and returns true to retry, false on a clean close
     TcpStream tcp_;
+    detail::TlsSocket socket_{};
     ssl_st *ssl_;
-    bool established_ = false, broken_ = false;
+    bool established_ = false, broken_ = false, hold_ = false;
 };
 
 namespace http {

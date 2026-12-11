@@ -29,12 +29,12 @@ namespace {
 [[noreturn]] void throw_errc(std::errc code, const char *what) { throw std::system_error(std::make_error_code(code), what); }
 
 // A socket BIO that sends with MSG_NOSIGNAL; OpenSSL's own socket BIO would raise SIGPIPE.
-int fd_of(BIO *b) noexcept { return static_cast<int>(reinterpret_cast<std::intptr_t>(BIO_get_data(b))); }
+detail::TlsSocket &socket_of(BIO *b) noexcept { return *static_cast<detail::TlsSocket *>(BIO_get_data(b)); }
 int bio_create(BIO *b) { BIO_set_init(b, 1); return 1; }
 int bio_read(BIO *b, char *data, int length) {
     BIO_clear_retry_flags(b);
     if (length <= 0) return 0;
-    const ssize_t n = ::recv(fd_of(b), data, static_cast<std::size_t>(length), 0);
+    const ssize_t n = ::recv(socket_of(b).fd, data, static_cast<std::size_t>(length), 0);
     if (n >= 0) return static_cast<int>(n);
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) BIO_set_retry_read(b);
     return -1;
@@ -42,7 +42,7 @@ int bio_read(BIO *b, char *data, int length) {
 int bio_write(BIO *b, const char *data, int length) {
     BIO_clear_retry_flags(b);
     if (length <= 0) return 0;
-    const ssize_t n = ::send(fd_of(b), data, static_cast<std::size_t>(length), MSG_NOSIGNAL);
+    const ssize_t n = ::send(socket_of(b).fd, data, static_cast<std::size_t>(length), MSG_NOSIGNAL | (socket_of(b).more ? MSG_MORE : 0));
     if (n >= 0) return static_cast<int>(n);
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) BIO_set_retry_write(b);
     return -1;
@@ -172,7 +172,8 @@ int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
 TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(SSL_new(context.native())) {
     BIO *bio = ssl_ ? BIO_new(bio_method()) : nullptr;
     if (!bio) { SSL_free(ssl_); throw std::bad_alloc(); }
-    BIO_set_data(bio, reinterpret_cast<void *>(static_cast<std::intptr_t>(tcp_.fd())));
+    socket_ = {tcp_.fd(), false};
+    BIO_set_data(bio, &socket_);
     SSL_set_bio(ssl_, bio, bio); // one BIO for both directions, owned by the SSL
     SSL_set_accept_state(ssl_);
 }
@@ -279,10 +280,12 @@ Task<> TlsStream::write_all(std::span<const std::byte> data, Deadline deadline) 
         ERR_clear_error();
         std::size_t n = 0;
         co_await tcp_.turn();
+        socket_.more = hold_ || data.size() > SSL3_RT_MAX_PLAIN_LENGTH; // one record per call
         const int result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
         if (result == 1) data = data.subspan(n);
         else if (!co_await next(result, "tls write", deadline)) throw_errc(std::errc::broken_pipe, "tls write");
     }
+    socket_.more = false; // close_notify and handshake messages go out at once
 }
 
 namespace http {

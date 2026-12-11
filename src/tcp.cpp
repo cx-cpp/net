@@ -4,6 +4,7 @@
 #include <netdb.h>
 #include <memory>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <string>
@@ -18,6 +19,8 @@ bool would_block() noexcept { return errno == EAGAIN || errno == EWOULDBLOCK; }
 // accept(2) lists these as errors of one pending connection that should be treated like EAGAIN.
 bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABORTED || e == EPROTO || e == ENETDOWN || e == ENOPROTOOPT || e == EHOSTDOWN || e == ENONET || e == EHOSTUNREACH || e == EOPNOTSUPP || e == ENETUNREACH; }
 [[noreturn]] void timed_out(const char *what) { throw std::system_error(std::make_error_code(std::errc::timed_out), what); }
+// Every write is a whole piece of a message, so Nagle's algorithm would only hold the last part back until the peer's delayed ACK.
+void no_delay(int fd) noexcept { const int yes = 1; (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
 } // namespace
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
@@ -35,7 +38,7 @@ Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline dea
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
     while (!data.empty()) {
         co_await turn();
-        const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
+        const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0));
         if (n >= 0) data = data.subspan(static_cast<std::size_t>(n));
         else if (would_block()) { if (!co_await loop_->writable(fd_, deadline)) timed_out("send"); }
         else if (errno != EINTR) fail("send");
@@ -66,6 +69,7 @@ Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, D
         const int fd = ::socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (fd < 0) { failure = {errno, std::system_category()}; continue; }
         TcpStream stream{loop, fd}; // closes the fd when this address fails
+        no_delay(fd);
         if (::connect(fd, a->ai_addr, a->ai_addrlen) == 0) co_return std::move(stream);
         if (errno != EINPROGRESS && errno != EINTR) { failure = {errno, std::system_category()}; continue; }
         // An equal share of the time left, so a silent address does not use up the deadline of the others.
@@ -110,7 +114,7 @@ Task<TcpStream> TcpListener::accept() {
     while (true) {
         co_await loop_->turn(budget_);
         const int client = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (client >= 0) co_return TcpStream{*loop_, client};
+        if (client >= 0) { no_delay(client); co_return TcpStream{*loop_, client}; }
         if (would_block()) co_await loop_->readable(fd_);
         else if (!retryable_accept_error(errno)) fail("accept4");
     }
