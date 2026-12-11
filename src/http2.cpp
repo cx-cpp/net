@@ -9,7 +9,7 @@ namespace {
 enum Type { data_frame = 0, headers_frame = 1, priority_frame = 2, rst_frame = 3, settings_frame = 4, push_frame = 5, ping_frame = 6, goaway_frame = 7, window_frame = 8, continuation_frame = 9 };
 enum Flag { end_stream = 1, ack = 1, end_headers = 4, padded = 8, with_priority = 0x20 };
 enum Code { no_error = 0, protocol_error = 1, internal_error = 2, flow_control_error = 3, stream_closed = 5, frame_size_error = 6, refused_stream = 7, cancel = 8, compression_error = 9, enhance_your_calm = 11 };
-constexpr std::size_t max_frame = 16384, max_block = 64 * 1024, max_streams = 100;
+constexpr std::size_t max_frame = 16384, max_block = 64 * 1024, max_streams = 100, max_resets = 1000; // max_resets: cancels allowed beyond twice the completed requests
 constexpr std::int64_t max_window = 0x7fffffff;
 // Windows given out: what one streamed body may have waiting, and the whole connection.
 constexpr std::int64_t default_window = 65535, stream_window = 256 * 1024, connection_window = 4 * 1024 * 1024;
@@ -159,7 +159,7 @@ void H2::handle(int type, int flags, std::uint32_t id, std::string_view payload)
         if (!id || idle_stream(id)) return error(protocol_error);
         if (payload.size() != 4) return error(frame_size_error);
         close_stream(id, false);
-        if (++resets_ > max_streams + 2 * completed_) error(enhance_your_calm); // opening and cancelling requests over and over
+        if (++resets_ > max_resets + 2 * completed_) error(enhance_your_calm); // opening and cancelling requests over and over
         return;
     case settings_frame: return settings(flags, id, payload);
     case push_frame: return error(protocol_error);
