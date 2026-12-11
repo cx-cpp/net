@@ -114,48 +114,68 @@ struct Incoming {
     bool done = !chunked && remaining == 0;
     int status = 0;             // what to answer when the body itself is bad or too large
     std::exception_ptr error{}; // set once the body cannot be completed
+    bool closed = false, reading = false; // closed: the handler returned, so the connection is no longer the body's
+    std::coroutine_handle<> waiter{};     // the exchange, waiting for a read that was under way when the handler returned
 };
 
 [[noreturn]] inline void cut_short() { throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short"); }
 
-// One call of Body::next(): returns as soon as there is something, within Timeouts::body.
-template <class Stream> Task<std::optional<std::string>> read_piece(Stream &stream, Incoming &in) {
-    if (in.error) std::rethrow_exception(in.error);
-    if (in.done) co_return std::nullopt;
-    try {
-        const auto deadline = Clock::now() + in.limits.body;
-        if (std::exchange(in.expect_continue, false) && in.buffer.empty()) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", in.limits.write);
-        std::string piece;
-        if (in.chunked) {
-            while (true) {
-                const auto status = in.decoder.feed(in.buffer, piece);
-                if (status == ChunkedDecoder::Status::error) {
-                    in.status = in.decoder.error();
-                    throw Error(in.status, in.status == 413 ? "request body too large" : "bad request body");
-                }
-                in.done = status == ChunkedDecoder::Status::done;
-                if (!piece.empty()) co_return std::move(piece);
-                if (in.done) co_return std::nullopt;
-                if (!co_await fill(stream, in.buffer, deadline)) cut_short();
+// Returns as soon as there is something, within Timeouts::body.
+template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &stream, Incoming &in) {
+    const auto deadline = Clock::now() + in.limits.body;
+    if (std::exchange(in.expect_continue, false) && in.buffer.empty()) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", in.limits.write);
+    std::string piece;
+    if (in.chunked) {
+        while (true) {
+            const auto status = in.decoder.feed(in.buffer, piece);
+            if (status == ChunkedDecoder::Status::error) {
+                in.status = in.decoder.error();
+                throw Error(in.status, in.status == 413 ? "request body too large" : "bad request body");
             }
+            in.done = status == ChunkedDecoder::Status::done;
+            if (!piece.empty()) co_return std::move(piece);
+            if (in.done) co_return std::nullopt;
+            if (!co_await fill(stream, in.buffer, deadline)) cut_short();
         }
-        if (!in.buffer.empty()) { // arrived together with the head
-            piece = in.buffer.substr(0, in.remaining);
-            in.buffer.erase(0, piece.size());
-        } else {
-            piece.resize(std::min<std::size_t>(in.remaining, 16 * 1024));
-            const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(piece)), deadline);
-            if (n == 0) cut_short();
-            piece.resize(n);
-        }
-        in.remaining -= piece.size();
-        in.done = in.remaining == 0;
-        co_return std::move(piece);
-    } catch (...) {
-        in.error = std::current_exception();
-        throw;
     }
+    if (!in.buffer.empty()) { // arrived together with the head
+        piece = in.buffer.substr(0, in.remaining);
+        in.buffer.erase(0, piece.size());
+    } else {
+        piece.resize(std::min<std::size_t>(in.remaining, 16 * 1024));
+        const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(piece)), deadline);
+        if (n == 0) cut_short();
+        piece.resize(n);
+    }
+    in.remaining -= piece.size();
+    in.done = in.remaining == 0;
+    co_return std::move(piece);
 }
+
+// One call of Body::next(). The stream and the buffer are touched only while the handler has not returned.
+template <class Stream> Task<std::optional<std::string>> read_piece(Stream &stream, std::shared_ptr<Incoming> in) {
+    if (in->closed) throw std::logic_error("itda: http::Body used after its handler returned");
+    if (in->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
+    if (in->error) std::rethrow_exception(in->error);
+    if (in->done) co_return std::nullopt;
+    in->reading = true;
+    std::optional<std::string> piece;
+    try { piece = co_await receive_piece(stream, *in); }
+    catch (...) { in->error = std::current_exception(); }
+    in->reading = false;
+    const auto error = in->error;
+    if (in->waiter) EventLoop::current().wake_at(Clock::now(), std::exchange(in->waiter, {})); // runs after this call has finished
+    if (error) std::rethrow_exception(error);
+    co_return std::move(piece);
+}
+
+// Waits for the read that the handler left behind.
+struct ReadFinished {
+    Incoming &in;
+    bool await_ready() const noexcept { return !in.reading; }
+    void await_suspend(std::coroutine_handle<> h) noexcept { in.waiter = h; }
+    void await_resume() const noexcept {}
+};
 
 // Discards an unread body after the last response: closing with unread data would reset the connection and lose the response.
 template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
@@ -200,11 +220,11 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         }
         const auto expect = head.request.header_view("expect");
         const bool wants_continue = head.request.minor_version == 1 && expect && iequals(*expect, "100-continue");
-        std::optional<Incoming> incoming; // the body of a streaming handler, which reads it itself
+        std::shared_ptr<Incoming> incoming; // the body of a streaming handler, which reads it itself
         if (streaming) {
             buffer.erase(0, used); // no time limit, so no log line that needs the head
             used = 0;
-            incoming.emplace(buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(max_streamed_body));
+            incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(max_streamed_body)});
             if (head.content_length > max_streamed_body) {
                 co_await send(stream, serialize({.status = 413}, false, false), limits.write);
                 co_await drain(stream, *incoming);
@@ -215,7 +235,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
         }
         const auto source = head.request.body_source;
-        if (source) source->next = [&stream, &in = *incoming] { return read_piece(stream, in); };
+        if (source) source->next = [&stream, incoming] { return read_piece(stream, incoming); };
         const auto body_deadline = Clock::now() + limits.body;
         if (streaming) {
         } else if (head.chunked) {
@@ -255,9 +275,9 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
         buffer.erase(0, used);
-        if (source) {
-            // A Body that outlives the handler must not read from the connection.
-            source->next = []() -> Task<std::optional<std::string>> { throw std::logic_error("itda: http::Body used after its handler returned"); };
+        if (incoming) {
+            incoming->closed = true; // a Body that outlives the handler must not read from the connection
+            co_await ReadFinished{*incoming};
             if (incoming->error) {
                 if (!incoming->status) co_return; // the client left or stalled: close, as for a body received whole
                 if (response.status < 400) response = {.status = incoming->status};

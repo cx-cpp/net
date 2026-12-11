@@ -168,7 +168,10 @@ router.post("/upload", upload);
 - `next()`는 조각을 `std::optional<std::string>`으로 반환하고, 본문이 끝나면 `std::nullopt`를 반환합니다. 조각의 크기는 정해져 있지 않으며 빈 조각은 없습니다.
 - `Content-Length` 본문과 chunked 본문, HTTP와 HTTPS에서 동작합니다.
 - 등록할 때 지정한 값은 `Body` 다음의 인자로 받습니다: `router.post("/upload", save, dir)`는 `save(request, body, dir)`을 호출합니다.
-- `Body`는 값으로 받고, 핸들러가 반환하기 전까지만 사용하세요. 이동만 가능합니다. 반환한 뒤에 `next()`를 호출하면 `std::logic_error`를 던집니다. 따라서 `Response::stream`의 함수에서는 읽을 수 없습니다.
+- `Body`는 값 또는 `http::Body &&`로 받습니다. 이동만 가능합니다.
+- 본문은 핸들러가 반환하기 전까지만 읽을 수 있습니다. 반환한 뒤에 `next()`를 호출하면 `std::logic_error`를 던집니다. 따라서 `Response::stream`의 함수에서는 읽을 수 없습니다.
+- `next()`는 한 번에 하나만 호출할 수 있습니다. 앞 호출이 대기 중일 때 호출하면 `std::logic_error`를 던집니다.
+- 따로 띄운 작업이 읽는 중에 핸들러가 반환하면, 서버는 그 읽기가 끝난 뒤(최대 `Timeouts::body`)에 응답을 보냅니다.
 - `Router`나 `http::run`에 등록해야 조각으로 받습니다. `Router`를 다른 함수로 감싸면 본문을 전부(최대 1 MiB) 받은 뒤 한 조각으로 전달합니다.
 
 ### 크기와 시간 제한

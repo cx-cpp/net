@@ -116,6 +116,9 @@ bool streams_body(const Handler &handler, const Request &request) {
     const Router *router = handler.target<Router>();
     return router && router->streams_body(request);
 }
+namespace {
+Task<Response> holding(Task<Response> work, std::unique_ptr<Body>) { co_return co_await std::move(work); }
+} // namespace
 Task<Response> StreamingHandler::operator()(Request &&request) const {
     auto source = std::move(request.body_source);
     if (!source) {
@@ -126,7 +129,10 @@ Task<Response> StreamingHandler::operator()(Request &&request) const {
             return Task<std::optional<std::string>>::ready(std::move(piece));
         };
     }
-    return call(std::move(request), Body{std::move(source)});
+    // Not a coroutine up to here: call() must take the request now, while the caller still has it.
+    auto body = std::make_unique<Body>(std::move(source));
+    Task<Response> work = call(std::move(request), std::move(*body));
+    return holding(std::move(work), std::move(body));
 }
 bool out_of_resources(const std::error_code &e) noexcept { return e == std::errc::too_many_files_open || e == std::errc::too_many_files_open_in_system || e == std::errc::no_buffer_space || e == std::errc::not_enough_memory; }
 std::size_t default_max_connections() noexcept {

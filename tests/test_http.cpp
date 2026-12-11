@@ -1035,6 +1035,97 @@ void test_streaming_body_timeouts() {
     CHECK(seen->completed == 0 && seen->failed == 1);
 }
 
+// Misuse of Body from other tasks: refused with std::logic_error, never a touch of a connection that has moved on.
+struct Strays { int pieces = 0, refused = 0, failed = 0; };
+
+Task<> read_aside(http::Body body, ieum::itda::State<Strays> seen) {
+    try { while (co_await body.next()) ++seen->pieces; }
+    catch (const std::logic_error &) { ++seen->refused; }
+    catch (const std::system_error &) { ++seen->failed; }
+}
+
+Task<http::Response> leave_reading(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(read_aside(std::move(body), seen));
+    co_return http::Response::text("early");
+}
+
+Task<> await_later(Task<std::optional<std::string>> pending, ieum::itda::State<Strays> seen) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(20));
+    try { co_await std::move(pending); }
+    catch (const std::logic_error &) { ++seen->refused; }
+}
+
+Task<http::Response> leave_unstarted(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(await_later(body.next(), seen));
+    co_return http::Response::text("early");
+}
+
+Task<> take_first(http::Body &body, int &pieces) {
+    if (co_await body.next()) ++pieces;
+}
+
+Task<http::Response> read_twice(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(take_first(body, seen->pieces));
+    try { co_await body.next(); }
+    catch (const std::logic_error &) { ++seen->refused; }
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(100));
+    co_return http::Response::text("twice");
+}
+
+Task<http::Response> by_rvalue(http::Request, http::Body &&body) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_return http::Response::text("[" + all + "]");
+}
+
+Task<http::Response> by_rvalue_bound(http::Body &&body, std::string tag) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_return http::Response::text(tag + all);
+}
+
+void test_streaming_body_misuse() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Strays> seen;
+    http::Router router;
+    router.post("/leave", leave_reading, seen).post("/unstarted", leave_unstarted, seen).post("/twice", read_twice, seen)
+          .post("/rvalue", by_rvalue).post("/bound", by_rvalue_bound, std::string("tag:"));
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router), {.body = 200ms}));
+    std::thread client([&, port = listener.port()] {
+        CHECK(exchange(port, with_length("/rvalue", "abc"), 100).ends_with("[abc]"));
+        CHECK(exchange(port, with_length("/bound", "abc"), 100).ends_with("tag:abc"));
+
+        // The response waits for the read that is under way, then the connection closes.
+        const auto start = [port](const std::string &path) {
+            const int fd = open_to(port);
+            const std::string head = post_head(path, "Content-Length: 10\r\n");
+            ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+            std::this_thread::sleep_for(50ms);
+            return fd;
+        };
+        const int fd = start("/leave");
+        ::send(fd, "abc", 3, MSG_NOSIGNAL);
+        const auto early = read_response(fd);
+        CHECK(early.find("Connection: close") != std::string::npos && early.ends_with("early"));
+        ::close(fd);
+        CHECK(send_and_drain(start("/leave"), "").empty()); // that read times out: close, as for any stalled body
+        CHECK(exchange(port, with_length("/unstarted", "abc"), 100).ends_with("early"));
+        const int twice = start("/twice");
+        ::send(twice, "0123456789", 10, MSG_NOSIGNAL);
+        CHECK(read_response(twice).ends_with("twice"));
+        ::close(twice);
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->pieces == 2 && seen->refused == 3 && seen->failed == 1);
+}
+
 int main() {
     test_parser();
     test_response_helpers();
@@ -1054,6 +1145,7 @@ int main() {
     test_streaming_and_files();
     test_streaming_body();
     test_streaming_body_timeouts();
+    test_streaming_body_misuse();
     test_timeouts();
     test_handler_time_limit();
     test_handler_without_time_limit();

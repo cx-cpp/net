@@ -46,14 +46,15 @@ struct BodyStream {
 } // namespace detail
 
 // A request body received piece by piece: a handler with a parameter of this type is called as soon as the header has arrived.
-// Take it by value and use it only until the handler returns.
+// It reads from the connection only until the handler returns; one next() at a time.
 class Body {
 public:
     explicit Body(std::shared_ptr<detail::BodyStream> source) noexcept : source_(std::move(source)) {}
     Body(Body &&) = default;
     Body &operator=(Body &&) = default;
     // The next piece, never empty, or std::nullopt after the last one. Throws when the body cannot be completed:
-    // std::system_error when the client leaves or a piece takes longer than Timeouts::body, Error for a bad or too large body.
+    // std::system_error when the client leaves or a piece takes longer than Timeouts::body, Error for a bad or too large body,
+    // std::logic_error after the handler returned or while another next() is waiting.
     Task<std::optional<std::string>> next() { return source_->next(); }
 
 private:
@@ -205,13 +206,13 @@ void run_impl(const Options &options, Handler handler);
 
 // What a Handler holds for a function that takes http::Body; the server looks for this type before it reads a body.
 struct StreamingHandler {
-    std::function<Task<Response>(Request &&, Body)> call;
+    std::function<Task<Response>(Request &&, Body &&)> call; // the Body object lives until the handler finishes
     Task<Response> operator()(Request &&request) const; // a request that was already received whole gives its body as one piece
 };
 
 template <class F> Handler streaming(F call) {
-    if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request &&, Body>, Task<Response>>) return StreamingHandler{std::move(call)};
-    else return StreamingHandler{[call = std::move(call)](Request &&request, Body body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
+    if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request &&, Body &&>, Task<Response>>) return StreamingHandler{std::move(call)};
+    else return StreamingHandler{[call = std::move(call)](Request &&request, Body &&body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
 }
 
 // Accepts f(), f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
@@ -229,21 +230,21 @@ template <class F> Handler buffered(F f) {
 template <class F> Handler adapt(F f) {
     if constexpr (std::is_same_v<F, Router>) return f; // not wrapped, so the server can ask it about each route
     else if constexpr (std::is_invocable_v<const F &, EventLoop &, Request, Body>)
-        return streaming([f = std::move(f)](Request &&request, Body body) { return f(EventLoop::current(), std::move(request), std::move(body)); });
+        return streaming([f = std::move(f)](Request &&request, Body &&body) { return f(EventLoop::current(), std::move(request), std::move(body)); });
     else if constexpr (std::is_invocable_v<const F &, Request, Body>)
-        return streaming([f = std::move(f)](Request &&request, Body body) { return f(std::move(request), std::move(body)); });
+        return streaming([f = std::move(f)](Request &&request, Body &&body) { return f(std::move(request), std::move(body)); });
     else if constexpr (std::is_invocable_v<const F &, EventLoop &, Request> || std::is_invocable_v<const F &, Request> || std::is_invocable_v<const F &>)
         return buffered(std::move(f));
-    else return streaming([f = std::move(f)](Request &&, Body body) { return f(std::move(body)); });
+    else return streaming([f = std::move(f)](Request &&, Body &&body) { return f(std::move(body)); });
 }
 
 // handler(request, args...) or handler(args...) as a handler without the args; with http::Body, handler(request, body, args...) or handler(body, args...). The args are stored once and copied into by-value parameters per request.
 template <class F, class... Args> auto bind(F f, Args... args) {
     if constexpr (sizeof...(Args) == 0) return f;
     else if constexpr (std::is_invocable_v<const F &, Request, Body, const Args &...>)
-        return [f = std::move(f), ... args = std::move(args)](Request &&request, Body body) { return f(std::move(request), std::move(body), args...); };
+        return [f = std::move(f), ... args = std::move(args)](Request &&request, Body &&body) { return f(std::move(request), std::move(body), args...); };
     else if constexpr (std::is_invocable_v<const F &, Body, const Args &...>)
-        return [f = std::move(f), ... args = std::move(args)](Request &&, Body body) { return f(std::move(body), args...); };
+        return [f = std::move(f), ... args = std::move(args)](Request &&, Body &&body) { return f(std::move(body), args...); };
     else {
         static_assert(std::is_invocable_v<const F &, Request, const Args &...> || std::is_invocable_v<const F &, const Args &...>,
                       "itda: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
