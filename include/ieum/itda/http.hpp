@@ -173,7 +173,7 @@ void set_https_fetch(HttpsFetch fetch) noexcept; // called by the TLS module
 
 // One-call server: owns the loop and listener, stops on SIGINT/SIGTERM, then returns.
 struct Options {
-    std::string host = "127.0.0.1"; // loopback by default; use "0.0.0.0" to accept from other machines
+    std::string host = "127.0.0.1"; // loopback by default; use "0.0.0.0" (IPv4) or "::" (both) to accept from other machines
     std::uint16_t port = 8080;
     std::size_t threads = 1; // above 1: that many loops on their own threads, each with a SO_REUSEPORT listener and its own copy of the handler
     Timeouts timeouts{};

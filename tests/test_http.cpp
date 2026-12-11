@@ -856,6 +856,22 @@ void test_client() {
     loop.run();
 }
 
+Task<> ipv6_client_checks(EventLoop &loop, std::string port) {
+    const auto response = co_await http::get("http://[::1]:" + port + "/a");
+    CHECK(response.status == 200 && response.body == "[::1]:" + port);
+    for (const char *bad : {"http://::1/", "http://[::1/", "http://[::1]x/", "http://[]/", "http://[127.0.0.1]/", "http://a]b/"})
+        CHECK(co_await throws<std::invalid_argument>(http::get(bad)));
+    loop.stop();
+}
+
+void test_ipv6_client() {
+    EventLoop loop;
+    TcpListener listener(loop, "::1", 0);
+    loop.spawn(http::serve(loop, listener, [](http::Request r) { return Task<http::Response>::ready(http::Response::text(r.header("host"))); }));
+    loop.spawn(ipv6_client_checks(loop, std::to_string(listener.port())));
+    loop.run();
+}
+
 int main() {
     test_parser();
     test_response_helpers();
@@ -866,6 +882,7 @@ int main() {
     test_block_on();
     test_threads();
     test_client();
+    test_ipv6_client();
     test_parser_mutations();
     test_chunked_decoder();
     test_chunked_decoder_mutations();

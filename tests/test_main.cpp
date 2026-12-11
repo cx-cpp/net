@@ -208,6 +208,35 @@ void test_bad_address() {
     CHECK(caught);
 }
 
+Task<> greet_each(TcpListener &listener, int count) {
+    for (int i = 0; i < count; ++i) {
+        auto stream = co_await listener.accept();
+        co_await stream.write_all(std::as_bytes(std::span("hi", 2)));
+    }
+}
+
+Task<> expect_greeting(std::string host, std::uint16_t port) {
+    auto stream = co_await connect(host, port, Clock::now() + std::chrono::seconds(5));
+    std::array<std::byte, 2> buffer;
+    CHECK(co_await stream.read_some(buffer) == 2);
+}
+
+// Connects to a listener bound to listen_on through each of the hosts.
+void check_reachable(const char *listen_on, std::initializer_list<const char *> hosts) {
+    EventLoop loop;
+    TcpListener listener(loop, listen_on, 0);
+    CHECK(listener.port() != 0);
+    loop.spawn(greet_each(listener, static_cast<int>(hosts.size())));
+    for (const char *host : hosts) loop.spawn(expect_greeting(host, listener.port()));
+    loop.run();
+}
+
+void test_ipv6() {
+    check_reachable("::1", {"::1", "localhost"}); // localhost may resolve to 127.0.0.1 first
+    check_reachable("::", {"::1", "127.0.0.1"});  // the IPv6 wildcard takes IPv4 too
+    check_reachable("127.0.0.1", {"localhost"});  // and may resolve to ::1 first
+}
+
 constexpr std::size_t flood_size = 64 * 1024;
 
 Task<> look(std::size_t &received, std::size_t &seen) {
@@ -250,5 +279,6 @@ int main() {
     test_timeout();
     test_sleep();
     test_busy_connection_yields();
+    test_ipv6();
     std::puts("all tests passed");
 }

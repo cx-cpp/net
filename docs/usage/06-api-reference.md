@@ -51,7 +51,7 @@
 
 | 이름 | 설명 |
 |---|---|
-| `TcpListener(loop, host, port, backlog = 1024, reuse_port = false)` | IPv4 서버 소켓 |
+| `TcpListener(loop, host, port, backlog = 1024, reuse_port = false)` | IPv4, IPv6 서버 소켓 |
 | `Async<TcpStream> accept()` | 연결 수락 |
 | `port()` | 열린 포트 |
 | `TcpStream` | 연결된 소켓. 이동만 가능 |

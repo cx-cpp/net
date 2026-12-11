@@ -32,7 +32,7 @@ private:
     EventLoop::Budget budget_;
 };
 
-// IPv4 listening socket; port 0 picks a free port.
+// IPv4 or IPv6 listening socket on a numeric address ("::" takes both); port 0 picks a free port.
 class TcpListener {
 public:
     TcpListener(EventLoop &loop, const std::string &host, std::uint16_t port, int backlog = 1024, bool reuse_port = false); // reuse_port lets several listeners share a port
@@ -50,7 +50,7 @@ private:
     EventLoop::Budget budget_;
 };
 
-// Connects to host:port over IPv4. The name lookup blocks the loop, so prefer an address or localhost for latency-sensitive code.
+// Connects to host:port over IPv4 or IPv6, trying each address of the name. The name lookup blocks the loop, so prefer an address or localhost for latency-sensitive code.
 // Throws std::system_error on failure or timeout (std::errc::timed_out) and std::runtime_error when the name cannot be resolved.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline = no_deadline);
 inline Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline deadline = no_deadline) { return connect(EventLoop::current(), std::move(host), port, deadline); } // on the loop running this thread

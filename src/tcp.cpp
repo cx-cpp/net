@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <netdb.h>
+#include <memory>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -49,45 +50,55 @@ void TcpStream::close() noexcept {
     ::close(std::exchange(fd_, -1));
 }
 
+// Tries each address of the name in turn, IPv6 and IPv4, until one connects.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline) {
     addrinfo hints{};
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo *found = nullptr;
     const int code = ::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found);
     if (code != 0 || !found) throw std::runtime_error("itda: cannot resolve " + host + ": " + ::gai_strerror(code));
-    sockaddr_in addr = *reinterpret_cast<const sockaddr_in *>(found->ai_addr);
-    ::freeaddrinfo(found);
-    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) fail("socket");
-    TcpStream stream{loop, fd}; // closes the fd if anything below throws
-    if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof addr) < 0) {
-        if (errno != EINPROGRESS && errno != EINTR) fail("connect");
-        if (!co_await loop.writable(fd, deadline)) timed_out("connect");
+    const std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> addresses(found, &::freeaddrinfo);
+    int left = 0;
+    for (const addrinfo *a = found; a; a = a->ai_next) ++left;
+    std::error_code failure;
+    for (const addrinfo *a = found; a; a = a->ai_next, --left) {
+        const int fd = ::socket(a->ai_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) { failure = {errno, std::system_category()}; continue; }
+        TcpStream stream{loop, fd}; // closes the fd when this address fails
+        if (::connect(fd, a->ai_addr, a->ai_addrlen) == 0) co_return std::move(stream);
+        if (errno != EINPROGRESS && errno != EINTR) { failure = {errno, std::system_category()}; continue; }
+        // An equal share of the time left, so a silent address does not use up the deadline of the others.
+        const Deadline until = deadline == no_deadline ? deadline : Clock::now() + (deadline - Clock::now()) / left;
+        if (!co_await loop.writable(fd, until)) { failure = std::make_error_code(std::errc::timed_out); continue; }
         int error = 0;
         socklen_t length = sizeof error;
-        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) < 0) fail("getsockopt");
-        if (error) throw std::system_error(error, std::system_category(), "connect");
+        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) < 0) error = errno;
+        if (!error) co_return std::move(stream);
+        failure = {error, std::system_category()};
     }
-    co_return std::move(stream);
+    throw std::system_error(failure, "connect");
 }
 
 TcpListener::TcpListener(EventLoop &loop, const std::string &host, std::uint16_t port, int backlog, bool reuse_port) : loop_(&loop) {
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) throw std::invalid_argument("itda: bad IPv4 address: " + host);
-    fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    sockaddr_storage storage{};
+    auto &v4 = reinterpret_cast<sockaddr_in &>(storage);
+    auto &v6 = reinterpret_cast<sockaddr_in6 &>(storage);
+    socklen_t length = 0;
+    if (::inet_pton(AF_INET, host.c_str(), &v4.sin_addr) == 1) { v4.sin_family = AF_INET; v4.sin_port = htons(port); length = sizeof v4; }
+    else if (::inet_pton(AF_INET6, host.c_str(), &v6.sin6_addr) == 1) { v6.sin6_family = AF_INET6; v6.sin6_port = htons(port); length = sizeof v6; }
+    else throw std::invalid_argument("itda: bad IP address: " + host);
+    fd_ = ::socket(storage.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd_ < 0) fail("socket");
-    const int yes = 1;
-    socklen_t length = sizeof addr;
-    auto *sa = reinterpret_cast<sockaddr *>(&addr);
-    if (::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes) < 0 || (reuse_port && ::setsockopt(fd_, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof yes) < 0) || ::bind(fd_, sa, length) < 0 || ::listen(fd_, backlog) < 0 || ::getsockname(fd_, sa, &length) < 0) {
+    const int yes = 1, no = 0;
+    auto *sa = reinterpret_cast<sockaddr *>(&storage);
+    // IPV6_V6ONLY off, whatever the system default, so that "::" accepts IPv4 as well.
+    if ((storage.ss_family == AF_INET6 && ::setsockopt(fd_, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof no) < 0) || ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes) < 0 || (reuse_port && ::setsockopt(fd_, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof yes) < 0) || ::bind(fd_, sa, length) < 0 || ::listen(fd_, backlog) < 0 || ::getsockname(fd_, sa, &length) < 0) {
         const int error = errno;
         ::close(fd_);
         throw std::system_error(error, std::system_category(), "listen");
     }
-    port_ = ntohs(addr.sin_port);
+    port_ = ntohs(storage.ss_family == AF_INET ? v4.sin_port : v6.sin6_port);
 }
 
 TcpListener::~TcpListener() {
