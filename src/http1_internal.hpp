@@ -1,8 +1,8 @@
 #pragma once
 #include "body_internal.hpp"
+#include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include "websocket_internal.hpp"
-#include <cstdio>
 #include <memory>
 #include <system_error>
 
@@ -30,6 +30,12 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     }
     if (chunked) co_await send(stream, "0\r\n\r\n", limit);
     co_return !source.length || sent == *source.length;
+}
+
+// Answers a request whose handler ran out of time, and closes the connection.
+template <class Stream> Task<> answer_late(Stream &stream, Response late, bool head_only, std::chrono::milliseconds limit) {
+    try { co_await send(stream, serialize(late, false, head_only), limit); } catch (const std::system_error &) {}
+    stream.close();
 }
 
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
@@ -106,38 +112,29 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
         const bool http11 = head.request.minor_version == 1;
-        Response response;
-        try {
-            Task<Response> work = handler(std::move(head.request));
-            // A plain function is already finished here and skips this.
-            if (!streaming && limits.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{EventLoop::current(), work, Clock::now() + limits.handler}) {
-                const Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
-                // Nothing may leave this scope before the handler ends: destroying a suspended handler is unsafe.
-                try { co_await send(stream, serialize(late, false, head_only), limits.write); } catch (const std::system_error &) {}
-                stream.close();
+        RunHandler run(handler, std::move(head.request), streaming ? std::chrono::milliseconds(0) : limits.handler);
+        auto outcome = co_await run;
+        if (!outcome) {
+            const auto late = [&](Response r) { return answer_late(stream, std::move(r), head_only, limits.write); };
+            const auto describe = [&] { // the method and path of the request line
                 const std::string_view line = chunked_line.empty() ? std::string_view(buffer) : std::string_view(chunked_line);
-                const auto method_end = line.find(' ');
-                const auto path_end = line.find_first_of(" ?", method_end + 1);
-                std::fprintf(stderr, "itda: handler timed out: %.*s\n", static_cast<int>(path_end), line.data());
-                co_await Joined{work}; // the connection keeps counting toward max_connections until then
-                co_return;
-            }
-            response = co_await work;
+                return std::string(line.substr(0, line.find_first_of(" ?", line.find(' ') + 1)));
+            };
+            co_await run.give_up(late, describe);
+            co_return;
         }
-        catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
-        catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
-        catch (...) { response = {.status = 500}; head.keep_alive = false; }
+        Response &response = outcome->response;
+        if (outcome->failed) head.keep_alive = false;
         buffer.erase(0, used);
         if (incoming) {
             incoming->closed = true; // a Body that outlives the handler must not read from the connection
             co_await ReadFinished{*incoming};
             if (incoming->error) {
                 if (!incoming->status) co_return; // the client left or stalled: close, as for a body received whole
-                if (response.status < 400) response = {.status = incoming->status};
+                if (outcome->handler_status < 400) response = {.status = incoming->status};
             }
             if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
         }
-        if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
         if (response.body_stream) {
             const bool chunked = !response.body_stream->length && http11 && response.status != 204 && response.status != 304;
             if (!response.body_stream->length && !http11) head.keep_alive = false; // the close ends the body

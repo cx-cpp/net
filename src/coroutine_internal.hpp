@@ -62,25 +62,4 @@ template <class T> struct Within {
 };
 template <class T> Within(EventLoop &, Task<T> &, Deadline) -> Within<T>;
 
-// Starts the task and waits until it finishes or the deadline passes; false means it is still running.
-template <class T> struct TimeLimit {
-    EventLoop &loop;
-    Task<T> &task;
-    Deadline deadline;
-    std::optional<EventLoop::Sleepers::iterator> timer{};
-
-    bool await_ready() const noexcept { return false; }
-    bool await_suspend(std::coroutine_handle<> h) {
-        if (!task.await_suspend(h)) return false; // finished without suspending, so no timer
-        timer = loop.wake_at(deadline, h);
-        return true;
-    }
-    bool await_resume() noexcept {
-        if (!task.await_ready()) { task.resume_on_finish(std::noop_coroutine()); return false; } // the timer fired
-        if (timer) loop.cancel_wake(*timer);
-        return true;
-    }
-};
-template <class T> TimeLimit(EventLoop &, Task<T> &, Deadline) -> TimeLimit<T>;
-
 } // namespace ieum::itda::http::detail

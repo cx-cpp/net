@@ -1,7 +1,7 @@
+#include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include <algorithm>
 #include <charconv>
-#include <cstdio>
 
 namespace ieum::itda::http::detail {
 
@@ -391,22 +391,16 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
     Response response{.status = status};
     if (!status) {
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
-        try {
-            Task<Response> work = handler_(std::move(stream->request));
-            if (!streaming && timeouts_.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{loop, work, Clock::now() + timeouts_.handler}) {
-                // Only this request fails; the handler is not destroyed while it is suspended.
-                Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
-                co_await respond(id, stream, std::move(late), head_only);
-                std::fprintf(stderr, "itda: handler timed out: %s\n", line.c_str());
-                co_await Joined{work};
-                co_return;
-            }
-            response = co_await work;
+        // Only this request fails on a timeout; the connection goes on.
+        RunHandler run(handler_, std::move(stream->request), streaming ? std::chrono::milliseconds(0) : timeouts_.handler);
+        auto outcome = co_await run;
+        if (!outcome) {
+            const auto late = [&](Response r) { return respond(id, stream, std::move(r), head_only); };
+            const auto describe = [&] { return line; };
+            co_await run.give_up(late, describe);
+            co_return;
         }
-        catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
-        catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
-        catch (...) { response = {.status = 500}; }
-        if (!valid(response)) response = {.status = 500};
+        response = std::move(outcome->response);
     }
     if (streaming) {
         stream->closed = true;
