@@ -454,6 +454,14 @@ void test_connection_errors() {
         const Frame bye = quiet.next(); // idle for too long
         CHECK(bye.type == goaway && bye.payload[7] == 0 && quiet.next().type == -1);
 
+        Client busy(port); // a page may cancel many requests; that is not an attack yet
+        std::string cancels;
+        for (std::uint32_t id = 1; id < 1801; id += 2) cancels += get(id, "/slow") + frame(rst, 0, id, u32(8));
+        busy.send(cancels + frame(ping, 0, 0, "12345678"));
+        Frame answer = busy.next();
+        while (answer.type != ping && answer.type != goaway && answer.type != -1) answer = busy.next();
+        CHECK(answer.type == ping);
+
         Client rapid(port); // requests opened and cancelled at once, over and over
         std::string flood;
         for (std::uint32_t id = 1; id < 3001; id += 2) flood += get(id, "/slow") + frame(rst, 0, id, u32(8));
