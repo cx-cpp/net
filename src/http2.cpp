@@ -1,0 +1,392 @@
+#include "http2_internal.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+
+namespace ieum::itda::http::detail {
+
+namespace {
+enum Type { data_frame = 0, headers_frame = 1, priority_frame = 2, rst_frame = 3, settings_frame = 4, push_frame = 5, ping_frame = 6, goaway_frame = 7, window_frame = 8, continuation_frame = 9 };
+enum Flag { end_stream = 1, ack = 1, end_headers = 4, padded = 8, with_priority = 0x20 };
+enum Code { no_error = 0, protocol_error = 1, flow_control_error = 3, stream_closed = 5, frame_size_error = 6, refused_stream = 7, cancel = 8, compression_error = 9, enhance_your_calm = 11 };
+constexpr std::size_t max_frame = 16384, max_block = 64 * 1024, max_streams = 100;
+constexpr std::int64_t max_window = 0x7fffffff;
+
+std::uint32_t read_u32(std::string_view s, std::size_t at = 0) {
+    std::uint32_t v = 0;
+    for (std::size_t i = at; i < at + 4; ++i) v = v << 8 | static_cast<unsigned char>(s[i]);
+    return v;
+}
+std::string u32(std::uint32_t v) { return {static_cast<char>(v >> 24), static_cast<char>(v >> 16), static_cast<char>(v >> 8), static_cast<char>(v)}; }
+
+// Removes the padding of a DATA or HEADERS payload; false when it does not fit.
+bool unpad(int flags, std::string_view &payload) {
+    if (!(flags & padded)) return true;
+    if (payload.empty()) return false;
+    const std::size_t padding = static_cast<unsigned char>(payload.front());
+    payload.remove_prefix(1);
+    if (padding > payload.size()) return false;
+    payload.remove_suffix(padding);
+    return true;
+}
+
+// Builds the Request from the header fields; false when they break the rules of RFC 9113 section 8.
+bool make_request(std::vector<Header> &fields, Request &request, std::optional<std::uint64_t> &length) {
+    std::string authority, scheme, cookie;
+    bool regular = false;
+    request.major_version = 2;
+    request.minor_version = 0;
+    for (auto &[name, value] : fields) {
+        if (!is_value(value)) return false;
+        if (name.starts_with(':')) {
+            std::string *target = name == ":method" ? &request.method : name == ":path" ? &request.target : name == ":scheme" ? &scheme : name == ":authority" ? &authority : nullptr;
+            if (!target || regular || !target->empty() || value.empty()) return false;
+            *target = std::move(value);
+            continue;
+        }
+        regular = true;
+        if (!is_token(name) || std::ranges::any_of(name, [](char c) { return c >= 'A' && c <= 'Z'; })) return false;
+        if (name == "connection" || name == "keep-alive" || name == "proxy-connection" || name == "transfer-encoding" || name == "upgrade" || (name == "te" && value != "trailers")) return false;
+        if (name == "cookie") { cookie += (cookie.empty() ? "" : "; ") + value; continue; }
+        if (name == "content-length") {
+            std::uint64_t n = 0;
+            const auto [end, bad] = std::from_chars(value.data(), value.data() + value.size(), n);
+            if (value.empty() || bad != std::errc{} || end != value.data() + value.size() || (length && *length != n)) return false;
+            length = n;
+        }
+        request.headers.push_back({std::move(name), std::move(value)});
+    }
+    if (!is_token(request.method) || !is_target(request.target) || scheme.empty()) return false;
+    if (!cookie.empty()) request.headers.push_back({"cookie", std::move(cookie)});
+    if (!authority.empty()) {
+        std::erase_if(request.headers, [](const Header &h) { return h.name == "host"; });
+        request.headers.insert(request.headers.begin(), {"host", std::move(authority)});
+    }
+    return true;
+}
+} // namespace
+
+H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts) : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts) {
+    const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size);
+    frame(settings_frame, 0, 0, settings);
+}
+
+void H2::frame(int type, int flags, std::uint32_t stream, std::string_view payload) {
+    if (dead) return;
+    const auto before = out.size();
+    out += u32(static_cast<std::uint32_t>(payload.size())).substr(1);
+    out += static_cast<char>(type);
+    out += static_cast<char>(flags);
+    out += u32(stream);
+    out += payload;
+    queued += out.size() - before;
+    outgoing.notify(loop);
+    if (out.size() > 1024 * 1024) fail(); // response data is held back far below this: the peer floods and does not read
+}
+
+void H2::fail() noexcept {
+    if (dead) return;
+    dead = true;
+    if (fd >= 0) ::shutdown(fd, SHUT_RDWR);
+    outgoing.notify(loop);
+    progress.notify(loop);
+}
+
+void H2::stop() noexcept {
+    closing = true;
+    for (auto &[id, stream] : streams_) stream->reset = true;
+    streams_.clear();
+    outgoing.notify(loop);
+    progress.notify(loop);
+}
+
+void H2::error(int code) {
+    if (closing) return;
+    frame(goaway_frame, 0, 0, u32(last_stream_) + u32(static_cast<std::uint32_t>(code)));
+    closing = true;
+}
+
+void H2::close_stream(std::uint32_t id, bool by_us) {
+    if (const auto it = streams_.find(id); it != streams_.end()) {
+        it->second->reset = true; // for the coroutine that may be sending
+        streams_.erase(it);
+        if (streams_.empty()) idle_since_ = Clock::now();
+        progress.notify(loop);
+    }
+    closed_.emplace_back(id, by_us);
+    if (closed_.size() > 2 * max_streams) closed_.pop_front();
+}
+
+void H2::reset(std::uint32_t id, int code) {
+    frame(rst_frame, 0, id, u32(static_cast<std::uint32_t>(code)));
+    close_stream(id, true);
+}
+
+void H2::process(std::string &buffer) {
+    std::size_t at = 0;
+    while (!closing && !dead && buffer.size() - at >= 9) {
+        const std::string_view head = std::string_view(buffer).substr(at, 9);
+        const std::size_t length = read_u32(head) >> 8;
+        if (length > max_frame) { error(frame_size_error); break; }
+        if (buffer.size() - at < 9 + length) break;
+        handle(static_cast<unsigned char>(head[3]), static_cast<unsigned char>(head[4]), read_u32(head, 5) & 0x7fffffff, std::string_view(buffer).substr(at + 9, length));
+        at += 9 + length;
+    }
+    buffer.erase(0, at);
+    reap();
+}
+
+void H2::handle(int type, int flags, std::uint32_t id, std::string_view payload) {
+    if (!greeted_ && (type != settings_frame || (flags & ack))) return error(protocol_error);
+    if (continuing_ && (type != continuation_frame || id != continuing_)) return error(protocol_error);
+    switch (type) {
+    case data_frame: return data(flags, id, payload);
+    case headers_frame: return headers(flags, id, payload);
+    case priority_frame:
+        if (!id) return error(protocol_error);
+        if (payload.size() != 5) return error(frame_size_error);
+        if ((read_u32(payload) & 0x7fffffff) == id) return error(protocol_error);
+        return;
+    case rst_frame:
+        if (!id || idle_stream(id)) return error(protocol_error);
+        if (payload.size() != 4) return error(frame_size_error);
+        close_stream(id, false);
+        if (++resets_ > max_streams + 2 * completed_) error(enhance_your_calm); // opening and cancelling requests over and over
+        return;
+    case settings_frame: return settings(flags, id, payload);
+    case push_frame: return error(protocol_error);
+    case ping_frame:
+        if (id) return error(protocol_error);
+        if (payload.size() != 8) return error(frame_size_error);
+        if (!(flags & ack)) frame(ping_frame, ack, 0, payload);
+        return;
+    case goaway_frame:
+        if (id) return error(protocol_error);
+        if (payload.size() < 8) return error(frame_size_error);
+        return; // the requests under way are still answered
+    case window_frame: return window_update(id, payload);
+    case continuation_frame:
+        if (!continuing_) return error(protocol_error);
+        block_ += payload;
+        if (block_.size() > max_block) return error(enhance_your_calm);
+        if (flags & end_headers) header_block();
+        return;
+    default: return; // unknown frame types are ignored
+    }
+}
+
+void H2::data(int flags, std::uint32_t id, std::string_view payload) {
+    if (!id || idle_stream(id)) return error(protocol_error);
+    const auto size = static_cast<std::uint32_t>(payload.size());
+    if (!unpad(flags, payload)) return error(protocol_error);
+    if (size) frame(window_frame, 0, 0, u32(size)); // bodies are limited per request, not by the connection window
+    const auto it = streams_.find(id);
+    if (it == streams_.end()) {
+        const bool ours = std::ranges::any_of(closed_, [id](const auto &c) { return c.first == id && c.second; });
+        if (!ours) frame(rst_frame, 0, id, u32(stream_closed)); // after a reset of ours, data on the way is expected
+        return;
+    }
+    H2Stream &stream = *it->second;
+    if (stream.remote_closed) return reset(id, stream_closed);
+    if (tasks.contains(id)) return; // answered already (413)
+    if (stream.request.body.size() + payload.size() > max_body_size) return start(id, 413);
+    stream.request.body += payload;
+    if (flags & end_stream) return end_request(id);
+    if (size) frame(window_frame, 0, id, u32(size));
+}
+
+void H2::headers(int flags, std::uint32_t id, std::string_view payload) {
+    if (!id || !unpad(flags, payload)) return error(protocol_error);
+    if (flags & with_priority) {
+        if (payload.size() < 5) return error(frame_size_error);
+        if ((read_u32(payload) & 0x7fffffff) == id) return error(protocol_error);
+        payload.remove_prefix(5);
+    }
+    continuing_ = id;
+    block_flags_ = flags;
+    block_ = payload;
+    block_deadline_ = Clock::now() + timeouts_.header;
+    if (flags & end_headers) header_block();
+}
+
+void H2::header_block() {
+    const std::uint32_t id = std::exchange(continuing_, 0);
+    block_deadline_ = no_deadline;
+    std::vector<Header> fields;
+    bool too_large = false;
+    // Every block is decoded, whatever happens to the stream, to keep the table in step with the peer.
+    if (!decoder_.decode(std::exchange(block_, {}), fields, max_head_size, too_large)) return error(compression_error);
+    if (const auto it = streams_.find(id); it != streams_.end()) { // trailers
+        if (it->second->remote_closed) return reset(id, stream_closed);
+        if (!(block_flags_ & end_stream) || std::ranges::any_of(fields, [](const Header &h) { return h.name.starts_with(':'); })) return reset(id, protocol_error);
+        if (!tasks.contains(id)) end_request(id);
+        return;
+    }
+    if (id <= last_stream_) {
+        const auto found = std::ranges::find_if(closed_, [id](const auto &c) { return c.first == id; });
+        if (found == closed_.end()) return error(protocol_error); // stream numbers only grow
+        if (!found->second) error(stream_closed);
+        return;
+    }
+    if (id % 2 == 0) return error(protocol_error);
+    last_stream_ = id;
+    reap();
+    // A reset stream still counts while its handler runs.
+    const auto waiting = std::ranges::count_if(streams_, [this](const auto &s) { return !tasks.contains(s.first); });
+    if (tasks.size() + static_cast<std::size_t>(waiting) >= max_streams) return reset(id, refused_stream);
+    auto stream = std::make_shared<H2Stream>();
+    stream->send_window = initial_window_;
+    streams_.emplace(id, stream);
+    const bool ended = block_flags_ & end_stream;
+    if (too_large) {
+        stream->remote_closed = ended;
+        return start(id, 431);
+    }
+    if (!make_request(fields, stream->request, stream->expected)) return reset(id, protocol_error);
+    if (ended) return end_request(id);
+    if (stream->expected && *stream->expected > max_body_size) return start(id, 413);
+    stream->body_deadline = Clock::now() + timeouts_.body;
+}
+
+void H2::end_request(std::uint32_t id) {
+    H2Stream &stream = *streams_.at(id);
+    stream.remote_closed = true;
+    stream.body_deadline = no_deadline;
+    if (stream.expected && *stream.expected != stream.request.body.size()) return reset(id, protocol_error);
+    start(id, 0);
+}
+
+void H2::settings(int flags, std::uint32_t id, std::string_view payload) {
+    if (id) return error(protocol_error);
+    if (flags & ack) { if (!payload.empty()) error(frame_size_error); return; }
+    if (payload.size() % 6) return error(frame_size_error);
+    for (std::size_t at = 0; at < payload.size(); at += 6) {
+        const int name = static_cast<unsigned char>(payload[at]) << 8 | static_cast<unsigned char>(payload[at + 1]);
+        const std::uint32_t value = read_u32(payload, at + 2);
+        if (name == 2 && value > 1) return error(protocol_error);
+        if (name == 4) {
+            if (value > max_window) return error(flow_control_error);
+            for (auto &[stream_id, stream] : streams_) stream->send_window += static_cast<std::int64_t>(value) - initial_window_;
+            initial_window_ = value;
+        }
+        if (name == 5) {
+            if (value < max_frame || value > 0xffffff) return error(protocol_error);
+            max_frame_ = value;
+        }
+    }
+    greeted_ = true;
+    frame(settings_frame, ack, 0, {});
+    progress.notify(loop);
+}
+
+void H2::window_update(std::uint32_t id, std::string_view payload) {
+    if (payload.size() != 4) return error(frame_size_error);
+    const std::int64_t increment = read_u32(payload) & 0x7fffffff;
+    if (!id) {
+        if (!increment) return error(protocol_error);
+        if (send_window_ + increment > max_window) return error(flow_control_error);
+        send_window_ += increment;
+    } else {
+        if (idle_stream(id)) return error(protocol_error);
+        const auto it = streams_.find(id);
+        if (it == streams_.end()) return;
+        if (!increment) return reset(id, protocol_error);
+        if (it->second->send_window + increment > max_window) return reset(id, flow_control_error);
+        it->second->send_window += increment;
+    }
+    progress.notify(loop);
+}
+
+void H2::start(std::uint32_t id, int status) {
+    auto [it, added] = tasks.emplace(id, serve_stream(id, streams_.at(id), status));
+    if (added) it->second.await_suspend(std::noop_coroutine()); // runs until it first waits
+}
+
+void H2::reap() {
+    const auto erased = std::erase_if(tasks, [](const auto &task) { return task.second.await_ready(); });
+    if (erased && tasks.empty() && streams_.empty()) idle_since_ = Clock::now();
+}
+
+Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int status) {
+    const bool head_only = stream->request.method == "HEAD";
+    Response response{.status = status};
+    if (!status) {
+        const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
+        try {
+            Task<Response> work = handler_(std::move(stream->request));
+            if (timeouts_.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{loop, work, Clock::now() + timeouts_.handler}) {
+                // Only this request fails; the handler is not destroyed while it is suspended.
+                Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
+                co_await respond(id, stream, std::move(late), head_only);
+                std::fprintf(stderr, "itda: handler timed out: %s\n", line.c_str());
+                co_await Finish{work};
+                co_return;
+            }
+            response = co_await work;
+        }
+        catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); }
+        catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
+        catch (...) { response = {.status = 500}; }
+        if (!valid(response) || response.body_stream) response = {.status = 500}; // streamed responses are not sent over HTTP/2 yet
+    }
+    co_await respond(id, std::move(stream), std::move(response), head_only);
+}
+
+Task<> H2::respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response response, bool head_only) {
+    if (stream->reset || dead) co_return;
+    const bool bodiless = response.status == 204 || response.status == 304;
+    std::string block;
+    hpack_encode(block, ":status", std::to_string(response.status));
+    for (const auto &h : response.headers) {
+        std::string name = h.name;
+        for (char &c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        hpack_encode(block, name, h.value);
+    }
+    if (!bodiless) hpack_encode(block, "content-length", std::to_string(response.body.size()));
+    const bool headers_only = head_only || bodiless || response.body.empty();
+    for (std::size_t at = 0; at == 0 || at < block.size(); at += max_frame_) {
+        const bool last = at + max_frame_ >= block.size();
+        const int flags = (last ? end_headers : 0) | (at == 0 && headers_only ? end_stream : 0);
+        frame(at == 0 ? headers_frame : continuation_frame, flags, id, std::string_view(block).substr(at, max_frame_));
+    }
+    for (std::size_t at = 0; !headers_only && at < response.body.size();) {
+        if (stream->reset || dead) co_return;
+        const std::int64_t window = std::min(send_window_, stream->send_window);
+        if (queued - written > 256 * 1024) { co_await progress.wait(); continue; } // the socket is slower than this loop
+        if (window <= 0) {
+            if (stream->stall_deadline == no_deadline) stream->stall_deadline = Clock::now() + timeouts_.write;
+            co_await progress.wait();
+            continue;
+        }
+        stream->stall_deadline = no_deadline;
+        const std::size_t n = std::min({response.body.size() - at, max_frame_, max_frame, static_cast<std::size_t>(window)});
+        frame(data_frame, at + n == response.body.size() ? end_stream : 0, id, std::string_view(response.body).substr(at, n));
+        send_window_ -= static_cast<std::int64_t>(n);
+        stream->send_window -= static_cast<std::int64_t>(n);
+        at += n;
+    }
+    if (stream->reset || dead) co_return;
+    ++completed_;
+    if (stream->remote_closed) close_stream(id, false);
+    else reset(id, no_error); // answered before the request ended: the rest is not wanted
+}
+
+void H2::tick() {
+    const auto now = Clock::now();
+    if (now >= block_deadline_) return error(protocol_error);
+    std::vector<std::uint32_t> late;
+    for (const auto &[id, stream] : streams_)
+        if ((now >= stream->body_deadline && !tasks.contains(id)) || now >= stream->stall_deadline) late.push_back(id);
+    for (const auto id : late) reset(id, cancel);
+    reap();
+    if (streams_.empty() && tasks.empty() && now >= idle_since_ + timeouts_.idle) error(no_error);
+}
+
+Deadline H2::next_deadline() const {
+    const auto now = Clock::now();
+    if (streams_.empty() && tasks.empty()) return std::min(idle_since_ + timeouts_.idle, block_deadline_);
+    // Deadlines are set while the reader waits, so look at them often enough.
+    return now + std::clamp(std::min({timeouts_.body, timeouts_.write, timeouts_.header}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
+}
+
+} // namespace ieum::itda::http::detail

@@ -38,6 +38,9 @@ public:
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     int fd() const noexcept { return tcp_.fd(); }
+    void offer_http2() noexcept;              // server side, before the handshake: accept "h2" by ALPN
+    bool negotiated_http2() const noexcept;   // after the handshake
+    void shutdown_send() noexcept;            // close_notify and no more writing; reading still works
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
 
 private:

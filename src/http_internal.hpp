@@ -14,6 +14,9 @@
 namespace ieum::itda::http::detail {
 
 bool iequals(std::string_view a, std::string_view b) noexcept;
+bool is_token(std::string_view s) noexcept;
+bool is_value(std::string_view s) noexcept;
+bool is_target(std::string_view s) noexcept;
 bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only);
 std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked);
@@ -202,7 +205,10 @@ template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
     }
 }
 
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::string buffer); // http2_internal.hpp
+
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
+    bool first = true; // an HTTP/2 preface can only open a connection
     std::string buffer; // may already hold the next pipelined request
     while (true) {
         if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
@@ -210,6 +216,10 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
+        if (std::exchange(first, false) && sizes.http2 && buffer.starts_with("PRI * HTTP/2.0\r\n\r\n")) {
+            co_await h2_session(stream, handler, limits, std::move(buffer));
+            co_return;
+        }
         // The size of a Content-Length body is checked after routing, which decides the limit.
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
         const Handler *special = head.error ? nullptr : special_handler(handler, head.request);

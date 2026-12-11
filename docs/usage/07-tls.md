@@ -122,7 +122,7 @@ HTTP 요청은 [`http::get`](08-http-client.md#https)을 사용합니다.
 
 - 포트 하나에서 평문과 TLS를 함께 받을 수 없습니다.
 - `max_connections`를 초과한 연결에는 503 없이 연결을 닫습니다.
-- `http::run`은 TLS를 지원하지 않습니다.
-- 서버의 SNI, ALPN, HTTP/2, 클라이언트 인증서, kTLS를 지원하지 않습니다.
+- `http::run`에 인증서와 키를 지정하면 HTTPS를 실행합니다. [HTTP/2](11-http2.md#https) 문서를 확인하세요.
+- 서버의 SNI, 클라이언트 인증서, kTLS를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
 - 인증서 재적재, 핸드셰이크 속도 제한, 암호 목록 설정을 지원하지 않습니다.
 - 핸드셰이크는 비용이 큽니다. 클라이언트는 keep-alive를 사용하는 것이 좋습니다.

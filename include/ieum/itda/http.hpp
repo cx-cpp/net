@@ -69,6 +69,7 @@ struct Request {
     std::vector<Header> params{}; // path parameters filled in by Router, values are not percent-decoded
     std::shared_ptr<detail::BodyStream> body_source{}; // set by the server for a handler that takes http::Body; body is empty then
     std::shared_ptr<detail::WsState> upgrade{};        // set by the server for a WebSocket handshake
+    int major_version = 1;                             // 2 over HTTP/2, where minor_version is 0
 
     // Lookups return copies (fallback when missing), so nothing here can dangle.
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
@@ -174,6 +175,7 @@ struct Limits {
     std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
     std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
     std::size_t max_send_queue = 4 * 1024 * 1024; // WebSocket messages waiting to be written; more disconnects
+    bool http2 = false; // accept HTTP/2: by ALPN over TLS, by its preface on plain connections. Streamed responses are not sent over it yet
 };
 
 // Accepts connections until the loop stops.
@@ -202,12 +204,16 @@ struct Options {
     std::size_t threads = 1; // above 1: that many loops on their own threads, each with a SO_REUSEPORT listener and its own copy of the handler
     Timeouts timeouts{};
     Limits limits{};
+    std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
 };
 
 class Router;
 
 namespace detail {
 void run_impl(const Options &options, Handler handler);
+using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key);
+using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
+void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
 
 // What a Handler holds for a function that takes http::Body; the server looks for this type before it reads a body.
 struct StreamingHandler {
