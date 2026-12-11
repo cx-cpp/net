@@ -33,6 +33,7 @@ int main() {
 | 코루틴 | `Async<T>`, epoll 이벤트 루프 |
 | TCP | `TcpListener`, `TcpStream`, `connect`, 마감 시각 |
 | HTTP 서버 | HTTP/1.1, 라우터, 스트리밍 요청 본문과 응답, 파일 서빙, 타임아웃, 요청 크기와 연결 수 제한, 멀티스레드 |
+| WebSocket 서버 | `ws://`, `wss://`, ping/pong, 메시지와 대기열 크기 제한 |
 | HTTP 클라이언트 | `http://`, `https://` |
 | TLS | TLS 1.2, TLS 1.3 서버와 클라이언트 (선택, OpenSSL 3) |
 | JSON | 외부 의존성이 없는 `Json` 타입 |
@@ -65,6 +66,7 @@ int main() {
 | `http_json` | 8083 | JSON, 스레드 2개 |
 | `http_files public` | 8084 | 스트리밍, 파일 서빙 |
 | `offload` | 8085 | 스레드 풀에 작업 넘기기 |
+| `websocket_chat` | 8086 | WebSocket 에코, 채팅 |
 | `http_client <URL>` | | HTTP 클라이언트 |
 | `https_server cert.pem key.pem` | 8443 | HTTPS (`ITDA_TLS=ON`) |
 
@@ -80,6 +82,7 @@ int main() {
 - 작업 취소를 지원하지 않습니다. [핸들러 실행 시간 제한](docs/usage/04-http-server.md#핸들러-실행-시간-제한)을 넘겨도 핸들러는 끝까지 실행되며, `co_await` 없이 계산하는 코드에는 제한이 적용되지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 사용하세요.
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 시간 제한은 조각마다 적용하므로 조금씩 보내는 클라이언트는 연결을 오래 차지할 수 있습니다.
+- WebSocket은 연결을 처리하는 스레드에서만 보낼 수 있습니다. 클라이언트, 압축, 하위 프로토콜은 지원하지 않습니다.
 - HTTP 클라이언트는 연결 재사용과 리다이렉트를 지원하지 않습니다.
 - 이름 조회(`getaddrinfo`)와 파일 읽기는 이벤트 루프를 블로킹합니다.
 - 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다.

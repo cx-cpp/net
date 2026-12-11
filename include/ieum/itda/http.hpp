@@ -3,6 +3,7 @@
 #include "ieum/itda/attempt.hpp"
 #include "ieum/itda/json.hpp"
 #include "ieum/itda/tcp.hpp"
+#include "ieum/itda/websocket.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -67,6 +68,7 @@ struct Request {
     std::vector<Header> headers;
     std::vector<Header> params{}; // path parameters filled in by Router, values are not percent-decoded
     std::shared_ptr<detail::BodyStream> body_source{}; // set by the server for a handler that takes http::Body; body is empty then
+    std::shared_ptr<detail::WsState> upgrade{};        // set by the server for a WebSocket handshake
 
     // Lookups return copies (fallback when missing), so nothing here can dangle.
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
@@ -163,12 +165,15 @@ struct Timeouts {
     std::chrono::milliseconds write{30'000};  // whole response; each piece of a streamed one
     std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
     std::chrono::milliseconds handler{30'000}; // a handler that suspends: 503 and close, but it still runs to its end; 0 means no limit; not applied with http::Body
+    std::chrono::milliseconds ping{30'000};      // WebSocket: a ping after this much silence, closed after as much again; 0 means none
 };
 
 struct Limits {
     std::size_t max_connections = 0; // 0 means RLIMIT_NOFILE minus a reserve; extra connections get 503 and are closed
     std::chrono::milliseconds accept_backoff{50}; // pause after accept fails for lack of fds or memory
     std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
+    std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
+    std::size_t max_send_queue = 4 * 1024 * 1024; // WebSocket messages waiting to be written; more disconnects
 };
 
 // Accepts connections until the loop stops.
@@ -209,6 +214,23 @@ struct StreamingHandler {
     std::function<Task<Response>(Request &&, Body &&)> call; // the Body object lives until the handler finishes
     Task<Response> operator()(Request &&request) const; // a request that was already received whole gives its body as one piece
 };
+
+// What a Handler holds for Router::websocket(). Without a handshake from the server it answers 426.
+struct WebSocketHandler {
+    std::function<Task<>(Request &&, WebSocket &&)> call;
+    Task<Response> operator()(Request &&request) const;
+};
+
+// f(request, socket, args...) or f(socket, args...), returning Task<>.
+template <class F, class... Args> WebSocketHandler websocket(F f, Args... args) {
+    if constexpr (std::is_invocable_v<const F &, Request, WebSocket, const Args &...>)
+        return {[f = std::move(f), ... args = std::move(args)](Request &&request, WebSocket &&socket) { return f(std::move(request), std::move(socket), args...); }};
+    else {
+        static_assert(std::is_invocable_v<const F &, WebSocket, const Args &...>,
+                      "itda: a WebSocket handler must be callable as handler(Request, WebSocket, args...) or handler(WebSocket, args...)");
+        return {[f = std::move(f), ... args = std::move(args)](Request &&, WebSocket &&socket) { return f(std::move(socket), args...); }};
+    }
+}
 
 template <class F> Handler streaming(F call) {
     if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request &&, Body &&>, Task<Response>>) return StreamingHandler{std::move(call)};
@@ -266,16 +288,19 @@ public:
     template <class F, class... Args> Router &put(std::string pattern, F handler, Args... args) { return add("PUT", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &patch(std::string pattern, F handler, Args... args) { return add("PATCH", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &del(std::string pattern, F handler, Args... args) { return add("DELETE", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    // A GET route that upgrades to WebSocket: handler(socket, args...) or handler(request, socket, args...) returning Async<>.
+    // The connection is closed when the handler returns.
+    template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) { return add("GET", std::move(pattern), detail::websocket(std::move(handler), std::move(args)...)); }
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
     Router &files(std::string prefix, const std::string &directory);
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
-    bool streams_body(const Request &request) const; // whether the matching handler takes http::Body
+    const Handler *special_handler(const Request &request) const; // the matching handler if it takes http::Body or a WebSocket
 
 private:
     struct Route { std::string method, pattern; std::vector<std::string> segments; bool dynamic; Handler handler; }; // static routes compare whole paths
     Router &add(std::string method, std::string pattern, Handler handler);
     const Route *find(const Request &request, std::vector<Header> &params, std::string *allowed) const;
-    bool streaming_ = false; // some route takes http::Body; without one, requests are not matched twice
+    bool special_ = false; // some route takes http::Body or a WebSocket; without one, requests are not matched twice
     struct Mount { std::string prefix, root; };
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;

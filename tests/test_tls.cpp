@@ -140,6 +140,50 @@ void test_https_client(TlsContext &context, const std::filesystem::path &dir) {
     loop.run();
 }
 
+Task<> echo(http::WebSocket ws) {
+    while (auto message = co_await ws.receive()) co_await ws.send(*message);
+}
+
+// One WebSocket over TLS: a message larger than a TLS record each way, then the closing handshake.
+void test_websocket(TlsContext &context) {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.websocket("/echo", echo);
+    loop.spawn(http::serve_tls(loop, listener, context, router));
+    std::thread client([&, port = listener.port()] {
+        const std::string size{"\x00\x01\x11\x70", 4}; // 70000
+        const std::string message(70'000, 'w'), mask(4, '\0');
+        const std::string request = "GET /echo HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        const std::string frames = std::string("\x81\xff\0\0\0\0", 6) + size + mask + message + std::string("\x88\x80", 2) + mask;
+        const auto out = https(port, request + frames);
+        CHECK(out.starts_with("HTTP/1.1 101"));
+        CHECK(out.substr(out.find("\r\n\r\n") + 4) == std::string("\x88\0", 2)); // the close came along, so there is no echo
+        const auto head_end = [](const std::string &s) { return s.find("\r\n\r\n") + 4; };
+        SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+        SSL *ssl = SSL_new(ctx);
+        const int fd = open_to(port);
+        SSL_set_fd(ssl, fd);
+        const std::string sent = request + frames.substr(0, frames.size() - 6);
+        CHECK(SSL_connect(ssl) == 1 && SSL_write(ssl, sent.data(), static_cast<int>(sent.size())) > 0);
+        std::string in;
+        std::array<char, 4096> buffer;
+        for (int n; (in.find("\r\n\r\n") == std::string::npos || in.size() < head_end(in) + 10 + message.size()) && (n = SSL_read(ssl, buffer.data(), buffer.size())) > 0;) in.append(buffer.data(), static_cast<std::size_t>(n));
+        CHECK(in.substr(head_end(in)) == std::string("\x81\x7f\0\0\0\0", 6) + size + message);
+        const std::string bye = std::string("\x88\x80", 2) + mask;
+        CHECK(SSL_write(ssl, bye.data(), static_cast<int>(bye.size())) > 0);
+        CHECK(SSL_read(ssl, buffer.data(), buffer.size()) == 2);
+        CHECK(SSL_read(ssl, buffer.data(), buffer.size()) <= 0);
+        SSL_free(ssl);
+        SSL_CTX_free(ctx);
+        ::close(fd);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 void test_streaming_body(TlsContext &context) {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -215,6 +259,7 @@ int main() {
     test_streaming_body(context);
     CHECK(uploads_failed == 3);
 
+    test_websocket(context);
     test_https_client(context, dir);
 
     std::filesystem::remove_all(dir);

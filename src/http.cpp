@@ -57,6 +57,7 @@ std::string_view reason(int status) noexcept {
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 413: return "Content Too Large";
+    case 426: return "Upgrade Required";
     case 431: return "Request Header Fields Too Large";
     case 500: return "Internal Server Error";
     case 503: return "Service Unavailable";
@@ -93,7 +94,7 @@ std::string serialize(const Response &r, bool keep_alive, bool head_only) {
 // Timeouts and peer resets just end the connection without logging.
 Task<> plain_session(TcpStream stream, std::shared_ptr<detail::Shared> shared) {
     struct Active { detail::Shared &s; ~Active() { --s.active; } } active{*shared}; // the caller already counted this connection
-    try { co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->max_streamed_body); } catch (const std::system_error &) {}
+    try { co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits); } catch (const std::system_error &) {}
 }
 
 } // namespace
@@ -111,10 +112,25 @@ std::string chunk_frame(std::string_view data) {
     return out;
 }
 Head failed(int status) { return http::failed(status); }
-bool streams_body(const Handler &handler, const Request &request) {
-    if (handler.target<StreamingHandler>()) return true;
+const Handler *special_handler(const Handler &handler, const Request &request) {
+    if (handler.target<StreamingHandler>() || handler.target<WebSocketHandler>()) return &handler;
     const Router *router = handler.target<Router>();
-    return router && router->streams_body(request);
+    return router ? router->special_handler(request) : nullptr;
+}
+std::string upgrade_reply(const Head &head) {
+    const Request &r = head.request;
+    if (r.method != "GET" || r.minor_version != 1 || head.chunked || head.content_length) return {};
+    bool upgrade = false, connection = false;
+    for (const auto &h : r.headers) {
+        upgrade = upgrade || (iequals(h.name, "upgrade") && has_token(h.value, "websocket"));
+        connection = connection || (iequals(h.name, "connection") && has_token(h.value, "upgrade"));
+    }
+    const auto key = r.header_view("sec-websocket-key");
+    const auto version = r.header_view("sec-websocket-version");
+    // The key is 16 bytes in base64.
+    if (!upgrade || !connection || !version || *version != "13" || !key || key->size() != 24 || !key->ends_with("==") ||
+        !std::ranges::all_of(key->substr(0, 22), [](char c) { return is_alnum(c) || c == '+' || c == '/'; })) return {};
+    return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + websocket_accept(*key) + "\r\n\r\n";
 }
 namespace {
 Task<Response> holding(Task<Response> work, std::unique_ptr<Body>) { co_return co_await std::move(work); }
@@ -250,7 +266,8 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     std::vector<std::string> segments;
     for (const auto part : split_path(pattern)) segments.emplace_back(part);
     const bool dynamic = std::ranges::any_of(segments, [](const std::string &s) { return s.starts_with(':'); });
-    streaming_ = streaming_ || handler.target<detail::StreamingHandler>() || (handler.target<Router>() && handler.target<Router>()->streaming_);
+    const Router *nested = handler.target<Router>();
+    special_ = special_ || handler.target<detail::StreamingHandler>() || handler.target<detail::WebSocketHandler>() || (nested && nested->special_);
     routes_.push_back({std::move(method), std::move(pattern), std::move(segments), dynamic, std::move(handler)});
     return *this;
 }
@@ -281,11 +298,11 @@ const Router::Route *Router::find(const Request &request, std::vector<Header> &p
     return nullptr;
 }
 
-bool Router::streams_body(const Request &request) const {
-    if (!streaming_) return false;
+const Handler *Router::special_handler(const Request &request) const {
+    if (!special_) return nullptr;
     std::vector<Header> params;
     const Route *route = find(request, params, nullptr);
-    return route && detail::streams_body(route->handler, request);
+    return route ? detail::special_handler(route->handler, request) : nullptr;
 }
 
 Task<Response> Router::operator()(Request &&request) const {

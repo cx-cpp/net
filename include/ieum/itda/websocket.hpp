@@ -1,0 +1,40 @@
+#pragma once
+#include "ieum/itda/task.hpp"
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace ieum::itda::http {
+
+namespace detail { struct WsState; }
+
+// A WebSocket connection, given to a handler registered with Router::websocket(). Copies are the same connection, so they can be
+// kept and posted to from other handlers on the same thread; using one from another thread throws std::logic_error.
+// Once the connection has ended, or its handler has returned, receive() gives std::nullopt and sending gives false.
+class WebSocket {
+public:
+    explicit WebSocket(std::shared_ptr<detail::WsState> state) noexcept : state_(std::move(state)) {}
+
+    // The next message, or std::nullopt however the connection ended (close_code() tells how). One receive() at a time.
+    Task<std::optional<std::string>> receive();
+    bool binary() const noexcept; // whether the last received message was binary
+
+    // Waits until the message is written; false when the connection has ended.
+    Task<bool> send(std::string text);
+    Task<bool> send_binary(std::string data);
+    // Queues the message and returns at once, for sending to many. A peer that lets Limits::max_send_queue pile up is disconnected.
+    bool post(std::string text);
+    bool post_binary(std::string data);
+
+    // Starts the closing handshake; receive() gives std::nullopt from now on. code is 1000-1003, 1007-1014 or 3000-4999.
+    void close(int code = 1000, std::string reason = {});
+    bool is_open() const noexcept;
+    int close_code() const noexcept; // 0 while open, 1005 when the peer gave none, 1006 when the connection just broke
+
+    friend bool operator==(const WebSocket &, const WebSocket &) = default; // the same connection
+
+private:
+    std::shared_ptr<detail::WsState> state_;
+};
+
+} // namespace ieum::itda::http

@@ -1,5 +1,6 @@
 #pragma once
 #include "ieum/itda/http.hpp"
+#include "websocket_internal.hpp"
 #include <algorithm>
 #include <array>
 #include <exception>
@@ -19,7 +20,9 @@ std::string serialize_head(const Response &r, bool keep_alive, std::optional<std
 std::string chunk_frame(std::string_view data);
 Response file_under(const std::string &root, std::string_view encoded); // a file below root, or 404
 Head failed(int status);
-bool streams_body(const Handler &handler, const Request &request); // whether the handler for this request takes http::Body
+const Handler *special_handler(const Handler &handler, const Request &request); // the handler for this request if it takes http::Body or a WebSocket
+std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one
+std::string websocket_accept(std::string_view key);
 std::size_t default_max_connections() noexcept;
 bool out_of_resources(const std::error_code &e) noexcept;
 
@@ -41,7 +44,8 @@ std::string_view trim(std::string_view s) noexcept;
 struct Shared {
     Handler handler;
     Timeouts timeouts;
-    std::size_t active = 0, max_connections = 0, max_streamed_body = 0;
+    std::size_t active = 0, max_connections = 0;
+    Limits limits{};
 };
 
 template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { co_await stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
@@ -197,7 +201,7 @@ template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
     }
 }
 
-template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body) {
+template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
     std::string buffer; // may already hold the next pipelined request
     while (true) {
         if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
@@ -207,9 +211,21 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
         // The size of a Content-Length body is checked after routing, which decides the limit.
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
-        const bool streaming = !head.error && streams_body(handler, head.request);
+        const Handler *special = head.error ? nullptr : special_handler(handler, head.request);
+        const bool streaming = special && special->target<StreamingHandler>();
         if (!head.error && !streaming && head.content_length > max_body_size) head.error = 413;
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
+        if (special && special->target<WebSocketHandler>()) {
+            if (const std::string reply = upgrade_reply(head); !reply.empty()) {
+                co_await send(stream, reply, limits.write);
+                buffer.erase(0, end + 4);
+                const auto state = std::make_shared<WsState>(WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
+                head.request.upgrade = state;
+                Task<Response> work = handler(std::move(head.request));
+                co_await ws_session(stream, state, std::move(buffer), limits, std::move(work));
+                co_return;
+            }
+        }
         // The head stays at the front of buffer for the time limit log; a chunked body needs it gone, so keep a copy then.
         std::size_t used = end + 4; // bytes of buffer this request takes
         std::string chunked_line;
@@ -224,8 +240,8 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         if (streaming) {
             buffer.erase(0, used); // no time limit, so no log line that needs the head
             used = 0;
-            incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(max_streamed_body)});
-            if (head.content_length > max_streamed_body) {
+            incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(sizes.max_streamed_body)});
+            if (head.content_length > sizes.max_streamed_body) {
                 co_await send(stream, serialize({.status = 413}, false, false), limits.write);
                 co_await drain(stream, *incoming);
                 co_return;
@@ -336,7 +352,7 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
 }
 
 template <class Make> Task<> accept_loop(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts, Limits limits, bool busy_reply, Make make) {
-    const auto shared = std::make_shared<Shared>(Shared{std::move(handler), timeouts, 0, limits.max_connections ? limits.max_connections : default_max_connections(), limits.max_streamed_body});
+    const auto shared = std::make_shared<Shared>(Shared{std::move(handler), timeouts, 0, limits.max_connections ? limits.max_connections : default_max_connections(), limits});
     static constexpr std::string_view busy = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
     while (true) {
         std::optional<TcpStream> stream;

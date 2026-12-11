@@ -90,6 +90,8 @@ public:
     // The loop that is running (or spawning) on this thread; throws std::logic_error when there is none.
     static EventLoop &current();
 
+    void resume_later(std::coroutine_handle<> h) { yielded_.push_back(h); } // after the next poll; for coroutines of this loop
+
     void spawn(Task<> task); // starts the task now and owns it until it finishes
     void run();              // returns on stop() or when nothing is waiting
     void stop() noexcept;

@@ -1,0 +1,393 @@
+#include "ieum/itda/http.hpp"
+#include <arpa/inet.h>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <netinet/in.h>
+#include <stdexcept>
+#include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
+
+using namespace ieum::itda;
+using namespace std::chrono_literals;
+using http::Request, http::Response, http::WebSocket;
+
+// What the handlers saw, checked after the server stopped.
+struct Seen { int ended = 0, refused = 0, flooded = 0, last_code = 0; };
+struct Room { std::vector<WebSocket> members; };
+
+Task<> echo(WebSocket ws, State<Seen> seen) {
+    while (auto message = co_await ws.receive()) {
+        if (ws.binary()) co_await ws.send_binary(*message);
+        else co_await ws.send(*message);
+    }
+    ++seen->ended;
+    seen->last_code = ws.close_code();
+    CHECK(!ws.is_open() && !ws.post("late") && !co_await ws.send("late") && !co_await ws.receive());
+}
+
+Task<> chat(const Request &request, WebSocket &&ws, State<Room> room) {
+    const std::string name = request.param("name");
+    room->members.push_back(ws);
+    co_await ws.send("joined");
+    while (auto message = co_await ws.receive())
+        for (auto &member : room->members) member.post(name + ": " + *message);
+    std::erase(room->members, ws);
+}
+
+Task<> kick(WebSocket ws) {
+    co_await ws.receive();
+    ws.close(4000, "bye");
+    CHECK(!co_await ws.receive() && !ws.post("late"));
+}
+
+Task<> greet(Request request, WebSocket ws) { co_await ws.send("hello " + request.header("host")); }
+
+Task<> fail(WebSocket ws) {
+    co_await ws.receive();
+    throw std::runtime_error("handler failed");
+}
+
+// Only sends: it must still learn that the client has gone.
+Task<> ticker(WebSocket ws, State<Seen> seen) {
+    while (co_await ws.send("tick")) co_await sleep_for(10ms);
+    ++seen->ended;
+}
+
+Task<> late_reader(WebSocket ws) {
+    co_await sleep_for(100ms);
+    std::size_t total = 0;
+    for (int i = 0; i < 100; ++i) total += (co_await ws.receive()).value_or("").size();
+    co_await ws.send(std::to_string(total));
+}
+
+Task<> flood(WebSocket ws, State<Seen> seen) {
+    const std::string block(100'000, 'f');
+    while (ws.post(block)) ++seen->flooded; // the client does not read, so the queue fills up
+    CHECK(!co_await ws.receive() && ws.close_code() == 1006);
+    ++seen->ended;
+}
+
+Task<> second_receive(WebSocket &ws, State<Seen> seen) {
+    try { co_await ws.receive(); }
+    catch (const std::logic_error &) { ++seen->refused; }
+}
+
+Task<> misuse(WebSocket ws, State<Seen> seen) {
+    std::thread other([&] {
+        try { ws.post("from another thread"); }
+        catch (const std::logic_error &) { ++seen->refused; }
+    });
+    other.join();
+    EventLoop::current().spawn([](WebSocket ws, State<Seen> seen) -> Task<> {
+        co_await sleep_for(10ms);
+        co_await second_receive(ws, seen);
+    }(ws, seen));
+    co_await ws.receive();
+    co_await ws.send("done");
+}
+
+http::Router websocket_router(State<Seen> seen, State<Room> room) {
+    http::Router router;
+    router.websocket("/echo", echo, seen).websocket("/chat/:name", chat, room).websocket("/kick", kick).websocket("/greet", greet)
+          .websocket("/fail", fail).websocket("/ticker", ticker, seen).websocket("/late", late_reader).websocket("/flood", flood, seen)
+          .websocket("/misuse", misuse, seen);
+    return router;
+}
+
+// A blocking client that writes and reads raw frames.
+struct Client {
+    int fd = -1;
+    std::string buffer;
+
+    explicit Client(std::uint16_t port) {
+        fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port);
+        ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+        CHECK(::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0);
+        const timeval limit{.tv_sec = 5, .tv_usec = 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    }
+    ~Client() { drop(); }
+    void drop() { if (fd >= 0) ::close(fd); fd = -1; }
+    void raw(const std::string &data) {
+        for (std::size_t at = 0; at < data.size();) {
+            const auto n = ::send(fd, data.data() + at, data.size() - at, MSG_NOSIGNAL);
+            if (n <= 0) return;
+            at += static_cast<std::size_t>(n);
+        }
+    }
+    bool more() {
+        std::array<char, 16384> chunk;
+        const auto n = ::recv(fd, chunk.data(), chunk.size(), 0);
+        if (n > 0) buffer.append(chunk.data(), static_cast<std::size_t>(n));
+        return n > 0;
+    }
+    std::string head() {
+        std::size_t end;
+        while ((end = buffer.find("\r\n\r\n")) == std::string::npos) if (!more()) return std::exchange(buffer, {});
+        const std::string out = buffer.substr(0, end + 4);
+        buffer.erase(0, end + 4);
+        return out;
+    }
+    bool take(std::size_t n, std::string &out) {
+        while (buffer.size() < n) if (!more()) return false;
+        out = buffer.substr(0, n);
+        buffer.erase(0, n);
+        return true;
+    }
+    // The next frame from the server as {first byte, payload}; {-1, ""} when the connection ended.
+    std::pair<int, std::string> frame() {
+        std::string start, extra, payload;
+        if (!take(2, start)) return {-1, ""};
+        CHECK(!(start[1] & 0x80)); // a server never masks
+        std::size_t length = static_cast<unsigned char>(start[1]);
+        if (length >= 126) {
+            if (!take(length == 126 ? 2 : 8, extra)) return {-1, ""};
+            length = 0;
+            for (const char c : extra) length = length << 8 | static_cast<unsigned char>(c);
+        }
+        if (!take(length, payload)) return {-1, ""};
+        return {static_cast<unsigned char>(start[0]), payload};
+    }
+};
+
+std::string frame(int first, const std::string &payload, bool masked = true) {
+    std::string out{static_cast<char>(first)};
+    const int bit = masked ? 0x80 : 0;
+    const std::size_t n = payload.size();
+    if (n < 126) out += static_cast<char>(bit | static_cast<int>(n));
+    else {
+        const int bytes = n <= 0xffff ? 2 : 8;
+        out += static_cast<char>(bit | (bytes == 2 ? 126 : 127));
+        for (int i = bytes - 1; i >= 0; --i) out += static_cast<char>(n >> (8 * i));
+    }
+    if (!masked) return out + payload;
+    const std::string mask = "\x12\x34\x56\x78";
+    out += mask;
+    for (std::size_t i = 0; i < n; ++i) out += static_cast<char>(payload[i] ^ mask[i % 4]);
+    return out;
+}
+
+constexpr int text = 0x81, binary = 0x82, close_frame = 0x88, ping = 0x89, pong = 0x8a;
+std::string code_of(int code) { return {static_cast<char>(code >> 8), static_cast<char>(code)}; }
+
+std::string handshake(const std::string &path, const std::string &fields = "Upgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\n") {
+    return "GET " + path + " HTTP/1.1\r\nHost: x\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" + fields + "\r\n";
+}
+
+std::unique_ptr<Client> open(std::uint16_t port, const std::string &path) {
+    auto client = std::make_unique<Client>(port);
+    client->raw(handshake(path));
+    const auto head = client->head();
+    CHECK(head.starts_with("HTTP/1.1 101") && head.find("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != std::string::npos);
+    return client;
+}
+
+// Runs body against a server and stops the loop when it returns.
+template <class F> void with_server(State<Seen> seen, http::Timeouts timeouts, F body) {
+    State<Room> room;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, websocket_router(seen, room), timeouts));
+    std::thread client([&, port = listener.port()] {
+        body(port);
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
+void test_messages() {
+    State<Seen> seen;
+    with_server(seen, {}, [](std::uint16_t port) {
+        const auto client = open(port, "/echo");
+        for (const std::size_t size : {std::size_t{0}, std::size_t{5}, std::size_t{126}, std::size_t{70'000}, std::size_t{1024 * 1024}}) {
+            const std::string message(size, 'm');
+            client->raw(frame(text, message));
+            CHECK(client->frame() == std::pair(text, message));
+        }
+        const std::string bytes("\x00\xff\x80", 3);
+        client->raw(frame(binary, bytes));
+        CHECK(client->frame() == std::pair(binary, bytes));
+        // Fragments are joined, and a ping between them is answered at once.
+        client->raw(frame(0x01, "frag") + frame(ping, "p") + frame(0x00, "men") + frame(0x80, "ted"));
+        CHECK(client->frame() == std::pair(pong, std::string("p")));
+        CHECK(client->frame() == std::pair(text, std::string("fragmented")));
+        client->raw(frame(pong, "unasked") + frame(text, "\xed\x95\x9c"));
+        CHECK(client->frame() == std::pair(text, std::string("\xed\x95\x9c")));
+        client->raw(frame(close_frame, code_of(1001) + "gone"));
+        CHECK(client->frame() == std::pair(close_frame, code_of(1001)));
+        CHECK(client->frame().first == -1);
+
+        Client early(port); // a message sent along with the handshake is not lost
+        early.raw(handshake("/echo") + frame(text, "early"));
+        CHECK(early.head().starts_with("HTTP/1.1 101"));
+        CHECK(early.frame() == std::pair(text, std::string("early")));
+        early.raw(frame(close_frame, ""));
+        CHECK(early.frame() == std::pair(close_frame, std::string()));
+    });
+    CHECK(seen->ended == 2 && seen->last_code == 1005);
+}
+
+void test_handshake() {
+    State<Seen> seen;
+    with_server(seen, {}, [](std::uint16_t port) {
+        const std::string upgrade = "Upgrade: websocket\r\n", connection = "Connection: Upgrade\r\n", version = "Sec-WebSocket-Version: 13\r\n";
+        for (const auto &fields : {connection + version, upgrade + version, upgrade + connection, upgrade + connection + "Sec-WebSocket-Version: 8\r\n",
+                                   upgrade + connection + version + "Content-Length: 1\r\n"}) {
+            Client client(port);
+            client.raw(handshake("/echo", fields + "") + "x");
+            const auto head = client.head();
+            CHECK(head.starts_with("HTTP/1.1 426") && head.find("Sec-WebSocket-Version: 13\r\n") != std::string::npos);
+        }
+        Client short_key(port);
+        short_key.raw("GET /echo HTTP/1.1\r\nHost: x\r\nSec-WebSocket-Key: abc\r\n" + upgrade + connection + version + "\r\n");
+        CHECK(short_key.head().starts_with("HTTP/1.1 426"));
+        Client missing(port);
+        missing.raw(handshake("/none"));
+        CHECK(missing.head().starts_with("HTTP/1.1 404"));
+    });
+}
+
+void test_violations() {
+    State<Seen> seen;
+    with_server(seen, {}, [](std::uint16_t port) {
+        const std::pair<std::string, int> bad[] = {
+            {frame(text, "x", false), 1002}, {frame(0xc1, "x"), 1002}, {frame(0x83, "x"), 1002}, {frame(0x80, "x"), 1002},
+            {frame(0x01, "a") + frame(text, "b"), 1002}, {frame(0x09, "x"), 1002}, {frame(ping, std::string(126, 'p')), 1002},
+            {frame(close_frame, "x"), 1002}, {frame(close_frame, code_of(1005)), 1002}, {frame(close_frame, code_of(1000) + "\xff"), 1007},
+            {frame(text, "\xc0\x80"), 1007}, {frame(text, "\xed\xa0\x80"), 1007}, {frame(text, "\xf4\x90\x80\x80"), 1007}, {frame(text, "\xe2\x82"), 1007},
+            {frame(text, std::string(1024 * 1024 + 1, 'x')), 1009}, {frame(0x01, std::string(1024 * 1024, 'x')) + frame(0x80, "x"), 1009},
+            {std::string("\x81\xff\xff\xff\xff\xff\xff\xff\xff\xff", 10), 1002}};
+        for (const auto &[input, code] : bad) {
+            const auto client = open(port, "/echo");
+            client->raw(input);
+            CHECK(client->frame() == std::pair(close_frame, code_of(code)));
+            ::shutdown(client->fd, SHUT_WR);
+            CHECK(client->frame().first == -1);
+        }
+    });
+    CHECK(seen->ended == 17);
+}
+
+void test_endings() {
+    State<Seen> seen;
+    with_server(seen, {}, [](std::uint16_t port) {
+        const auto kicked = open(port, "/kick");
+        kicked->raw(frame(text, "x"));
+        CHECK(kicked->frame() == std::pair(close_frame, code_of(4000) + "bye"));
+        kicked->raw(frame(close_frame, code_of(4000)));
+        CHECK(kicked->frame().first == -1);
+
+        const auto greeted = open(port, "/greet"); // returning closes normally
+        CHECK(greeted->frame() == std::pair(text, std::string("hello x")));
+        CHECK(greeted->frame() == std::pair(close_frame, code_of(1000)));
+        greeted->raw(frame(close_frame, code_of(1000)));
+        CHECK(greeted->frame().first == -1);
+
+        const auto failed = open(port, "/fail");
+        failed->raw(frame(text, "x"));
+        CHECK(failed->frame() == std::pair(close_frame, code_of(1011)));
+        failed->drop();
+
+        open(port, "/echo")->drop();
+        const auto ticking = open(port, "/ticker");
+        CHECK(ticking->frame() == std::pair(text, std::string("tick")));
+        ticking->drop();
+        std::this_thread::sleep_for(100ms);
+    });
+    CHECK(seen->ended == 2 && seen->last_code == 1006);
+}
+
+void test_chat() {
+    State<Seen> seen;
+    with_server(seen, {}, [](std::uint16_t port) {
+        const auto amy = open(port, "/chat/amy");
+        CHECK(amy->frame().second == "joined");
+        const auto bo = open(port, "/chat/bo");
+        CHECK(bo->frame().second == "joined");
+        amy->raw(frame(text, "hi"));
+        CHECK(amy->frame().second == "amy: hi" && bo->frame().second == "amy: hi");
+        amy->drop();
+        std::this_thread::sleep_for(50ms);
+        bo->raw(frame(text, "still here"));
+        CHECK(bo->frame().second == "bo: still here");
+    });
+}
+
+void test_limits_and_misuse() {
+    State<Seen> seen;
+    with_server(seen, {.write = 200ms}, [](std::uint16_t port) {
+        const auto late = open(port, "/late"); // far more than the inbox holds waits in the socket, nothing is lost
+        const std::string message = frame(binary, std::string(100'000, 'q'));
+        for (int i = 0; i < 100; ++i) late->raw(message);
+        CHECK(late->frame().second == "10000000");
+
+        const auto slow = open(port, "/flood");
+        std::this_thread::sleep_for(100ms);
+        while (slow->frame().first != -1) {}
+
+        const auto misused = open(port, "/misuse");
+        std::this_thread::sleep_for(50ms);
+        misused->raw(frame(text, "x"));
+        CHECK(misused->frame().second == "done");
+
+        const auto silent = open(port, "/greet"); // never answers the close
+        CHECK(silent->frame().second == "hello x" && silent->frame().first == close_frame);
+        CHECK(silent->frame().first == -1);
+    });
+    CHECK(seen->flooded > 0 && seen->flooded < 100 && seen->ended == 1 && seen->refused == 2);
+}
+
+void test_keepalive() {
+    State<Seen> seen;
+    with_server(seen, {.handler = 20ms, .ping = 100ms}, [](std::uint16_t port) {
+        const auto alive = open(port, "/echo");
+        for (int i = 0; i < 4; ++i) {
+            CHECK(alive->frame().first == ping);
+            alive->raw(frame(pong, ""));
+        }
+        CHECK(alive->frame().first == ping); // and now no answer
+        CHECK(alive->frame().first == -1);
+    });
+    CHECK(seen->ended == 1 && seen->last_code == 1006);
+}
+
+// Destroying the loop with open connections must not touch freed memory.
+void test_destroy_loop_with_open_connections() {
+    State<Seen> seen;
+    std::vector<std::unique_ptr<Client>> clients;
+    State<Room> room;
+    {
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        loop.spawn(http::serve(loop, listener, websocket_router(seen, room)));
+        std::thread client([&, port = listener.port()] {
+            for (const char *path : {"/echo", "/chat/a", "/ticker", "/late"}) clients.push_back(open(port, path));
+            std::this_thread::sleep_for(50ms);
+            loop.stop();
+        });
+        loop.run();
+        client.join();
+    }
+}
+
+int main() {
+    test_handshake();
+    test_messages();
+    test_violations();
+    test_endings();
+    test_chat();
+    test_limits_and_misuse();
+    test_keepalive();
+    test_destroy_loop_with_open_connections();
+    std::puts("all websocket tests passed");
+}
