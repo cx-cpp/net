@@ -1,6 +1,8 @@
 #pragma once
 #include "ieum/itda/http.hpp"
+#include <algorithm>
 #include <array>
+#include <exception>
 #include <cstdio>
 #include <memory>
 #include <span>
@@ -17,6 +19,7 @@ std::string serialize_head(const Response &r, bool keep_alive, std::optional<std
 std::string chunk_frame(std::string_view data);
 Response file_under(const std::string &root, std::string_view encoded); // a file below root, or 404
 Head failed(int status);
+bool streams_body(const Handler &handler, const Request &request); // whether the handler for this request takes http::Body
 std::size_t default_max_connections() noexcept;
 bool out_of_resources(const std::error_code &e) noexcept;
 
@@ -38,7 +41,7 @@ std::string_view trim(std::string_view s) noexcept;
 struct Shared {
     Handler handler;
     Timeouts timeouts;
-    std::size_t active = 0, max_connections = 0;
+    std::size_t active = 0, max_connections = 0, max_streamed_body = 0;
 };
 
 template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { co_await stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
@@ -101,7 +104,100 @@ struct Finish {
     void await_resume() const noexcept {}
 };
 
-template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits) {
+// The unread part of a streamed request body. buffer holds what was received after the head.
+struct Incoming {
+    std::string &buffer;
+    Timeouts limits;
+    bool chunked, expect_continue;
+    std::size_t remaining; // of a Content-Length body
+    ChunkedDecoder decoder;
+    bool done = !chunked && remaining == 0;
+    int status = 0;             // what to answer when the body itself is bad or too large
+    std::exception_ptr error{}; // set once the body cannot be completed
+    bool closed = false, reading = false; // closed: the handler returned, so the connection is no longer the body's
+    std::coroutine_handle<> waiter{};     // the exchange, waiting for a read that was under way when the handler returned
+};
+
+[[noreturn]] inline void cut_short() { throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short"); }
+
+// Returns as soon as there is something, within Timeouts::body.
+template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &stream, Incoming &in) {
+    const auto deadline = Clock::now() + in.limits.body;
+    if (std::exchange(in.expect_continue, false) && in.buffer.empty()) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", in.limits.write);
+    std::string piece;
+    if (in.chunked) {
+        while (true) {
+            const auto status = in.decoder.feed(in.buffer, piece);
+            if (status == ChunkedDecoder::Status::error) {
+                in.status = in.decoder.error();
+                throw Error(in.status, in.status == 413 ? "request body too large" : "bad request body");
+            }
+            in.done = status == ChunkedDecoder::Status::done;
+            if (!piece.empty()) co_return std::move(piece);
+            if (in.done) co_return std::nullopt;
+            if (!co_await fill(stream, in.buffer, deadline)) cut_short();
+        }
+    }
+    if (!in.buffer.empty()) { // arrived together with the head
+        piece = in.buffer.substr(0, in.remaining);
+        in.buffer.erase(0, piece.size());
+    } else {
+        piece.resize(std::min<std::size_t>(in.remaining, 16 * 1024));
+        const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(piece)), deadline);
+        if (n == 0) cut_short();
+        piece.resize(n);
+    }
+    in.remaining -= piece.size();
+    in.done = in.remaining == 0;
+    co_return std::move(piece);
+}
+
+// One call of Body::next(). The stream and the buffer are touched only while the handler has not returned.
+template <class Stream> Task<std::optional<std::string>> read_piece(Stream &stream, std::shared_ptr<Incoming> in) {
+    if (in->closed) throw std::logic_error("itda: http::Body used after its handler returned");
+    if (in->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
+    if (in->error) std::rethrow_exception(in->error);
+    if (in->done) co_return std::nullopt;
+    in->reading = true;
+    std::optional<std::string> piece;
+    try { piece = co_await receive_piece(stream, *in); }
+    catch (...) { in->error = std::current_exception(); }
+    in->reading = false;
+    const auto error = in->error;
+    if (in->waiter) EventLoop::current().wake_at(Clock::now(), std::exchange(in->waiter, {})); // runs after this call has finished
+    if (error) std::rethrow_exception(error);
+    co_return std::move(piece);
+}
+
+// Waits for the read that the handler left behind.
+struct ReadFinished {
+    Incoming &in;
+    bool await_ready() const noexcept { return !in.reading; }
+    void await_suspend(std::coroutine_handle<> h) noexcept { in.waiter = h; }
+    void await_resume() const noexcept {}
+};
+
+// Discards an unread body after the last response: closing with unread data would reset the connection and lose the response.
+template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
+    const auto deadline = Clock::now() + in.limits.body;
+    bool to_end = in.status != 0; // the end of a bad or too large body cannot be found, so read until the client closes
+    while (true) {
+        if (in.chunked && !to_end) {
+            std::string dropped;
+            const auto status = in.decoder.feed(in.buffer, dropped);
+            if (status == ChunkedDecoder::Status::done) co_return;
+            to_end = status == ChunkedDecoder::Status::error;
+        } else if (!in.chunked) {
+            const auto n = std::min(in.remaining, in.buffer.size());
+            in.remaining -= n;
+            if (in.remaining == 0) co_return;
+        }
+        if (to_end || !in.chunked) in.buffer.clear();
+        if (!co_await fill(stream, in.buffer, deadline)) co_return;
+    }
+}
+
+template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body) {
     std::string buffer; // may already hold the next pipelined request
     while (true) {
         if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
@@ -109,21 +205,40 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
-        Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4));
+        // The size of a Content-Length body is checked after routing, which decides the limit.
+        Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
+        const bool streaming = !head.error && streams_body(handler, head.request);
+        if (!head.error && !streaming && head.content_length > max_body_size) head.error = 413;
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
         // The head stays at the front of buffer for the time limit log; a chunked body needs it gone, so keep a copy then.
         std::size_t used = end + 4; // bytes of buffer this request takes
         std::string chunked_line;
-        if (head.chunked) {
+        if (head.chunked && !streaming) {
             chunked_line = buffer.substr(0, buffer.find('\r'));
             buffer.erase(0, used);
             used = 0;
         }
         const auto expect = head.request.header_view("expect");
-        const bool body_pending = head.chunked ? buffer.empty() : buffer.size() - used < head.content_length;
-        if (head.request.minor_version == 1 && expect && iequals(*expect, "100-continue") && body_pending) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
+        const bool wants_continue = head.request.minor_version == 1 && expect && iequals(*expect, "100-continue");
+        std::shared_ptr<Incoming> incoming; // the body of a streaming handler, which reads it itself
+        if (streaming) {
+            buffer.erase(0, used); // no time limit, so no log line that needs the head
+            used = 0;
+            incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(max_streamed_body)});
+            if (head.content_length > max_streamed_body) {
+                co_await send(stream, serialize({.status = 413}, false, false), limits.write);
+                co_await drain(stream, *incoming);
+                co_return;
+            }
+            head.request.body_source = std::make_shared<BodyStream>();
+        } else if (wants_continue && (head.chunked ? buffer.empty() : buffer.size() - used < head.content_length)) {
+            co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
+        }
+        const auto source = head.request.body_source;
+        if (source) source->next = [&stream, incoming] { return read_piece(stream, incoming); };
         const auto body_deadline = Clock::now() + limits.body;
-        if (head.chunked) {
+        if (streaming) {
+        } else if (head.chunked) {
             ChunkedDecoder decoder;
             ChunkedDecoder::Status status;
             while ((status = decoder.feed(buffer, head.request.body)) == ChunkedDecoder::Status::need_more)
@@ -142,7 +257,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         try {
             Task<Response> work = handler(std::move(head.request));
             // A plain function is already finished here and skips this.
-            if (limits.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{EventLoop::current(), work, Clock::now() + limits.handler}) {
+            if (!streaming && limits.handler.count() > 0 && !work.await_ready() && !co_await TimeLimit{EventLoop::current(), work, Clock::now() + limits.handler}) {
                 const Response late = Response::json(Json{{"error", "handler timed out"}}, 503);
                 // Nothing may leave this scope before the handler ends: destroying a suspended handler is unsafe.
                 try { co_await send(stream, serialize(late, false, head_only), limits.write); } catch (const std::system_error &) {}
@@ -160,12 +275,22 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { response = {.status = 500}; head.keep_alive = false; }
         buffer.erase(0, used);
+        if (incoming) {
+            incoming->closed = true; // a Body that outlives the handler must not read from the connection
+            co_await ReadFinished{*incoming};
+            if (incoming->error) {
+                if (!incoming->status) co_return; // the client left or stalled: close, as for a body received whole
+                if (response.status < 400) response = {.status = incoming->status};
+            }
+            if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
+        }
         if (!valid(response)) { response = {.status = 500}; head.keep_alive = false; }
         if (response.body_stream) {
             const bool chunked = !response.body_stream->length && http11 && response.status != 204 && response.status != 304;
             if (!response.body_stream->length && !http11) head.keep_alive = false; // the close ends the body
             if (!co_await send_stream(stream, response, head.keep_alive, head_only, chunked, limits.write)) co_return;
         } else co_await send(stream, serialize(response, head.keep_alive, head_only), limits.write);
+        if (incoming && !incoming->done) co_await drain(stream, *incoming);
         if (!head.keep_alive) co_return;
     }
 }
@@ -211,7 +336,7 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
 }
 
 template <class Make> Task<> accept_loop(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts, Limits limits, bool busy_reply, Make make) {
-    const auto shared = std::make_shared<Shared>(Shared{std::move(handler), timeouts, 0, limits.max_connections ? limits.max_connections : default_max_connections()});
+    const auto shared = std::make_shared<Shared>(Shared{std::move(handler), timeouts, 0, limits.max_connections ? limits.max_connections : default_max_connections(), limits.max_streamed_body});
     static constexpr std::string_view busy = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
     while (true) {
         std::optional<TcpStream> stream;

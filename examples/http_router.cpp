@@ -14,6 +14,13 @@ Async<Response> slow() {
     co_return Response::text("done after 200 ms\n");
 }
 
+// curl --data-binary @file localhost:8081/upload
+Async<Response> upload(Request, http::Body body) {
+    std::size_t size = 0;
+    while (auto piece = co_await body.next()) size += piece->size();
+    co_return Response::text("received " + std::to_string(size) + " bytes\n");
+}
+
 Response headers(Request request) {
     std::string out;
     for (const auto &h : request.headers) out += h.name + ": " + h.value + "\n";
@@ -28,5 +35,6 @@ int main() {
     router.get("/search", search);
     router.get("/slow", slow);
     router.get("/headers", headers);
+    router.post("/upload", upload);
     http::run({.port = 8081, .timeouts = {.idle = std::chrono::seconds(30), .header = std::chrono::seconds(5)}, .limits = {.max_connections = 10'000}}, router);
 }

@@ -872,6 +872,260 @@ void test_ipv6_client() {
     loop.run();
 }
 
+// Streaming request bodies: what the handlers saw, for the checks after the server stopped.
+struct Uploads { int completed = 0, failed = 0, resumed = 0; };
+
+Task<http::Response> upload(http::Request request, http::Body body, ieum::itda::State<Uploads> seen) {
+    std::size_t size = 0, sum = 0;
+    try {
+        while (auto piece = co_await body.next()) {
+            CHECK(!piece->empty());
+            size += piece->size();
+            for (const char c : *piece) sum = sum * 31 + static_cast<unsigned char>(c);
+        }
+    } catch (...) { ++seen->failed; throw; }
+    CHECK(!co_await body.next()); // the end stays the end
+    ++seen->completed;
+    co_return http::Response::text(request.path() + " " + std::to_string(size) + " " + std::to_string(sum) + "\n");
+}
+
+Task<http::Response> upload_only(http::Body body) {
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_return http::Response::text("[" + all + "]");
+}
+
+Task<http::Response> reject(http::Request, http::Body) { co_return http::Response::text("no", 403); }
+
+Task<http::Response> read_one(http::Request, http::Body body) {
+    co_await body.next();
+    co_return http::Response::text("one");
+}
+
+Task<http::Response> swallow(http::Request, http::Body body) {
+    try { while (co_await body.next()) {} } catch (const std::exception &) {}
+    co_return http::Response::text("ignored");
+}
+
+// Takes the request by reference and stays suspended past the handler time limit.
+Task<http::Response> upload_slowly(const http::Request &request, http::Body body, std::string tag) {
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(150));
+    co_return http::Response::text(tag + " " + request.header("host") + " " + all);
+}
+
+std::string expected_upload(const std::string &path, const std::string &body) {
+    std::size_t sum = 0;
+    for (const char c : body) sum = sum * 31 + static_cast<unsigned char>(c);
+    return path + " " + std::to_string(body.size()) + " " + std::to_string(sum) + "\n";
+}
+
+std::string post_head(const std::string &path, const std::string &fields) { return "POST " + path + " HTTP/1.1\r\nHost: x\r\n" + fields + "\r\n"; }
+std::string with_length(const std::string &path, const std::string &body) { return post_head(path, "Content-Length: " + std::to_string(body.size()) + "\r\n") + body; }
+std::string in_chunks(const std::string &path, const std::string &body) {
+    std::mt19937 rng(3);
+    return post_head(path, "Transfer-Encoding: chunked\r\n") + encode_chunked(body, rng, true, true);
+}
+
+http::Router upload_router(ieum::itda::State<Uploads> seen) {
+    http::Router router;
+    router.post("/upload", upload, seen).post("/only", upload_only).post("/reject", reject).post("/one", read_one)
+          .post("/swallow", swallow).post("/slowly", upload_slowly, std::string("tag"));
+    router.get("/next", no_arguments).post("/whole", parse_body);
+    return router;
+}
+
+void test_streaming_body() {
+    ieum::itda::State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0), alone(loop, "127.0.0.1", 0), wrapped(loop, "127.0.0.1", 0);
+    constexpr std::size_t limit = 4 * 1024 * 1024;
+    loop.spawn(http::serve(loop, listener, upload_router(seen), {}, {.max_streamed_body = limit}));
+    loop.spawn(http::serve(loop, alone, http::detail::adapt(upload_only))); // as run(port, upload_only) does
+    const http::Router inner = upload_router(seen);
+    loop.spawn(http::serve(loop, wrapped, [&inner](http::Request r) { return inner(std::move(r)); })); // received whole first
+    std::thread client([&, port = listener.port(), alone_port = alone.port(), wrapped_port = wrapped.port()] {
+        std::string big(3 * 1024 * 1024, '\0');
+        std::mt19937 rng(5);
+        for (auto &c : big) c = static_cast<char>(rng());
+        for (const auto &request : {with_length("/upload", big), in_chunks("/upload", big)}) {
+            const auto out = exchange(port, request, 65536);
+            CHECK(out.starts_with("HTTP/1.1 200") && out.ends_with(expected_upload("/upload", big)));
+        }
+        // A body read to its end leaves the connection usable, whatever the pieces it arrives in.
+        const std::string next = "GET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        for (const auto &request : {with_length("/upload", "hello"), in_chunks("/upload", "hello"), with_length("/upload", "")}) {
+            for (const std::size_t piece : {std::size_t{1}, std::size_t{4096}}) {
+                const auto out = exchange(port, request + next, piece);
+                CHECK(count(out, "HTTP/1.1 200") == 2 && out.ends_with("none"));
+            }
+        }
+        CHECK(exchange(port, with_length("/only", "abc"), 100).ends_with("[abc]"));
+        CHECK(exchange(alone_port, in_chunks("/any", "abc"), 100).ends_with("[abc]"));
+        CHECK(exchange(wrapped_port, with_length("/only", "abc"), 100).ends_with("[abc]"));
+        CHECK(exchange(wrapped_port, with_length("/only", big), 65536).starts_with("HTTP/1.1 413"));
+
+        // A body left unread is never taken for the next request, and the response still arrives.
+        const std::string smuggled = next + big;
+        for (const char *path : {"/reject", "/one"}) {
+            for (const auto &request : {with_length(path, smuggled), in_chunks(path, smuggled)}) {
+                const auto out = exchange(port, request, 65536);
+                CHECK(count(out, "HTTP/1.1 ") == 1 && out.find("Connection: close") != std::string::npos && !out.ends_with("none"));
+                CHECK(out.ends_with(path == std::string("/one") ? "one" : "no"));
+            }
+        }
+
+        const std::string over(limit + 1, 'x');
+        for (const char *path : {"/upload", "/swallow"})
+            for (const auto &request : {with_length(path, over), in_chunks(path, over)})
+                CHECK(exchange(port, request, 65536).starts_with("HTTP/1.1 413"));
+        CHECK(exchange(port, with_length("/upload", std::string(limit, 'x')), 65536).starts_with("HTTP/1.1 200"));
+        CHECK(exchange(port, with_length("/whole", std::string(http::max_body_size + 1, '1')), 65536).starts_with("HTTP/1.1 413"));
+        for (const char *path : {"/upload", "/swallow"})
+            CHECK(exchange(port, post_head(path, "Transfer-Encoding: chunked\r\n") + "zz\r\n", 100).starts_with("HTTP/1.1 400"));
+
+        // A client that leaves early must not look like the end of the body.
+        for (const char *path : {"/upload", "/swallow"}) {
+            CHECK(exchange(port, post_head(path, "Content-Length: 10\r\n") + "abc", 100).empty());
+            CHECK(exchange(port, post_head(path, "Transfer-Encoding: chunked\r\n") + "3\r\nabc\r\n", 100).empty());
+        }
+
+        // 100 Continue is sent only once the handler asks for the body.
+        const std::string expect = "Expect: 100-continue\r\nContent-Length: 2\r\n";
+        const int fd = open_to(port);
+        const std::string head = post_head("/only", expect);
+        ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+        CHECK(read_response(fd).starts_with("HTTP/1.1 100 Continue"));
+        ::send(fd, "ok", 2, MSG_NOSIGNAL);
+        CHECK(read_response(fd).ends_with("[ok]"));
+        ::close(fd);
+        const int refused = open_to(port);
+        const std::string unwanted = post_head("/reject", expect);
+        ::send(refused, unwanted.data(), unwanted.size(), MSG_NOSIGNAL);
+        CHECK(read_response(refused).starts_with("HTTP/1.1 403"));
+        ::close(refused);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->completed == 9 && seen->failed == 4);
+}
+
+// Timeouts::body is for each piece and the handler time limit does not apply.
+void test_streaming_body_timeouts() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, upload_router(seen), {.body = 200ms, .handler = 50ms}));
+    std::thread client([&, port = listener.port()] {
+        const int fd = open_to(port);
+        const std::string head = post_head("/slowly", "Content-Length: 5\r\n");
+        ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+        for (const char c : std::string("abcde")) { std::this_thread::sleep_for(80ms); ::send(fd, &c, 1, MSG_NOSIGNAL); }
+        CHECK(read_response(fd).ends_with("tag x abcde"));
+        ::close(fd);
+        for (const char *path : {"/upload", "/swallow"}) // a stalled body closes the connection without a response
+            CHECK(send_and_drain(open_to(port), post_head(path, "Content-Length: 10\r\n") + "abc").empty());
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->completed == 0 && seen->failed == 1);
+}
+
+// Misuse of Body from other tasks: refused with std::logic_error, never a touch of a connection that has moved on.
+struct Strays { int pieces = 0, refused = 0, failed = 0; };
+
+Task<> read_aside(http::Body body, ieum::itda::State<Strays> seen) {
+    try { while (co_await body.next()) ++seen->pieces; }
+    catch (const std::logic_error &) { ++seen->refused; }
+    catch (const std::system_error &) { ++seen->failed; }
+}
+
+Task<http::Response> leave_reading(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(read_aside(std::move(body), seen));
+    co_return http::Response::text("early");
+}
+
+Task<> await_later(Task<std::optional<std::string>> pending, ieum::itda::State<Strays> seen) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(20));
+    try { co_await std::move(pending); }
+    catch (const std::logic_error &) { ++seen->refused; }
+}
+
+Task<http::Response> leave_unstarted(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(await_later(body.next(), seen));
+    co_return http::Response::text("early");
+}
+
+Task<> take_first(http::Body &body, int &pieces) {
+    if (co_await body.next()) ++pieces;
+}
+
+Task<http::Response> read_twice(http::Request, http::Body body, ieum::itda::State<Strays> seen) {
+    EventLoop::current().spawn(take_first(body, seen->pieces));
+    try { co_await body.next(); }
+    catch (const std::logic_error &) { ++seen->refused; }
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(100));
+    co_return http::Response::text("twice");
+}
+
+Task<http::Response> by_rvalue(http::Request, http::Body &&body) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_return http::Response::text("[" + all + "]");
+}
+
+Task<http::Response> by_rvalue_bound(http::Body &&body, std::string tag) {
+    co_await ieum::itda::sleep_for(std::chrono::milliseconds(1));
+    std::string all;
+    while (auto piece = co_await body.next()) all += *piece;
+    co_return http::Response::text(tag + all);
+}
+
+void test_streaming_body_misuse() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Strays> seen;
+    http::Router router;
+    router.post("/leave", leave_reading, seen).post("/unstarted", leave_unstarted, seen).post("/twice", read_twice, seen)
+          .post("/rvalue", by_rvalue).post("/bound", by_rvalue_bound, std::string("tag:"));
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router), {.body = 200ms}));
+    std::thread client([&, port = listener.port()] {
+        CHECK(exchange(port, with_length("/rvalue", "abc"), 100).ends_with("[abc]"));
+        CHECK(exchange(port, with_length("/bound", "abc"), 100).ends_with("tag:abc"));
+
+        // The response waits for the read that is under way, then the connection closes.
+        const auto start = [port](const std::string &path) {
+            const int fd = open_to(port);
+            const std::string head = post_head(path, "Content-Length: 10\r\n");
+            ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+            std::this_thread::sleep_for(50ms);
+            return fd;
+        };
+        const int fd = start("/leave");
+        ::send(fd, "abc", 3, MSG_NOSIGNAL);
+        const auto early = read_response(fd);
+        CHECK(early.find("Connection: close") != std::string::npos && early.ends_with("early"));
+        ::close(fd);
+        CHECK(send_and_drain(start("/leave"), "").empty()); // that read times out: close, as for any stalled body
+        CHECK(exchange(port, with_length("/unstarted", "abc"), 100).ends_with("early"));
+        const int twice = start("/twice");
+        ::send(twice, "0123456789", 10, MSG_NOSIGNAL);
+        CHECK(read_response(twice).ends_with("twice"));
+        ::close(twice);
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->pieces == 2 && seen->refused == 3 && seen->failed == 1);
+}
+
 int main() {
     test_parser();
     test_response_helpers();
@@ -889,6 +1143,9 @@ int main() {
     test_server();
     test_chunked_server();
     test_streaming_and_files();
+    test_streaming_body();
+    test_streaming_body_timeouts();
+    test_streaming_body_misuse();
     test_timeouts();
     test_handler_time_limit();
     test_handler_without_time_limit();
