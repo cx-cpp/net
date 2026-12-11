@@ -218,6 +218,7 @@ struct StreamingHandler {
 // What a Handler holds for Router::websocket(). Without a handshake from the server it answers 426.
 struct WebSocketHandler {
     std::function<Task<>(Request &&, WebSocket &&)> call;
+    std::shared_ptr<const std::vector<std::string>> origins{}; // Router::allow_origin()
     Task<Response> operator()(Request &&request) const;
 };
 
@@ -290,7 +291,14 @@ public:
     template <class F, class... Args> Router &del(std::string pattern, F handler, Args... args) { return add("DELETE", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     // A GET route that upgrades to WebSocket: handler(socket, args...) or handler(request, socket, args...) returning Async<>.
     // The connection is closed when the handler returns.
-    template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) { return add("GET", std::move(pattern), detail::websocket(std::move(handler), std::move(args)...)); }
+    template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) {
+        auto upgrade = detail::websocket(std::move(handler), std::move(args)...);
+        upgrade.origins = origins_;
+        return add("GET", std::move(pattern), std::move(upgrade));
+    }
+    // A browser page may open a WebSocket only on its own host (Origin matching Host), otherwise 403. Allows one more origin,
+    // such as "https://app.example.com", or "*" for any. Clients that send no Origin are not browsers and are not affected.
+    Router &allow_origin(std::string origin) { origins_->push_back(std::move(origin)); return *this; }
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
     Router &files(std::string prefix, const std::string &directory);
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
@@ -304,6 +312,7 @@ private:
     struct Mount { std::string prefix, root; };
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;
+    std::shared_ptr<std::vector<std::string>> origins_ = std::make_shared<std::vector<std::string>>(); // shared with the WebSocket routes
 };
 
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }

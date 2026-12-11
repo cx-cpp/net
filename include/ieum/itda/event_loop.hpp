@@ -90,6 +90,9 @@ public:
     // The loop that is running (or spawning) on this thread; throws std::logic_error when there is none.
     static EventLoop &current();
 
+    class Remote; // runs functions on this loop from any thread
+    Remote remote() noexcept;
+
     void resume_later(std::coroutine_handle<> h) { yielded_.push_back(h); } // after the next poll; for coroutines of this loop
 
     void spawn(Task<> task); // starts the task now and owns it until it finishes
@@ -101,6 +104,7 @@ private:
     struct Inbox { // outlives the loop, so a late completion from another thread is dropped safely
         std::mutex mutex;
         std::vector<std::coroutine_handle<>> ready;
+        std::vector<std::function<void()>> calls;
         int wake_fd = -1; // -1 once the loop is gone
     };
     struct Detached;
@@ -137,6 +141,20 @@ private:
     std::shared_ptr<Inbox> inbox_;
     std::unordered_set<void *> roots_;
 };
+
+// A copyable handle that outlives the loop.
+class EventLoop::Remote {
+public:
+    // Queues work for the loop's thread; false when the loop is gone. Work that never runs is destroyed with the loop.
+    bool call(std::function<void()> work) const;
+
+private:
+    friend class EventLoop;
+    explicit Remote(std::shared_ptr<Inbox> inbox) noexcept : inbox_(std::move(inbox)) {}
+    std::shared_ptr<Inbox> inbox_;
+};
+
+inline EventLoop::Remote EventLoop::remote() noexcept { return Remote{inbox_}; }
 
 // Waits without blocking other tasks, on the loop running this thread: co_await ieum::itda::sleep_for(200ms).
 inline EventLoop::SleepAwaiter sleep_for(std::chrono::milliseconds duration) { return EventLoop::current().sleep_for(duration); }

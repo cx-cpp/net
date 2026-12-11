@@ -117,6 +117,14 @@ const Handler *special_handler(const Handler &handler, const Request &request) {
     const Router *router = handler.target<Router>();
     return router ? router->special_handler(request) : nullptr;
 }
+bool origin_allowed(const Request &request, const std::vector<std::string> *allowed) {
+    const auto origin = request.header_view("origin");
+    if (!origin) return true;
+    const auto scheme = origin->find("://");
+    const auto host = request.header_view("host");
+    if (scheme != std::string_view::npos && host && iequals(origin->substr(scheme + 3), *host)) return true;
+    return allowed && std::ranges::any_of(*allowed, [&](const std::string &a) { return a == "*" || iequals(a, *origin); });
+}
 std::string upgrade_reply(const Head &head) {
     const Request &r = head.request;
     if (r.method != "GET" || r.minor_version != 1 || head.chunked || head.content_length) return {};

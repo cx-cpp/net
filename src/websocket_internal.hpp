@@ -1,6 +1,7 @@
 #pragma once
 #include "ieum/itda/http.hpp"
 #include <array>
+#include <atomic>
 #include <coroutine>
 #include <deque>
 #include <exception>
@@ -36,6 +37,8 @@ struct WsState {
     int fd; // -1 once the connection is gone
     std::size_t max_message, max_queue;
     std::thread::id owner = std::this_thread::get_id();
+    EventLoop::Remote remote = loop.remote(); // how other threads reach the connection
+    std::atomic<int> ended{0};                // the close code once nothing more can be sent, for other threads
 
     struct Message { std::string data; bool binary; };
     std::deque<Message> inbox{};
@@ -44,8 +47,11 @@ struct WsState {
     std::uint64_t queued = 0, written = 0; // bytes, since the start
     bool close_sent = false, close_received = false, dead = false; // dead: broken, nothing more can be sent
     bool receiving = false, discard = false, binary = false;       // discard: closed by the handler
+    bool received = false, unwanted = false;                       // receive() was ever called; unwanted: never, so drop them
     int code = 0;
-    Signal incoming{}, room{}, outgoing{}, sent{};
+    Signal incoming{}, outgoing{}, sent{};
+    struct Paused { EventLoop::Sleepers::iterator timer; std::coroutine_handle<> handle; };
+    std::optional<Paused> paused{}; // the reader, while the inbox is full
 
     void check_thread() const;
     bool open() const noexcept { return !dead && !close_sent; }
@@ -55,7 +61,18 @@ struct WsState {
     void finish(int status);                               // close() by the application: unread messages are dropped
     void fail() noexcept;                                  // the connection broke: stop reading and writing
     void notify_all() noexcept;
+    void wake_reader() noexcept;
+    bool on_owner_thread() const noexcept { return std::this_thread::get_id() == owner; }
     bool finished() const noexcept { return close_received && !dead && written == queued; } // both sides closed and flushed
+};
+
+// Pauses the reader until wake_reader() or the deadline; true when the deadline passed.
+struct Pause {
+    WsState &state;
+    Deadline deadline;
+    bool await_ready() const noexcept { return false; }
+    void await_suspend(std::coroutine_handle<> h) { state.paused = {state.loop.wake_at(deadline, h), h}; }
+    bool await_resume() noexcept { return std::exchange(state.paused, std::nullopt).has_value(); }
 };
 
 // One frame taken from the front of buffer. status is 0, or the close code for a protocol violation.
@@ -76,7 +93,8 @@ private:
     int opcode_ = 0; // of the message being reassembled, 0 between messages
 };
 
-template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::string buffer, std::chrono::milliseconds ping) {
+template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::string buffer, Timeouts limits) {
+    const auto ping = limits.ping;
     MessageReader messages;
     bool pinged = false, ignoring = false, ended = false; // ignoring: after a violation, read to the end so that the close frame arrives
     std::array<char, 4096> chunk;
@@ -89,8 +107,16 @@ template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::stri
             }
             if (state.close_received) break;
             if (ignoring) buffer.clear();
-            // Reading stops while the handler is behind, so the peer is slowed down.
-            while (!state.inbox.empty() && state.inbox_size >= state.max_message && state.open()) co_await state.room.wait();
+            // Reading stops while the handler is behind, so the peer is slowed down. A handler that takes nothing for
+            // Timeouts::write is not coming soon: reading goes on, for pings and the closing handshake.
+            while (!state.inbox.empty() && state.inbox_size >= state.max_message && state.open()) {
+                if (!co_await Pause{state, Clock::now() + limits.write}) continue;
+                if (!state.received) { // it only sends
+                    state.unwanted = true;
+                    state.inbox.clear();
+                    state.inbox_size = 0;
+                } else state.close(1008, "messages not read");
+            }
             const Deadline deadline = ping.count() > 0 && state.open() ? Clock::now() + ping : no_deadline;
             std::size_t n = 0;
             bool quiet = false;
@@ -167,9 +193,18 @@ struct Start { // runs the task until it first waits
 template <class Stream> Task<> ws_session(Stream &stream, std::shared_ptr<WsState> state, std::string buffer, Timeouts limits, Task<Response> handler) {
     struct Gone { // also when the loop is destroyed: copies of the WebSocket must not reach for it
         WsState &s;
-        ~Gone() { s.dead = true; s.fd = -1; s.incoming.waiters.clear(); s.room.waiters.clear(); s.outgoing.waiters.clear(); s.sent.waiters.clear(); }
+        ~Gone() {
+            s.dead = true;
+            s.fd = -1;
+            int none = 0;
+            s.ended.compare_exchange_strong(none, 1006);
+            s.paused.reset();
+            s.incoming.waiters.clear();
+            s.outgoing.waiters.clear();
+            s.sent.waiters.clear();
+        }
     } gone{*state};
-    Task<> reader = ws_read(stream, *state, std::move(buffer), limits.ping);
+    Task<> reader = ws_read(stream, *state, std::move(buffer), limits);
     Task<> writer = ws_write(stream, *state, limits.write);
     co_await Start{reader};
     co_await Start{writer};

@@ -79,7 +79,7 @@ Task<> second_receive(WebSocket &ws, State<Seen> seen) {
 
 Task<> misuse(WebSocket ws, State<Seen> seen) {
     std::thread other([&] {
-        try { ws.post("from another thread"); }
+        try { block_on(ws.receive()); } // only the handler's thread may receive
         catch (const std::logic_error &) { ++seen->refused; }
     });
     other.join();
@@ -91,11 +91,30 @@ Task<> misuse(WebSocket ws, State<Seen> seen) {
     co_await ws.send("done");
 }
 
+// Reads one message, then only sends: what the client sends afterwards is never received.
+Task<> subscribe(WebSocket ws, State<Seen> seen) {
+    co_await ws.receive();
+    while (co_await ws.send("news")) co_await sleep_for(100ms);
+    ++seen->ended;
+    seen->last_code = ws.close_code();
+}
+
+Task<> join(Request request, WebSocket ws, http::Group room) {
+    const std::string name = request.param("name");
+    room.add(ws);
+    room.add(ws); // joining twice changes nothing
+    co_await ws.send("joined " + std::to_string(room.size()));
+    while (auto message = co_await ws.receive()) {
+        if (*message == "leave") room.remove(ws);
+        else room.post(name + ": " + *message);
+    }
+}
+
 http::Router websocket_router(State<Seen> seen, State<Room> room) {
     http::Router router;
     router.websocket("/echo", echo, seen).websocket("/chat/:name", chat, room).websocket("/kick", kick).websocket("/greet", greet)
           .websocket("/fail", fail).websocket("/ticker", ticker, seen).websocket("/late", late_reader).websocket("/flood", flood, seen)
-          .websocket("/misuse", misuse, seen);
+          .websocket("/misuse", misuse, seen).websocket("/subscribe", subscribe, seen);
     return router;
 }
 
@@ -347,6 +366,106 @@ void test_limits_and_misuse() {
     CHECK(seen->flooded > 0 && seen->flooded < 100 && seen->ended == 1 && seen->refused == 2);
 }
 
+// A handler that does not read its messages still answers pings and the closing handshake.
+void test_unread_messages() {
+    State<Seen> seen;
+    with_server(seen, {.write = 200ms}, [](std::uint16_t port) {
+        const std::string message = frame(binary, std::string(100'000, 'u'));
+        const auto sender = open(port, "/ticker"); // never receives: the messages are dropped
+        for (int i = 0; i < 30; ++i) sender->raw(message);
+        sender->raw(frame(ping, "alive?"));
+        std::pair<int, std::string> got;
+        while ((got = sender->frame()).first == text) {}
+        CHECK(got == std::pair(pong, std::string("alive?")));
+        sender->raw(frame(close_frame, code_of(1000)));
+        while ((got = sender->frame()).first == text) {}
+        CHECK(got == std::pair(close_frame, code_of(1000)));
+
+        const auto stopped = open(port, "/subscribe"); // received once and then stopped: closed, not silently dropped
+        for (int i = 0; i < 31; ++i) stopped->raw(message);
+        while ((got = stopped->frame()).first == text) {}
+        CHECK(got == std::pair(close_frame, code_of(1008) + "messages not read"));
+        stopped->raw(frame(close_frame, code_of(1008)));
+        while (stopped->frame().first != -1) {}
+    });
+    CHECK(seen->ended == 2);
+}
+
+void test_origin() {
+    const auto status = [](std::uint16_t port, const std::string &origin) {
+        Client client(port);
+        client.raw(handshake("/echo", "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nOrigin: " + origin + "\r\n"));
+        return client.head().substr(9, 3);
+    };
+    for (const auto &allowed : {std::string(), std::string("https://app.example"), std::string("*")}) {
+        State<Seen> seen;
+        http::Router router;
+        router.websocket("/echo", echo, seen);
+        if (!allowed.empty()) router.allow_origin(allowed);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        loop.spawn(http::serve(loop, listener, std::move(router)));
+        std::thread client([&, port = listener.port()] {
+            CHECK(status(port, "http://x") == "101" && status(port, "https://X") == "101"); // the Host of the request
+            CHECK(status(port, "https://app.example") == (allowed.empty() ? "403" : "101"));
+            for (const char *other : {"https://evil.example", "http://x:81", "http://x.evil.example", "null"})
+                CHECK(status(port, other) == (allowed == "*" ? "101" : "403"));
+            std::this_thread::sleep_for(50ms);
+            loop.stop();
+        });
+        loop.run();
+        client.join();
+    }
+}
+
+// Two loops on their own threads, as with Options::threads, and a Group that spans them.
+void test_threads() {
+    http::Group room;
+    http::Router router;
+    router.websocket("/join/:name", join, room);
+    EventLoop first, second;
+    TcpListener one(first, "127.0.0.1", 0), two(second, "127.0.0.1", 0);
+    first.spawn(http::serve(first, one, router));
+    second.spawn(http::serve(second, two, router));
+    std::thread a([&] { first.run(); }), b([&] { second.run(); });
+    {
+        const auto amy = open(one.port(), "/join/amy");
+        CHECK(amy->frame().second == "joined 1");
+        const auto bo = open(two.port(), "/join/bo");
+        CHECK(bo->frame().second == "joined 2");
+        for (int i = 0; i < 200; ++i) {
+            amy->raw(frame(text, std::to_string(i)));
+            CHECK(amy->frame().second == "amy: " + std::to_string(i) && bo->frame().second == "amy: " + std::to_string(i));
+        }
+        CHECK(room.post("from outside") == 2); // from a thread without a loop
+        CHECK(amy->frame().second == "from outside" && bo->frame().second == "from outside");
+
+        std::vector<WebSocket> members = room.members();
+        CHECK(members.size() == 2);
+        block_on([](std::vector<WebSocket> members) -> Task<> { // send() waits on one loop for a write on another
+            for (auto &member : members) CHECK(member.is_open() && co_await member.send("sent across") && member.close_code() == 0);
+        }(members));
+        CHECK(amy->frame().second == "sent across" && bo->frame().second == "sent across");
+
+        bo->raw(frame(text, "leave"));
+        std::this_thread::sleep_for(50ms);
+        CHECK(room.post("one left") == 1);
+        CHECK(amy->frame().second == "one left");
+        members.front().close(4001, "across");
+        members.back().close(4001, "across");
+        CHECK(amy->frame() == std::pair(close_frame, code_of(4001) + "across"));
+        CHECK(bo->frame().first == close_frame);
+        std::this_thread::sleep_for(50ms);
+        CHECK(room.size() == 0 && !members.front().post("late") && members.front().close_code() == 4001);
+        CHECK(!block_on(members.front().send("late")));
+    }
+    std::this_thread::sleep_for(50ms);
+    first.stop();
+    second.stop();
+    a.join();
+    b.join();
+}
+
 void test_keepalive() {
     State<Seen> seen;
     with_server(seen, {.handler = 20ms, .ping = 100ms}, [](std::uint16_t port) {
@@ -387,6 +506,9 @@ int main() {
     test_endings();
     test_chat();
     test_limits_and_misuse();
+    test_unread_messages();
+    test_origin();
+    test_threads();
     test_keepalive();
     test_destroy_loop_with_open_connections();
     std::puts("all websocket tests passed");

@@ -2,6 +2,7 @@
 #include "http_internal.hpp"
 #include <algorithm>
 #include <bit>
+#include <mutex>
 #include <stdexcept>
 #include <sys/socket.h>
 
@@ -60,17 +61,52 @@ std::string base64(std::span<const unsigned char> data) {
     return out;
 }
 
-Task<bool> send_message(std::shared_ptr<detail::WsState> state, int opcode, std::string data) {
+Task<bool> write_message(std::shared_ptr<detail::WsState> state, int opcode, std::string data) {
     if (!state->enqueue(opcode, data)) co_return false;
     const auto mark = state->queued;
     while (state->written < mark && !state->dead) co_await state->sent.wait();
     co_return state->written >= mark;
 }
 
+struct Reply { // resumes the sender once the last owner is gone, whether the work ran or its loop was destroyed
+    std::function<void()> done;
+    ~Reply() { done(); }
+};
+
+Task<> deliver(std::shared_ptr<detail::WsState> state, int opcode, std::string data, std::shared_ptr<bool> written, std::shared_ptr<Reply>) {
+    *written = co_await write_message(std::move(state), opcode, std::move(data));
+}
+
+Task<bool> send_message(std::shared_ptr<detail::WsState> state, int opcode, std::string data) {
+    if (state->on_owner_thread()) co_return co_await write_message(std::move(state), opcode, std::move(data));
+    if (state->ended) co_return false;
+    const auto written = std::make_shared<bool>(false);
+    co_await suspend_until([&](std::function<void()> done) {
+        const auto reply = std::make_shared<Reply>(std::move(done));
+        state->remote.call([state, opcode, data = std::move(data), written, reply] { EventLoop::current().spawn(deliver(state, opcode, data, written, reply)); });
+    });
+    co_return *written;
+}
+
+bool post_message(const std::shared_ptr<detail::WsState> &state, int opcode, std::string data) {
+    if (state->on_owner_thread()) return state->enqueue(opcode, data);
+    if (state->ended) return false;
+    return state->remote.call([state, opcode, data = std::move(data)] { state->enqueue(opcode, data); });
+}
+
+void close_on_owner(detail::WsState &state, int code, std::string_view reason) {
+    if (!state.open()) return;
+    state.discard = true;
+    state.inbox.clear();
+    state.inbox_size = 0;
+    state.close(code, reason);
+}
+
 Task<std::optional<std::string>> receive_message(std::shared_ptr<detail::WsState> state) {
     state->check_thread();
     if (state->receiving) throw std::logic_error("itda: WebSocket::receive() called while another call is waiting");
-    state->receiving = true;
+    state->receiving = state->received = true;
+    state->unwanted = false;
     while (state->inbox.empty() && state->open()) co_await state->incoming.wait();
     state->receiving = false;
     if (state->inbox.empty()) co_return std::nullopt;
@@ -78,7 +114,7 @@ Task<std::optional<std::string>> receive_message(std::shared_ptr<detail::WsState
     state->inbox.pop_front();
     state->inbox_size -= message.data.size() + 64;
     state->binary = message.binary;
-    state->room.notify(state->loop);
+    state->wake_reader();
     co_return std::move(message.data);
 }
 } // namespace
@@ -127,6 +163,7 @@ void WsState::close(int status, std::string_view reason) {
     push(ws_close, payload);
     close_sent = true;
     if (!code) code = status;
+    ended = code;
     notify_all();
 }
 
@@ -135,22 +172,30 @@ void WsState::finish(int status) {
     inbox.clear();
     inbox_size = 0;
     close(status);
-    room.notify(loop);
+    wake_reader();
 }
 
 void WsState::fail() noexcept {
     if (dead) return;
     dead = true;
     if (!code) code = 1006;
+    ended = code;
     if (fd >= 0) ::shutdown(fd, SHUT_RDWR); // wakes a pending read or write
     notify_all();
 }
 
 void WsState::notify_all() noexcept {
     incoming.notify(loop);
-    room.notify(loop);
+    wake_reader();
     outgoing.notify(loop);
     sent.notify(loop);
+}
+
+void WsState::wake_reader() noexcept {
+    if (!paused) return;
+    loop.cancel_wake(paused->timer);
+    loop.resume_later(paused->handle);
+    paused.reset();
 }
 
 std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message) {
@@ -207,7 +252,7 @@ bool MessageReader::handle(WsState &state, Frame frame) {
     const bool binary = std::exchange(opcode_, 0) == ws_binary;
     std::string message = std::exchange(message_, {});
     if (!binary && !valid_utf8(message)) return violate(1007);
-    if (state.discard) return true;
+    if (state.discard || state.unwanted || !state.open()) return true;
     state.inbox_size += message.size() + 64; // the 64 bounds a flood of empty messages
     state.inbox.push_back({std::move(message), binary});
     state.incoming.notify(state.loop);
@@ -236,22 +281,58 @@ Task<std::optional<std::string>> WebSocket::receive() { return receive_message(s
 bool WebSocket::binary() const noexcept { return state_->binary; }
 Task<bool> WebSocket::send(std::string text) { return send_message(state_, detail::ws_text, std::move(text)); }
 Task<bool> WebSocket::send_binary(std::string data) { return send_message(state_, detail::ws_binary, std::move(data)); }
-bool WebSocket::post(std::string text) { return state_->enqueue(detail::ws_text, text); }
-bool WebSocket::post_binary(std::string data) { return state_->enqueue(detail::ws_binary, data); }
-bool WebSocket::is_open() const noexcept { return state_->open(); }
-int WebSocket::close_code() const noexcept { return state_->open() ? 0 : state_->code; }
+bool WebSocket::post(std::string text) { return post_message(state_, detail::ws_text, std::move(text)); }
+bool WebSocket::post_binary(std::string data) { return post_message(state_, detail::ws_binary, std::move(data)); }
+bool WebSocket::is_open() const noexcept { return state_->ended == 0; }
+int WebSocket::close_code() const noexcept { return state_->ended; }
 
 void WebSocket::close(int code, std::string reason) {
-    state_->check_thread();
     if (!sendable(code)) throw std::invalid_argument("itda: bad WebSocket close code");
-    if (!state_->open()) return;
     // A control frame holds 125 bytes; cut between UTF-8 characters.
     std::size_t n = std::min<std::size_t>(reason.size(), 123);
     while (n < reason.size() && n > 0 && (static_cast<unsigned char>(reason[n]) & 0xc0) == 0x80) --n;
-    state_->discard = true;
-    state_->inbox.clear();
-    state_->inbox_size = 0;
-    state_->close(code, std::string_view(reason).substr(0, n));
+    reason.resize(n);
+    if (state_->on_owner_thread()) close_on_owner(*state_, code, reason);
+    else state_->remote.call([state = state_, code, reason = std::move(reason)] { close_on_owner(*state, code, reason); });
+}
+
+namespace detail {
+struct GroupState {
+    std::mutex mutex;
+    std::vector<WebSocket> members;
+    void prune() { std::erase_if(members, [](const WebSocket &s) { return !s.is_open(); }); } // with the mutex held
+};
+} // namespace detail
+
+Group::Group() : state_(std::make_shared<detail::GroupState>()) {}
+
+void Group::add(WebSocket socket) {
+    const std::lock_guard lock(state_->mutex);
+    state_->prune();
+    if (std::ranges::find(state_->members, socket) == state_->members.end()) state_->members.push_back(std::move(socket));
+}
+
+void Group::remove(const WebSocket &socket) {
+    const std::lock_guard lock(state_->mutex);
+    std::erase(state_->members, socket);
+}
+
+std::vector<WebSocket> Group::members() const {
+    const std::lock_guard lock(state_->mutex);
+    state_->prune();
+    return state_->members;
+}
+
+std::size_t Group::post(const std::string &text) {
+    std::size_t count = 0;
+    for (auto &member : members()) count += member.post(text);
+    return count;
+}
+
+std::size_t Group::post_binary(const std::string &data) {
+    std::size_t count = 0;
+    for (auto &member : members()) count += member.post_binary(data);
+    return count;
 }
 
 } // namespace ieum::itda::http

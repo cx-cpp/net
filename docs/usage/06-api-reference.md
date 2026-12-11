@@ -36,6 +36,7 @@
 | `readable(fd, 마감)`, `writable(fd, 마감)` | fd 대기. 준비되면 `true` |
 | `forget(fd)` | fd 감시 해제 |
 | `wake_at(마감, handle)`, `cancel_wake(timer)` | 취소할 수 있는 타이머 |
+| `remote()` | 어느 스레드에서든 `call(함수)`로 루프에 작업을 넘기는 핸들 |
 | `resume_later(handle)` | 다음 poll 뒤에 코루틴을 이어 실행합니다. |
 | `suspend_until(start)` | `start(done)`을 호출하고 멈춥니다. `done()`을 한 번 호출하면 원래 루프에서 이어 실행합니다. |
 | `EventLoop::current()` | 현재 스레드의 루프 |
@@ -81,8 +82,9 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `files` |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `files` |
 | `WebSocket` | `receive`, `binary`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
+| `Group` | `add`, `remove`, `post`, `post_binary`, `members`, `size`. 모든 함수는 스레드에 안전합니다. |
 | `run(port, handler, args...)` | 서버 실행. SIGINT, SIGTERM에서 반환합니다. |
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |

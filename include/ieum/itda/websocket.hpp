@@ -3,13 +3,17 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ieum::itda::http {
 
-namespace detail { struct WsState; }
+namespace detail {
+struct WsState;
+struct GroupState;
+} // namespace detail
 
 // A WebSocket connection, given to a handler registered with Router::websocket(). Copies are the same connection, so they can be
-// kept and posted to from other handlers on the same thread; using one from another thread throws std::logic_error.
+// kept and used by other handlers and threads: send, post and close work from any thread, receive() only in its own handler.
 // Once the connection has ended, or its handler has returned, receive() gives std::nullopt and sending gives false.
 class WebSocket {
 public:
@@ -35,6 +39,22 @@ public:
 
 private:
     std::shared_ptr<detail::WsState> state_;
+};
+
+// A set of connections to send to at once. Copies are the same group; every function may be called from any thread.
+// A connection that has ended leaves by itself.
+class Group {
+public:
+    Group();
+    void add(WebSocket socket);
+    void remove(const WebSocket &socket);
+    std::size_t post(const std::string &text); // returns how many connections it was queued for
+    std::size_t post_binary(const std::string &data);
+    std::vector<WebSocket> members() const;
+    std::size_t size() const { return members().size(); }
+
+private:
+    std::shared_ptr<detail::GroupState> state_;
 };
 
 } // namespace ieum::itda::http

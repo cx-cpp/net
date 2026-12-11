@@ -23,6 +23,7 @@ Head failed(int status);
 const Handler *special_handler(const Handler &handler, const Request &request); // the handler for this request if it takes http::Body or a WebSocket
 std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one
 std::string websocket_accept(std::string_view key);
+bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
 std::size_t default_max_connections() noexcept;
 bool out_of_resources(const std::error_code &e) noexcept;
 
@@ -215,11 +216,12 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         const bool streaming = special && special->target<StreamingHandler>();
         if (!head.error && !streaming && head.content_length > max_body_size) head.error = 413;
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
-        if (special && special->target<WebSocketHandler>()) {
+        if (const auto *socket = special ? special->target<WebSocketHandler>() : nullptr) {
             if (const std::string reply = upgrade_reply(head); !reply.empty()) {
+                if (!origin_allowed(head.request, socket->origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return; }
                 co_await send(stream, reply, limits.write);
                 buffer.erase(0, end + 4);
-                const auto state = std::make_shared<WsState>(WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
+                const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
                 head.request.upgrade = state;
                 Task<Response> work = handler(std::move(head.request));
                 co_await ws_session(stream, state, std::move(buffer), limits, std::move(work));

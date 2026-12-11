@@ -22,7 +22,7 @@ int main() {
 }
 ```
 
-브라우저 개발자 도구의 콘솔에서 확인할 수 있습니다.
+브라우저에서 `http://localhost:8080`을 연 뒤 개발자 도구의 콘솔에서 확인할 수 있습니다.
 
 ```js
 const ws = new WebSocket("ws://localhost:8080/echo");
@@ -39,7 +39,7 @@ ws.onopen = () => ws.send("hello");
 | `... f(..., 값...)` | `router.websocket(경로, f, 값...)`으로 지정한 값을 받습니다. |
 
 - 핸들러가 반환하면 연결을 정상 종료(1000)합니다. 예외를 던지면 1011로 종료합니다.
-- `WebSocket`의 복사본은 같은 연결입니다. 목록에 담아 두고 다른 연결의 핸들러에서 보낼 수 있습니다.
+- `WebSocket`의 복사본은 같은 연결입니다. 보관해 두고 다른 핸들러나 다른 스레드에서 보낼 수 있습니다.
 - `Router`에 등록해야 합니다. `Router`를 다른 함수로 감싸면 426을 보냅니다.
 
 ## 함수
@@ -55,26 +55,43 @@ ws.onopen = () => ws.send("hello");
 
 연결이 갑자기 끊겨도 `receive()`는 예외 없이 `std::nullopt`를 반환합니다. 반복문 뒤의 정리 코드는 항상 실행됩니다. 잘린 메시지는 전달하지 않습니다.
 
-`receive()`는 한 번에 하나만 호출할 수 있습니다. 동시에 호출하면 `std::logic_error`를 던집니다.
+`receive()`는 그 연결의 핸들러에서 한 번에 하나만 호출할 수 있습니다. 다른 스레드나 동시에 호출하면 `std::logic_error`를 던집니다. 나머지 함수 중 `send`, `post`, `close`, `is_open`, `close_code`는 어느 스레드에서든 호출할 수 있습니다.
 
-## 여러 명에게 보내기
+## 여러 명에게 보내기: `http::Group`
 
 ```cpp
-struct Room { std::vector<http::WebSocket> members; };
-
-itda::Async<> chat(http::Request request, http::WebSocket ws, itda::State<Room> room) {
+itda::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
     const std::string name = request.param("name");
-    room->members.push_back(ws);
+    room.add(ws);                                   // 연결이 끝나면 저절로 빠집니다
     while (auto message = co_await ws.receive())
-        for (auto &member : room->members) member.post(name + ": " + *message);
-    std::erase(room->members, ws);
+        room.post(name + ": " + *message);          // 모두에게 보냅니다
 }
 
+http::Group room;
 router.websocket("/chat/:name", chat, room);
+http::run({.port = 8080, .threads = 4}, router);    // 스레드가 여러 개여도 됩니다
 ```
 
-- 여러 명에게 보낼 때는 `post`를 사용하세요. `co_await send`를 쓰면 느린 한 명 때문에 모두가 기다리고, 기다리는 동안 목록이 바뀔 수 있습니다.
-- `WebSocket`은 연결을 처리하는 스레드에서만 사용할 수 있습니다. 다른 스레드에서 호출하면 `std::logic_error`를 던집니다. 서로 보내는 서버는 `threads = 1`(기본값)로 실행하세요.
+| 함수 | 설명 |
+|---|---|
+| `add(ws)`, `remove(ws)` | 넣고 뺍니다. 이미 있으면 다시 넣지 않습니다. |
+| `post(글)`, `post_binary(데이터)` | 모든 연결에 보냅니다. 보낸 연결 수를 반환합니다. |
+| `members()`, `size()` | 열려 있는 연결 목록과 수 |
+
+- `Group`의 복사본은 같은 목록입니다. 잠금 없이 어느 스레드에서든 사용할 수 있습니다. 서버 밖의 스레드에서 알림을 보낼 때도 사용합니다.
+- 다른 스레드의 연결에 `post`하면 그 연결의 스레드에 전달합니다. 반환값은 전달할 때 연결이 열려 있었다는 뜻입니다.
+
+## 다른 사이트의 연결 차단 (Origin)
+
+브라우저는 다른 사이트의 페이지에서도 WebSocket 연결을 시도하고 쿠키를 함께 보냅니다. 그래서 서버는 `Origin` 헤더의 주소가 `Host` 헤더와 다르면 403으로 거절합니다. 브라우저가 아닌 클라이언트는 `Origin`을 보내지 않으므로 영향이 없습니다.
+
+```cpp
+router.allow_origin("https://app.example.com");   // 이 사이트의 페이지도 허용
+router.allow_origin("*");                         // 모두 허용
+```
+
+- 리버스 프록시 뒤에서는 원래의 `Host`를 전달해야 합니다. nginx는 `proxy_set_header Host $http_host;`를 설정하세요.
+- `file://`이나 샌드박스 페이지의 `Origin`은 `null`입니다. 필요하면 `allow_origin("null")`을 호출하세요.
 
 ## 서버가 처리하는 것
 
@@ -92,24 +109,14 @@ router.websocket("/chat/:name", chat, room);
 | `Limits::max_send_queue` | 4 MiB | 보내지 못하고 쌓인 크기. 넘으면 연결을 끊습니다. 대기열이 비어 있으면 더 큰 메시지 하나는 보냅니다. |
 
 - `Timeouts::handler`는 적용하지 않습니다. 연결은 `max_connections`에 포함됩니다.
-- 핸들러가 `receive()`를 호출하지 않아 받은 메시지가 `max_message_size`만큼 쌓이면 읽기를 멈춥니다. 그동안에는 ping과 종료 요청도 처리하지 않습니다. 보내기만 하는 핸들러라도 `send`가 `false`를 반환하면 끝내세요.
-
-## 보안: Origin 확인
-
-브라우저는 다른 사이트의 페이지에서도 WebSocket 연결을 허용하고 쿠키를 함께 보냅니다. 쿠키로 로그인을 확인한다면 `Origin` 헤더를 검사하세요.
-
-```cpp
-itda::Async<> account(http::Request request, http::WebSocket ws) {
-    if (request.header("origin") != "https://example.com") { ws.close(1008, "origin not allowed"); co_return; }
-    // ...
-}
-```
+- 받은 메시지가 `max_message_size`만큼 쌓이면 읽기를 멈춰 상대의 전송을 늦춥니다. `Timeouts::write` 동안 `receive()`가 없으면 다시 읽습니다.
+  - `receive()`를 한 번도 호출하지 않은 핸들러(보내기 전용)는 받은 메시지를 버립니다.
+  - 호출한 적이 있는 핸들러는 1008로 연결을 닫습니다. 메시지를 몰래 버리지 않습니다.
 
 ## 지원하지 않는 것
 
 - WebSocket 클라이언트
 - 메시지 압축(permessage-deflate), 하위 프로토콜
 - HTTP/2 위의 WebSocket
-- 스레드 사이의 전송
 
 예제: [websocket_chat.cpp](../../examples/websocket_chat.cpp)
