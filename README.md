@@ -36,7 +36,7 @@ int main() {
 | HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
 | HTTP 클라이언트 | `http://`, `https://` |
-| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트 (선택, OpenSSL 3) |
+| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS) (선택, OpenSSL 3) |
 | JSON | 외부 의존성이 없는 `Json` 타입 |
 
 ## 요구 사항
@@ -77,7 +77,7 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | 서버의 SNI, 클라이언트 인증서, kTLS, HTTP/2 클라이언트, io_uring |
+| 향후 지원 예정 | kTLS, HTTP/2 클라이언트, io_uring |
 
 ## 제한 사항
 

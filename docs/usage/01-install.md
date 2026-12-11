@@ -78,6 +78,8 @@ TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합�
 | `IEUM_BUILD_EXAMPLES` | 최상위 프로젝트일 때 `ON` | 예제를 빌드합니다. |
 | `IEUM_INSTALL` | 최상위 프로젝트일 때 `ON` | 설치 규칙을 생성합니다. |
 | `IEUM_SANITIZE` | `OFF` | AddressSanitizer와 UBSan을 사용합니다. |
+| `IEUM_FUZZ` | `OFF` | libFuzzer 대상을 빌드합니다. clang이 필요합니다. [퍼징](../testing/fuzzing.md) |
+| `IEUM_FUZZ_THREADS` | `OFF` | 여러 스레드 대상을 ThreadSanitizer로 빌드합니다. dure가 필요합니다. |
 
 성능을 측정할 때는 `-DCMAKE_BUILD_TYPE=Release`를 지정합니다.
 

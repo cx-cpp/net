@@ -60,6 +60,8 @@
 | `Async<std::size_t> read_some(span<std::byte>, Deadline)` | 읽은 바이트 수. 0은 상대가 닫음 |
 | `Async<> write_all(span<const std::byte>, Deadline)` | 전부 전송 |
 | `send_now(span<const std::byte>)` | 대기 없이 한 번 전송 |
+| `hold(bool)` | `true`면 곧 더 보낼 것이므로 덜 찬 패킷을 잠시 붙잡아 합칩니다. 응답을 여러 번에 나눠 쓸 때 사용합니다. |
+| `loop()`, `fd()` | 소속 루프, 소켓 번호. TLS처럼 직접 입출력하는 계층용 |
 | `close()` | 닫기 |
 | `Async<TcpStream> connect(host, port, Deadline)` | 접속. `EventLoop &`를 첫 인자로 받는 형태도 있습니다. |
 
@@ -124,6 +126,7 @@
 | `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |
 | `TlsStream(TcpStream, TlsContext &, server_name)` | 클라이언트 쪽 연결 |
 | `handshake`, `read_some`, `write_all`, `close` | `TlsStream`의 함수 |
+| `client_name()`, `hold(bool)`, `fd()` | 서버 쪽에서 검증한 클라이언트 인증서의 CN, `TcpStream::hold`와 같음, 소켓 번호 |
 | `Async<> http::serve_tls(loop, listener, context, handler, timeouts, limits)` | HTTPS 서버 |
 
 이 헤더를 포함하면 HTTP 클라이언트가 `https://`를 지원합니다.
