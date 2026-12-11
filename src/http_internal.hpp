@@ -18,6 +18,8 @@ std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket han
 std::string websocket_accept(std::string_view key);
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
 
+inline constexpr std::size_t file_piece = 64 * 1024; // what a file is sent in, each within Timeouts::write
+
 template <class Stream> Task<> send(Stream &stream, std::string_view text, std::chrono::milliseconds limit) { co_await stream.write_all(std::as_bytes(std::span(text)), Clock::now() + limit); }
 
 template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Deadline deadline) {

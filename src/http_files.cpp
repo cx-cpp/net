@@ -9,8 +9,6 @@ namespace ieum::itda::http {
 
 namespace {
 
-constexpr std::size_t file_piece = 64 * 1024;
-
 struct File {
     int fd;
     std::uint64_t left = 0;
@@ -46,7 +44,7 @@ Response Response::file(const std::string &path) {
     const auto length = file->left;
     auto response = stream(content_type(path), [file]() -> std::optional<std::string> {
         if (file->left == 0) return std::nullopt;
-        std::string piece(std::min<std::uint64_t>(file->left, file_piece), '\0');
+        std::string piece(std::min<std::uint64_t>(file->left, detail::file_piece), '\0');
         const auto n = ::read(file->fd, piece.data(), piece.size());
         if (n <= 0) return std::nullopt; // shrunk or unreadable: the short body closes the connection
         piece.resize(static_cast<std::size_t>(n));
@@ -54,6 +52,7 @@ Response Response::file(const std::string &path) {
         return piece;
     });
     response.body_stream->length = length;
+    response.body_stream->file = file->fd; // stays open as long as next() holds file
     return response;
 }
 

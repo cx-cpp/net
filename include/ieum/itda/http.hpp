@@ -43,6 +43,7 @@ namespace detail {
 struct BodyStream {
     std::function<Task<std::optional<std::string>>()> next; // std::nullopt ends the body
     std::optional<std::uint64_t> length{};                  // known size: Content-Length instead of chunked
+    int file = -1;                                         // Response::file: what next() reads, so that plain HTTP/1.1 can use sendfile
 };
 } // namespace detail
 

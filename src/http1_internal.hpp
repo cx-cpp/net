@@ -2,9 +2,11 @@
 #include "body_internal.hpp"
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
+#include "sendfile_internal.hpp"
 #include "websocket_internal.hpp"
 #include <memory>
 #include <system_error>
+#include <type_traits>
 
 // The HTTP/1.1 server side of a connection, shared by the plain and TLS servers.
 namespace ieum::itda::http::detail {
@@ -17,6 +19,18 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     stream.hold(!head_only && !bodiless && source.length.value_or(0) > 0);
     co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
     if (head_only || bodiless) co_return true;
+    if constexpr (std::is_same_v<Stream, TcpStream>) { // TLS has to see the bytes
+        if (source.file >= 0 && *source.length >= file_piece) { // a smaller one is cheaper to copy
+            stream.hold(false); // the held head leaves with the start of the file
+            for (std::uint64_t left = *source.length; left;) {
+                const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(left, file_piece));
+                if (!co_await send_file(stream, source.file, n, Clock::now() + limit)) co_return false; // it shrank
+                left -= n;
+                co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block
+            }
+            co_return true;
+        }
+    }
     std::uint64_t sent = 0;
     while (true) {
         std::optional<std::string> piece;

@@ -488,6 +488,22 @@ std::string first_bytes(std::uint16_t port, const std::string &request) {
     return n > 0 ? std::string(buffer, static_cast<std::size_t>(n)) : std::string();
 }
 
+// As first_bytes, but the FIN goes out before the close, so the server's next send fails with EPIPE, which can raise SIGPIPE.
+void hang_up(std::uint16_t port, const std::string &request) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    CHECK(fd >= 0 && ::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0);
+    CHECK(::send(fd, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
+    char byte;
+    CHECK(::recv(fd, &byte, 1, 0) == 1);
+    ::shutdown(fd, SHUT_WR);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ::close(fd);
+}
+
 http::Response count_to_three() {
     return http::Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
         if (n == 3) return std::nullopt;
@@ -509,6 +525,9 @@ void test_streaming_and_files() {
     write(base / "public" / "big.bin", big);
     write(base / "public" / "sub" / "index.html", "<p>sub</p>");
     write(base / "public" / "empty.txt", "");
+    std::string huge(8 * 1024 * 1024 + 7, '\0'); // more than the socket buffers hold, and not a whole number of pieces
+    for (std::size_t i = 0; i < huge.size(); ++i) huge[i] = static_cast<char>(i * 2654435761u >> 13);
+    write(base / "public" / "huge.bin", huge);
     fs::create_symlink(base / "secret.txt", base / "public" / "link.txt");
 
     http::Router router;
@@ -553,6 +572,11 @@ void test_streaming_and_files() {
         CHECK(file.find("Content-Length: 300000\r\n") != std::string::npos && file.find("application/octet-stream") != std::string::npos);
         CHECK(file.substr(file.find("\r\n\r\n") + 4) == big);
         CHECK(ask("HEAD /static/big.bin HTTP/1.1").ends_with("\r\n\r\n"));
+        const auto twice = exchange(port, "GET /static/huge.bin HTTP/1.1\r\nHost: x\r\n\r\nGET /static/big.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 100);
+        const auto start = twice.find("\r\n\r\n") + 4;
+        CHECK(twice.substr(start, huge.size()) == huge && twice.substr(start + huge.size()).starts_with("HTTP/1.1 200") && twice.ends_with(big));
+        for (int i = 0; i < 5; ++i) hang_up(port, "GET /static/huge.bin HTTP/1.1\r\nHost: x\r\n\r\n"); // leaving mid-file raises no SIGPIPE
+        CHECK(ask("GET /count HTTP/1.1").starts_with("HTTP/1.1 200"));
         const auto index = ask("GET /static/sub HTTP/1.1");
         CHECK(index.find("text/html") != std::string::npos && index.ends_with("<p>sub</p>"));
         CHECK(ask("GET /static/empty.txt HTTP/1.1").find("Content-Length: 0\r\n") != std::string::npos);
