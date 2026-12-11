@@ -11,7 +11,7 @@ cmake_minimum_required(VERSION 3.22)
 project(app LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.1.1)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.1.2)
 FetchContent_MakeAvailable(ieum)
 
 add_executable(app main.cpp)
