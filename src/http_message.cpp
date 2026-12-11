@@ -243,7 +243,7 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
         case State::size: {
             const auto end = buffer.find("\r\n");
             if (end == std::string::npos) return buffer.size() > max_size_line ? fail(400) : Status::need_more;
-            if (buffer.find_first_of("\r\n") < end) return fail(400); // a lone CR or LF
+            if (end >= max_size_line || buffer.find_first_of("\r\n") < end) return fail(400); // too long (also when it came at once), or a lone CR or LF
             const std::string_view line = std::string_view(buffer).substr(0, end);
             const auto semicolon = line.find(';');
             const auto digits = trim(line.substr(0, semicolon));
@@ -276,7 +276,7 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
             break;
         case State::trailer: {
             const auto end = buffer.find("\r\n");
-            if (end == std::string::npos) return trailer_bytes_ + buffer.size() > max_head_size ? fail(431) : Status::need_more;
+            if (end == std::string::npos) return trailer_bytes_ + buffer.size() > max_head_size + 1 ? fail(431) : Status::need_more;
             if (buffer.find_first_of("\r\n") < end) return fail(400);
             const std::string_view line = std::string_view(buffer).substr(0, end);
             if (line.empty()) { buffer.erase(0, 2); return Status::done; }

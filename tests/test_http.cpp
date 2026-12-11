@@ -117,6 +117,30 @@ void test_chunked_decoder() {
 }
 
 // Corrupted encodings must never crash, hang or exceed the body limit; run under sanitizers.
+// The limits on size lines and trailers do not depend on how the bytes are cut into reads.
+void test_chunked_limits_when_split() {
+    const auto outcome = [](const std::string &input, std::size_t piece) {
+        http::ChunkedDecoder decoder;
+        std::string buffer, body;
+        auto status = Status::need_more;
+        for (std::size_t at = 0; at < input.size() && status == Status::need_more; at += piece) {
+            buffer += input.substr(at, piece);
+            status = decoder.feed(buffer, body);
+        }
+        return status == Status::error ? decoder.error() : static_cast<int>(status);
+    };
+    const auto size_line = [](std::size_t length) { return "0;" + std::string(length - 2, 'e') + "\r\n\r\n"; };
+    std::string trailers = "0\r\n";
+    while (trailers.size() - 3 + 1024 < http::max_head_size) trailers += "x:" + std::string(1020, 't') + "\r\n";
+    trailers += "x:" + std::string(http::max_head_size - (trailers.size() - 3) - 4, 't') + "\r\n\r\n"; // exactly at the limit
+    for (const std::size_t piece : {std::size_t{1}, std::size_t{7}, std::size_t{1} << 20}) {
+        CHECK(outcome(size_line(1023), piece) == static_cast<int>(Status::done));
+        CHECK(outcome(size_line(1024), piece) == 400);
+        CHECK(outcome(size_line(3000), piece) == 400);
+        CHECK(outcome(trailers, piece) == static_cast<int>(Status::done));
+    }
+}
+
 void test_chunked_decoder_mutations() {
     std::mt19937 rng(11);
     for (int i = 0; i < 20'000; ++i) {
@@ -1164,6 +1188,7 @@ int main() {
     test_parser_mutations();
     test_chunked_decoder();
     test_chunked_decoder_mutations();
+    test_chunked_limits_when_split();
     test_server();
     test_chunked_server();
     test_streaming_and_files();
