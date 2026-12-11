@@ -70,7 +70,7 @@
 | 이름 | 설명 |
 |---|---|
 | `Header { name, value }` | 헤더 한 줄 |
-| `Request` | `method`, `target`, `body`, `minor_version`, `headers`, `params` |
+| `Request` | `method`, `target`, `body`, `major_version`, `minor_version`, `headers`, `params` |
 | `Body` | 조각으로 받는 요청 본문. `Async<std::optional<std::string>> next()` |
 | `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `path`, `header_view`, `path_view` |
 | `Response` | `status`, `headers`, `body`, `header(name)` |

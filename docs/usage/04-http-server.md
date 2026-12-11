@@ -97,7 +97,8 @@ itda::Async<Response> slow(Request) {
 |---|---|
 | `method` | `"GET"`, `"POST"` 등 |
 | `target` | 쿼리를 포함한 요청 대상 |
-| `minor_version` | HTTP/1.1이면 1 |
+| `major_version` | HTTP/2면 2, 그 외에는 1 |
+| `minor_version` | HTTP/1.1이면 1, HTTP/2면 0 |
 | `headers` | 받은 순서대로의 헤더 |
 | `body` | 전체 본문. chunked 요청은 이어 붙인 결과입니다. [`http::Body`](#스트리밍-요청-본문)를 받는 핸들러에서는 비어 있습니다. |
 
