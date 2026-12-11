@@ -52,6 +52,7 @@ int main() {
 | [사용법](docs/usage/README.md) | 설치, 서버, 클라이언트, TLS, JSON |
 | [API 레퍼런스](docs/usage/06-api-reference.md) | 공개 타입과 함수 |
 | [벤치마크](docs/benchmarks/README.md) | 비교 결과와 측정 방법 |
+| [퍼징](docs/testing/fuzzing.md) | 대상, 결과, 퍼징하지 않은 범위 |
 
 ## 예제
 
