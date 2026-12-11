@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -258,6 +259,27 @@ Task<> send_flood(std::uint16_t port) {
     co_await stream.write_all(std::as_bytes(std::span(data)));
 }
 
+bool has_no_delay(int fd) {
+    int value = 0;
+    socklen_t length = sizeof value;
+    return ::getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, &length) == 0 && value != 0;
+}
+
+// Both ends have Nagle's algorithm off.
+Task<> check_no_delay(EventLoop &loop, TcpListener &listener) {
+    auto client = co_await connect("127.0.0.1", listener.port());
+    auto server = co_await listener.accept();
+    CHECK(has_no_delay(client.fd()) && has_no_delay(server.fd()));
+    loop.stop();
+}
+
+void test_no_delay() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(check_no_delay(loop, listener));
+    loop.run();
+}
+
 void test_busy_connection_yields() {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -279,6 +301,7 @@ int main() {
     test_timeout();
     test_sleep();
     test_busy_connection_yields();
+    test_no_delay();
     test_ipv6();
     std::puts("all tests passed");
 }
