@@ -17,17 +17,22 @@ public:
 
     TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem); // server side: file paths; throws std::runtime_error
     // Client side: verifies the server certificate and name against the system trust store, or against ca_file (a PEM file) when given.
-    explicit TlsContext(ClientTag, const std::string &ca_file = {}); // throws std::runtime_error
+    // certificate_chain_pem and private_key_pem are the client certificate, for servers that require one.
+    explicit TlsContext(ClientTag, const std::string &ca_file = {}, const std::string &certificate_chain_pem = {}, const std::string &private_key_pem = {}); // throws std::runtime_error
     TlsContext(const TlsContext &) = delete;
     TlsContext &operator=(const TlsContext &) = delete;
     ~TlsContext();
     // Server side, before serving: this certificate answers the SNI name ("example.com" or "*.example.com"); other names get the constructor's.
     void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem); // throws std::runtime_error
+    // Server side, before serving: the handshake fails unless the client has a certificate signed by a CA in ca_file (PEM).
+    void require_client_certificate(const std::string &ca_file); // throws std::runtime_error
     ssl_ctx_st *native() const noexcept { return ctx_; }
 
 private:
     static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
     ssl_ctx_st *ctx_;
+    bool client_side_ = false;
+    std::string client_ca_; // empty: no client certificate is asked for
     std::vector<std::pair<std::string, ssl_ctx_st *>> names_;
 };
 
@@ -46,6 +51,7 @@ public:
     int fd() const noexcept { return tcp_.fd(); }
     void offer_http2() noexcept;              // server side, before the handshake: accept "h2" by ALPN
     bool negotiated_http2() const noexcept;   // after the handshake
+    std::string client_name() const;          // server side, after the handshake: CN of the verified client certificate, else empty
     void shutdown_send() noexcept;            // close_notify and no more writing; reading still works
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
 

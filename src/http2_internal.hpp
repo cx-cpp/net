@@ -39,6 +39,7 @@ public:
 
     EventLoop &loop;
     int fd; // -1 once the connection is closed
+    std::string client_name{}; // of every request on this connection
     std::string out{};
     std::uint64_t queued = 0, written = 0;
     bool dead = false, closing = false; // closing: GOAWAY is queued or the peer is gone
@@ -85,6 +86,9 @@ private:
     std::size_t resets_ = 0, completed_ = 0;
 };
 
+inline std::string client_name(const TcpStream &) { return {}; }
+template <class Stream> std::string client_name(const Stream &stream) { return stream.client_name(); }
+
 inline void shutdown_send(TcpStream &stream) noexcept { ::shutdown(stream.fd(), SHUT_WR); }
 template <class Stream> void shutdown_send(Stream &stream) noexcept { stream.shutdown_send(); }
 
@@ -105,6 +109,7 @@ template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::mil
 // buffer holds what was read already, from the start of the client preface.
 template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body, std::string buffer) {
     const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, max_streamed_body);
+    h2->client_name = client_name(stream);
     Task<> writer = h2_write(stream, *h2, limits.write);
     co_await Start{writer};
     try {

@@ -102,6 +102,7 @@ template <class Stream> Task<bool> write_response(Stream &stream, const Response
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
     bool first = true; // an HTTP/2 preface can only open a connection
     std::string buffer; // may already hold the next pipelined request
+    const std::string client = client_name(stream);
     while (true) {
         if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
         const auto header_deadline = Clock::now() + limits.header;
@@ -114,6 +115,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         }
         // The size of a Content-Length body is checked after routing, which decides the limit.
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
+        head.request.client_name = client;
         const Handler *special = head.error ? nullptr : special_handler(handler, head.request);
         const bool streaming = special && special->target<StreamingHandler>();
         if (!head.error && !streaming && head.content_length > max_body_size) head.error = 413;

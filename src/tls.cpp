@@ -82,12 +82,29 @@ SSL_CTX *new_context(const SSL_METHOD *method) {
     return ctx;
 }
 
-SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std::string &private_key_pem) {
-    SSL_CTX *ctx = new_context(TLS_server_method());
+void use_certificate(SSL_CTX *ctx, const std::string &certificate_chain_pem, const std::string &private_key_pem) {
     if (SSL_CTX_use_certificate_chain_file(ctx, certificate_chain_pem.c_str()) != 1 || SSL_CTX_use_PrivateKey_file(ctx, private_key_pem.c_str(), SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(ctx) != 1) {
         SSL_CTX_free(ctx);
         fail_with_queue("loading the certificate and key");
     }
+}
+
+// SNI moves a connection to another context, which then verifies the client, so every server context gets this.
+bool verify_clients(SSL_CTX *ctx, const std::string &ca_file) {
+    static constexpr unsigned char session[] = "itda"; // without it OpenSSL fails a resumed handshake that verifies the client
+    STACK_OF(X509_NAME) *names = SSL_load_client_CA_file(ca_file.c_str());
+    if (!names || SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) != 1 || SSL_CTX_set_session_id_context(ctx, session, sizeof session - 1) != 1) {
+        sk_X509_NAME_pop_free(names, X509_NAME_free);
+        return false;
+    }
+    SSL_CTX_set_client_CA_list(ctx, names); // takes ownership
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    return true;
+}
+
+SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std::string &private_key_pem) {
+    SSL_CTX *ctx = new_context(TLS_server_method());
+    use_certificate(ctx, certificate_chain_pem, private_key_pem);
     SSL_CTX_set_alpn_select_cb(ctx, select_protocol, nullptr); // every context needs it: SNI switches the connection to another one
     return ctx;
 }
@@ -99,12 +116,21 @@ TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::stri
     SSL_CTX_set_tlsext_servername_arg(ctx_, this);
 }
 
-TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(new_context(TLS_client_method())) {
+TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_context(TLS_client_method())), client_side_(true) {
     SSL_CTX_set_verify(ctx_, SSL_VERIFY_PEER, nullptr);
     if ((ca_file.empty() ? SSL_CTX_set_default_verify_paths(ctx_) : SSL_CTX_load_verify_locations(ctx_, ca_file.c_str(), nullptr)) != 1) {
         SSL_CTX_free(ctx_);
         fail_with_queue("loading the trusted certificates");
     }
+    if (!certificate_chain_pem.empty() || !private_key_pem.empty()) use_certificate(ctx_, certificate_chain_pem, private_key_pem);
+}
+
+void TlsContext::require_client_certificate(const std::string &ca_file) {
+    if (client_side_) throw std::runtime_error("itda: require_client_certificate is for server contexts");
+    if (!verify_clients(ctx_, ca_file)) fail_with_queue("loading the client CA certificates");
+    for (const auto &[name, ctx] : names_)
+        if (!verify_clients(ctx, ca_file)) fail_with_queue("loading the client CA certificates");
+    client_ca_ = ca_file;
 }
 
 TlsContext::~TlsContext() {
@@ -113,11 +139,15 @@ TlsContext::~TlsContext() {
 }
 
 void TlsContext::add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem) {
-    if (SSL_CTX_get_verify_mode(ctx_) != SSL_VERIFY_NONE) throw std::runtime_error("itda: add_certificate is for server contexts");
+    if (client_side_) throw std::runtime_error("itda: add_certificate is for server contexts");
     if (name.empty()) throw std::runtime_error("itda: add_certificate needs a server name");
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
     std::string stored = name;
     SSL_CTX *ctx = new_server_context(certificate_chain_pem, private_key_pem);
+    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_)) {
+        SSL_CTX_free(ctx);
+        fail_with_queue("loading the client CA certificates");
+    }
     for (auto &[existing, old] : names_)
         if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
     names_.emplace_back(std::move(stored), ctx);
@@ -176,6 +206,22 @@ bool TlsStream::negotiated_http2() const noexcept {
     return length == 2 && std::memcmp(name, "h2", 2) == 0;
 }
 
+std::string TlsStream::client_name() const {
+    if (!SSL_is_server(ssl_) || SSL_get_verify_result(ssl_) != X509_V_OK) return {};
+    X509 *certificate = SSL_get0_peer_certificate(ssl_); // null unless one was asked for
+    if (!certificate) return {};
+    X509_NAME *subject = X509_get_subject_name(certificate);
+    const int at = X509_NAME_get_index_by_NID(subject, NID_commonName, -1);
+    if (at < 0) return {};
+    unsigned char *text = nullptr;
+    const int length = ASN1_STRING_to_UTF8(&text, X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, at)));
+    if (length < 0) return {};
+    std::string name(reinterpret_cast<const char *>(text), static_cast<std::size_t>(length));
+    OPENSSL_free(text);
+    if (name.find('\0') != std::string::npos) return {}; // "admin\0..." must not read as "admin"
+    return name;
+}
+
 void TlsStream::shutdown_send() noexcept {
     if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); }
     established_ = false;
@@ -202,7 +248,7 @@ Task<bool> TlsStream::next(int result, const char *what, Deadline deadline) {
         const long verify = SSL_get_verify_result(ssl_);
         broken_ = true;
         ERR_clear_error();
-        if (verify != X509_V_OK) throw std::runtime_error(std::string("itda: tls certificate verification failed: ") + X509_verify_cert_error_string(verify));
+        if (verify != X509_V_OK && !SSL_is_server(ssl_)) throw std::runtime_error(std::string("itda: tls certificate verification failed: ") + X509_verify_cert_error_string(verify));
         throw_errc(std::errc::protocol_error, what);
     }
     }
@@ -264,7 +310,7 @@ Task<Response> https_fetch(std::string method, std::string url, std::string body
     TcpStream tcp = co_await connect(target.host, target.port, deadline);
     static TlsContext shared(TlsContext::client); // the system trust store, built on first use
     std::optional<TlsContext> own;
-    if (!options.ca_file.empty()) own.emplace(TlsContext::client, options.ca_file);
+    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty()) own.emplace(TlsContext::client, options.ca_file, options.certificate, options.private_key);
     TlsStream stream(std::move(tcp), own ? *own : shared, target.host);
     co_await stream.handshake(deadline);
     co_await stream.write_all(std::as_bytes(std::span(request)), deadline);

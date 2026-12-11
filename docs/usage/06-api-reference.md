@@ -70,7 +70,7 @@
 | 이름 | 설명 |
 |---|---|
 | `Header { name, value }` | 헤더 한 줄 |
-| `Request` | `method`, `target`, `body`, `major_version`, `minor_version`, `headers`, `params` |
+| `Request` | `method`, `target`, `body`, `major_version`, `minor_version`, `headers`, `params`, `client_name` |
 | `Body` | 조각으로 받는 요청 본문. `Async<std::optional<std::string>> next()` |
 | `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `path`, `header_view`, `path_view` |
 | `Response` | `status`, `headers`, `body`, `header(name)` |
@@ -101,7 +101,7 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key` |
 
 ### 해석기
 
@@ -116,8 +116,9 @@
 | 이름 | 설명 |
 |---|---|
 | `TlsContext(certificate_chain_pem, private_key_pem)` | 서버 설정. 인자는 파일 경로입니다. |
-| `TlsContext(TlsContext::client, ca_file = "")` | 클라이언트 설정 |
+| `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
+| `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
 | `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |

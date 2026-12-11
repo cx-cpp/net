@@ -42,6 +42,7 @@ itda::Async<> job() {
 | `timeout` | 30초 | 접속부터 응답 수신까지의 전체 마감 |
 | `headers` | 없음 | 추가할 요청 헤더 |
 | `ca_file` | 빈 문자열 | 신뢰할 인증서 PEM 파일. 비어 있으면 시스템 저장소 |
+| `certificate`, `private_key` | 빈 문자열 | 클라이언트 인증서와 키 PEM 파일. [mTLS](07-tls.md#클라이언트-인증서-mtls)를 요구하는 서버에 사용 |
 
 `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`은 클라이언트가 설정하므로 지정할 수 없습니다.
 

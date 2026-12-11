@@ -325,6 +325,106 @@ void test_sni(const std::filesystem::path &dir) {
     });
 }
 
+Task<http::Response> whoami(const http::Request &r) { co_return http::Response::text("[" + r.client_name + "]"); }
+
+Task<> greet(http::Request r, http::WebSocket ws) { co_await ws.send("[" + r.client_name + "]"); }
+
+Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    const std::string url = "https://localhost:" + std::to_string(port) + "/";
+    http::ClientOptions known;
+    known.ca_file = path("cert.pem");
+    http::ClientOptions stranger = known, nobody = known;
+    known.certificate = path("alice-cert.pem");
+    known.private_key = path("alice-key.pem");
+    stranger.certificate = path("mallory-cert.pem");
+    stranger.private_key = path("mallory-key.pem");
+    const auto got = co_await http::get(url, known);
+    CHECK(got.status == 200 && got.body == "[alice]");
+    CHECK(co_await fails_with(http::get(url, nobody), ""));
+    CHECK(co_await fails_with(http::get(url, stranger), ""));
+    CHECK((co_await http::get(url, known)).body == "[alice]"); // the server survived the refusals
+    loop.stop();
+}
+
+// A client with this certificate ("" for none) sends input and returns what comes back until the close; resumes session when given.
+std::string as_client(std::uint16_t port, const std::filesystem::path &dir, const std::string &who, const std::string &server_name, const std::string &offer,
+                      const std::string &input, SSL_SESSION **session = nullptr, bool *resumed = nullptr) {
+    static SSL_CTX *contexts[2] = {SSL_CTX_new(TLS_client_method()), SSL_CTX_new(TLS_client_method())};
+    SSL_CTX *ctx = contexts[who.empty()];
+    if (!who.empty()) CHECK(SSL_CTX_use_certificate_chain_file(ctx, (dir / (who + "-cert.pem")).c_str()) == 1 && SSL_CTX_use_PrivateKey_file(ctx, (dir / (who + "-key.pem")).c_str(), SSL_FILETYPE_PEM) == 1);
+    SSL *ssl = SSL_new(ctx);
+    const int fd = open_to(port);
+    SSL_set_fd(ssl, fd);
+    SSL_set_tlsext_host_name(ssl, server_name.c_str());
+    SSL_set_alpn_protos(ssl, reinterpret_cast<const unsigned char *>(offer.data()), static_cast<unsigned int>(offer.size()));
+    if (session && *session) SSL_set_session(ssl, *session);
+    std::string out;
+    if (SSL_connect(ssl) == 1 && SSL_write(ssl, input.data(), static_cast<int>(input.size())) > 0) {
+        std::array<char, 4096> buffer;
+        for (int n; (n = SSL_read(ssl, buffer.data(), buffer.size())) > 0;) {
+            out.append(buffer.data(), static_cast<std::size_t>(n));
+            if (out.find("[alice]") != std::string::npos) break; // HTTP/2 and WebSocket connections stay open
+        }
+    }
+    if (resumed) *resumed = SSL_session_reused(ssl);
+    if (session) { SSL_SESSION_free(*session); *session = SSL_get1_session(ssl); }
+    SSL_shutdown(ssl);
+    SSL_free(ssl);
+    ERR_clear_error();
+    ::close(fd);
+    return out;
+}
+
+// require_client_certificate on HTTP/1.1, HTTP/2, WebSocket, an SNI certificate and a resumed session.
+void test_client_certificate(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    for (const std::string name : {"alice", "mallory", "named", "later"}) make_certificate(dir, name.c_str(), name + "-");
+    TlsContext context(path("cert.pem"), path("key.pem"));
+    context.add_certificate("before.test", path("named-cert.pem"), path("named-key.pem"));
+    context.require_client_certificate(path("alice-cert.pem"));
+    context.add_certificate("after.test", path("later-cert.pem"), path("later-key.pem"));
+    int refused = 0;
+    try { context.require_client_certificate(path("missing.pem")); } catch (const std::runtime_error &) { ++refused; }
+    TlsContext client(TlsContext::client);
+    try { client.require_client_certificate(path("alice-cert.pem")); } catch (const std::runtime_error &) { ++refused; }
+    CHECK(refused == 2);
+
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/", whoami);
+    router.websocket("/ws", greet);
+    loop.spawn(http::serve_tls(loop, listener, context, router));
+    loop.spawn(mtls_checks(loop, listener.port(), dir));
+    loop.run();
+
+    EventLoop second;
+    TcpListener again(second, "127.0.0.1", 0);
+    second.spawn(http::serve_tls(second, again, context, router));
+    std::thread raw([&, port = again.port()] {
+        const std::string get = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        for (const std::string name : {"localhost", "before.test", "after.test"}) {
+            CHECK(as_client(port, dir, "alice", name, "", get).ends_with("[alice]"));
+            CHECK(as_client(port, dir, "", name, "", get).empty());
+        }
+        SSL_SESSION *session = nullptr;
+        bool resumed = false;
+        CHECK(as_client(port, dir, "alice", "after.test", "", get, &session).ends_with("[alice]"));
+        CHECK(as_client(port, dir, "alice", "after.test", "", get, &session, &resumed).ends_with("[alice]") && resumed);
+        SSL_SESSION_free(session);
+        // The preface, empty SETTINGS and "GET /" over https as HPACK static entries, with :authority "x".
+        const std::string h2 = std::string("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + std::string("\0\0\0\4\0\0\0\0\0", 9) + std::string("\0\0\6\1\5\0\0\0\1\x82\x87\x84\x41\x01x", 15);
+        CHECK(as_client(port, dir, "alice", "localhost", "\x02h2", h2).find("[alice]") != std::string::npos);
+        const std::string upgrade = "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        CHECK(as_client(port, dir, "alice", "localhost", "", upgrade).find("\x81\x07[alice]") != std::string::npos);
+        second.stop();
+    });
+    second.run();
+    raw.join();
+}
+
 int main() {
     char pattern[] = "/tmp/itda-tls-XXXXXX";
     CHECK(::mkdtemp(pattern));
@@ -374,6 +474,7 @@ int main() {
     test_run_with_certificate(dir);
     test_https_client(context, dir);
     test_sni(dir);
+    test_client_certificate(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");
