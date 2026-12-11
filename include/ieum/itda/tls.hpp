@@ -1,6 +1,8 @@
 #pragma once
 #include "ieum/itda/http.hpp"
 #include <string>
+#include <utility>
+#include <vector>
 
 struct ssl_st;
 struct ssl_ctx_st;
@@ -19,10 +21,14 @@ public:
     TlsContext(const TlsContext &) = delete;
     TlsContext &operator=(const TlsContext &) = delete;
     ~TlsContext();
+    // Server side, before serving: this certificate answers the SNI name ("example.com" or "*.example.com"); other names get the constructor's.
+    void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem); // throws std::runtime_error
     ssl_ctx_st *native() const noexcept { return ctx_; }
 
 private:
+    static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
     ssl_ctx_st *ctx_;
+    std::vector<std::pair<std::string, ssl_ctx_st *>> names_;
 };
 
 // One TLS connection over a TcpStream; same read/write contract as TcpStream. Do not move it.

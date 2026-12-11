@@ -274,6 +274,57 @@ void test_streaming_body(TlsContext &context) {
     client.join();
 }
 
+// The common name of the certificate the server shows to this SNI name ("" sends none), and the protocol ALPN chose.
+std::pair<std::string, std::string> shown(std::uint16_t port, const std::string &server_name) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *ssl = SSL_new(ctx);
+    const int fd = open_to(port);
+    SSL_set_fd(ssl, fd);
+    if (!server_name.empty()) SSL_set_tlsext_host_name(ssl, server_name.c_str());
+    const std::string offer = "\x02h2";
+    SSL_set_alpn_protos(ssl, reinterpret_cast<const unsigned char *>(offer.data()), static_cast<unsigned int>(offer.size()));
+    CHECK(SSL_connect(ssl) == 1);
+    X509 *cert = SSL_get1_peer_certificate(ssl);
+    char common_name[256]{};
+    CHECK(cert && X509_NAME_get_text_by_NID(X509_get_subject_name(cert), NID_commonName, common_name, sizeof common_name) > 0);
+    const unsigned char *protocol = nullptr;
+    unsigned int length = 0;
+    SSL_get0_alpn_selected(ssl, &protocol, &length);
+    const std::string chosen(reinterpret_cast<const char *>(protocol), length);
+    X509_free(cert);
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+    ::close(fd);
+    return {common_name, chosen};
+}
+
+// add_certificate picks by SNI name: exact, then a one-label wildcard, else the constructor's certificate.
+void test_sni(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    for (const std::string name : {"exact", "wild", "newer"}) make_certificate(dir, name.c_str(), name + "-");
+    TlsContext context(path("cert.pem"), path("key.pem"));
+    context.add_certificate("*.example.org", path("wild-cert.pem"), path("wild-key.pem"));
+    context.add_certificate("a.example.org", path("wild-cert.pem"), path("wild-key.pem"));
+    context.add_certificate("A.example.org", path("exact-cert.pem"), path("exact-key.pem")); // replaces the line above
+    int refused = 0;
+    try { context.add_certificate("x.test", path("missing.pem"), path("key.pem")); } catch (const std::runtime_error &) { ++refused; }
+    try { context.add_certificate("", path("cert.pem"), path("key.pem")); } catch (const std::runtime_error &) { ++refused; }
+    TlsContext client(TlsContext::client);
+    try { client.add_certificate("x.test", path("cert.pem"), path("key.pem")); } catch (const std::runtime_error &) { ++refused; }
+    CHECK(refused == 3);
+
+    with_server(context, {}, [](std::uint16_t port) {
+        const std::pair<const char *, const char *> cases[] = {
+            {"a.example.org", "exact"}, {"a.EXAMPLE.org", "exact"}, {"b.example.org", "wild"}, {"example.org", "localhost"},
+            {"c.b.example.org", "localhost"}, {".example.org", "localhost"}, {"x.test", "localhost"}, {"", "localhost"}};
+        for (const auto &[server_name, expected] : cases) {
+            const auto [common_name, protocol] = shown(port, server_name);
+            if (common_name != expected) std::fprintf(stderr, "SNI \"%s\" got %s\n", server_name, common_name.c_str());
+            CHECK(common_name == expected && protocol == "h2"); // HTTP/2 is negotiated whichever certificate is used
+        }
+    });
+}
+
 int main() {
     char pattern[] = "/tmp/itda-tls-XXXXXX";
     CHECK(::mkdtemp(pattern));
@@ -322,6 +373,7 @@ int main() {
     test_websocket(context);
     test_run_with_certificate(dir);
     test_https_client(context, dir);
+    test_sni(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");

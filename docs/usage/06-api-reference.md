@@ -117,6 +117,7 @@
 |---|---|
 | `TlsContext(certificate_chain_pem, private_key_pem)` | 서버 설정. 인자는 파일 경로입니다. |
 | `TlsContext(TlsContext::client, ca_file = "")` | 클라이언트 설정 |
+| `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
 | `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |

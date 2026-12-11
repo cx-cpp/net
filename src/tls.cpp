@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <arpa/inet.h>
 #include <openssl/x509v3.h>
+#include <strings.h>
 #include <sys/socket.h>
 
 namespace ieum::itda {
@@ -81,14 +82,21 @@ SSL_CTX *new_context(const SSL_METHOD *method) {
     return ctx;
 }
 
-} // namespace
-
-TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_context(TLS_server_method())) {
-    if (SSL_CTX_use_certificate_chain_file(ctx_, certificate_chain_pem.c_str()) != 1 || SSL_CTX_use_PrivateKey_file(ctx_, private_key_pem.c_str(), SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(ctx_) != 1) {
-        SSL_CTX_free(ctx_);
+SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std::string &private_key_pem) {
+    SSL_CTX *ctx = new_context(TLS_server_method());
+    if (SSL_CTX_use_certificate_chain_file(ctx, certificate_chain_pem.c_str()) != 1 || SSL_CTX_use_PrivateKey_file(ctx, private_key_pem.c_str(), SSL_FILETYPE_PEM) != 1 || SSL_CTX_check_private_key(ctx) != 1) {
+        SSL_CTX_free(ctx);
         fail_with_queue("loading the certificate and key");
     }
-    SSL_CTX_set_alpn_select_cb(ctx_, select_protocol, nullptr);
+    SSL_CTX_set_alpn_select_cb(ctx, select_protocol, nullptr); // every context needs it: SNI switches the connection to another one
+    return ctx;
+}
+
+} // namespace
+
+TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_server_context(certificate_chain_pem, private_key_pem)) {
+    SSL_CTX_set_tlsext_servername_callback(ctx_, &TlsContext::select_certificate);
+    SSL_CTX_set_tlsext_servername_arg(ctx_, this);
 }
 
 TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(new_context(TLS_client_method())) {
@@ -99,7 +107,37 @@ TlsContext::TlsContext(ClientTag, const std::string &ca_file) : ctx_(new_context
     }
 }
 
-TlsContext::~TlsContext() { SSL_CTX_free(ctx_); }
+TlsContext::~TlsContext() {
+    for (const auto &[name, ctx] : names_) SSL_CTX_free(ctx);
+    SSL_CTX_free(ctx_);
+}
+
+void TlsContext::add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem) {
+    if (SSL_CTX_get_verify_mode(ctx_) != SSL_VERIFY_NONE) throw std::runtime_error("itda: add_certificate is for server contexts");
+    if (name.empty()) throw std::runtime_error("itda: add_certificate needs a server name");
+    names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
+    std::string stored = name;
+    SSL_CTX *ctx = new_server_context(certificate_chain_pem, private_key_pem);
+    for (auto &[existing, old] : names_)
+        if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
+    names_.emplace_back(std::move(stored), ctx);
+}
+
+// An exact name wins over a wildcard, and "*." stands for exactly one label. It does not allocate, as OpenSSL calls it.
+int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
+    const char *wanted = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    if (!wanted) return SSL_TLSEXT_ERR_NOACK;
+    const auto &names = static_cast<TlsContext *>(self)->names_;
+    const char *dot = std::strchr(wanted, '.');
+    for (const bool wildcard : {false, true}) {
+        if (wildcard && (!dot || dot == wanted)) break;
+        for (const auto &[name, ctx] : names) {
+            const bool match = wildcard ? name.starts_with("*.") && ::strcasecmp(name.c_str() + 1, dot) == 0 : ::strcasecmp(name.c_str(), wanted) == 0;
+            if (match) { SSL_set_SSL_CTX(ssl, ctx); return SSL_TLSEXT_ERR_OK; }
+        }
+    }
+    return SSL_TLSEXT_ERR_NOACK;
+}
 
 TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(SSL_new(context.native())) {
     BIO *bio = ssl_ ? BIO_new(bio_method()) : nullptr;
