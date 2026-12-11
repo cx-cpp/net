@@ -38,7 +38,7 @@ Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline dea
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
     while (!data.empty()) {
         co_await turn();
-        const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
+        const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0));
         if (n >= 0) data = data.subspan(static_cast<std::size_t>(n));
         else if (would_block()) { if (!co_await loop_->writable(fd_, deadline)) timed_out("send"); }
         else if (errno != EINTR) fail("send");

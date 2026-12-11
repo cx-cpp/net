@@ -13,6 +13,8 @@ namespace ieum::itda::http::detail {
 template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r, bool keep_alive, bool head_only, bool chunked, std::chrono::milliseconds limit) {
     auto &source = *r.body_stream;
     const bool bodiless = r.status == 204 || r.status == 304;
+    // A body of known length (a file) is at hand, so the head and the pieces share packets. Other streams send each part at once.
+    stream.hold(!head_only && !bodiless && source.length.value_or(0) > 0);
     co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
     if (head_only || bodiless) co_return true;
     std::uint64_t sent = 0;
@@ -24,10 +26,12 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
         if (piece->empty()) continue; // an empty chunk would end a chunked body
         sent += piece->size();
         if (source.length && sent > *source.length) co_return false;
+        stream.hold(source.length && sent < *source.length);
         if (chunked) co_await send(stream, chunk_frame(*piece), limit);
         else co_await send(stream, *piece, limit);
         co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block
     }
+    stream.hold(false); // a file that shrank leaves it set
     if (chunked) co_await send(stream, "0\r\n\r\n", limit);
     co_return !source.length || sent == *source.length;
 }

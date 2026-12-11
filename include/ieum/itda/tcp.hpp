@@ -12,7 +12,7 @@ namespace ieum::itda {
 class TcpStream {
 public:
     TcpStream(EventLoop &loop, int fd) noexcept : loop_(&loop), fd_(fd) {}
-    TcpStream(TcpStream &&other) noexcept : loop_(other.loop_), fd_(std::exchange(other.fd_, -1)), drained_(other.drained_), budget_(other.budget_) {}
+    TcpStream(TcpStream &&other) noexcept : loop_(other.loop_), fd_(std::exchange(other.fd_, -1)), drained_(other.drained_), hold_(other.hold_), budget_(other.budget_) {}
     TcpStream &operator=(TcpStream &&) = delete;
     ~TcpStream() { close(); }
 
@@ -21,6 +21,7 @@ public:
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     void send_now(std::span<const std::byte> data) noexcept; // one non-blocking attempt, errors ignored
     void close() noexcept;
+    void hold(bool more) noexcept { hold_ = more; } // true: more follows at once, so a partly filled packet may wait for it
     EventLoop &loop() const noexcept { return *loop_; }
     int fd() const noexcept { return fd_; } // for layers such as TLS that do their own I/O
     EventLoop::TurnAwaiter turn() noexcept { return loop_->turn(budget_); } // likewise: co_await once per operation
@@ -29,6 +30,7 @@ private:
     EventLoop *loop_;
     int fd_;
     bool drained_ = false; // the last read was short, so wait for readiness before reading again
+    bool hold_ = false;
     EventLoop::Budget budget_;
 };
 
