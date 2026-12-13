@@ -114,7 +114,7 @@
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
 | `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `require_ocsp`, `unix_socket`, `max_redirects`, `max_response_body`, `protocols`, `http2` |
-| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
+| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`, [`with(이름, 값)`](08-http-client.md#요청마다-다른-헤더). [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
 

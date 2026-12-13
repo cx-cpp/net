@@ -62,10 +62,25 @@ itda::Async<> job() {
 }
 ```
 
-- 옵션은 생성할 때 지정하며 모든 요청에 적용합니다.
+- 옵션은 생성할 때 지정하며 모든 요청에 적용합니다. 헤더는 [`with`](#요청마다-다른-헤더)로 요청마다 더할 수 있습니다.
 - 서버마다 유휴 연결을 8개까지, 30초 동안 보관합니다.
 - 복사본은 같은 보관 목록을 씁니다. 루프를 실행하는 어느 스레드에서든 사용할 수 있고, 보관한 연결은 루프가 끝난 뒤에도 유지됩니다.
 - 서버가 닫은 연결은 사용하기 전에 확인해 버립니다. 사용하는 순간에 닫힌 경우 `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`, `TRACE`는 새 연결로 다시 보내고, `POST`와 `PATCH`는 예외를 던집니다.
+
+### 요청마다 다른 헤더
+
+`client.with(이름, 값)`은 그 헤더를 함께 보내는 `Client` 복사본을 돌려줍니다. 원래 `client`는 바뀌지 않고, 연결은 함께 씁니다.
+
+```cpp
+itda::Async<> add(itda::http::Client client, std::string token) {
+    co_await client.with("Content-Type", "application/json").post("https://example.com/todos", R"({"title":"a"})");
+    co_await client.with("Authorization", "Bearer " + token).with("X-Trace", "1").get("https://example.com/todos");
+}
+```
+
+- `ClientOptions::headers`나 앞의 `with`에 같은 이름이 있으면 새 값을 대신 보냅니다. 이름의 대소문자는 구분하지 않습니다.
+- `ClientOptions::headers`와 같은 규칙을 따릅니다. `Host`, `Content-Length` 등을 넣으면 요청할 때 `std::invalid_argument`를 던지고, 리다이렉트로 서버가 바뀌면 `Authorization`과 `Cookie`를 뺍니다.
+- `Client` 없이 `http::get`, `post`, `fetch`를 쓸 때는 `ClientOptions::headers`에 지정합니다. GCC 13에서는 옵션을 `co_await` 앞 줄에서 만드세요. `co_await` 안에 `{...}` 목록을 적으면 컴파일러가 내부 오류로 멈춥니다.
 
 ## 리다이렉트
 
