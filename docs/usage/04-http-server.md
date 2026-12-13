@@ -112,10 +112,11 @@ itda::Async<Response> slow(Request) {
 | `param_int(이름)` | 경로 매개변수의 정수 값. 정수가 아니면 400 |
 | `query(이름, 기본값)` | 퍼센트 디코딩한 쿼리 값. `+`는 공백으로 바꿉니다. |
 | `query_int(이름, 기본값)` | 쿼리의 정수 값. 없으면 기본값, 정수가 아니면 400 |
+| `form(이름, 기본값)` | HTML 폼 본문(`application/x-www-form-urlencoded`)의 값. 쿼리처럼 디코딩합니다. 폼 본문이 아니면 기본값 |
 | `json()` | 본문을 해석한 [`Json`](09-json.md). 잘못된 본문이면 400 |
 | `cookie(이름, 기본값)` | [쿠키](12-service.md#쿠키) 값 |
 | `multipart()` | [`multipart/form-data`](12-service.md#파일-업로드-multipartform-data) 본문의 파트 |
-| `has_header`, `has_param`, `has_query`, `has_cookie` | 존재 여부 |
+| `has_header`, `has_param`, `has_query`, `has_form`, `has_cookie` | 존재 여부 |
 | `path()` | 쿼리를 제외한 경로 |
 
 문자열을 반환하는 함수는 복사본을 반환합니다. `header_view`, `path_view`는 `string_view`를 반환하며 `Request`가 살아 있는 동안만 유효합니다.
