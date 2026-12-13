@@ -1,6 +1,7 @@
 #pragma once
 #include "ieum/itda/http.hpp"
 #include "coroutine_internal.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -90,17 +91,16 @@ private:
 template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::string buffer, Timeouts limits) {
     const auto ping = limits.ping;
     MessageReader messages;
-    bool pinged = false, ignoring = false, ended = false; // ignoring: after a violation, read to the end so that the close frame arrives
+    bool pinged = false, violated = false, ended = false;
     std::array<char, 4096> chunk;
     try {
         while (!state.close_received && !state.dead) {
-            while (!ignoring && !state.close_received) {
+            while (!violated && !state.close_received) {
                 auto frame = parse_frame(buffer, state.max_message, state.client, state.deflate);
                 if (!frame) break;
-                ignoring = !messages.handle(state, std::move(*frame));
+                violated = !messages.handle(state, std::move(*frame));
             }
-            if (state.close_received) break;
-            if (ignoring) buffer.clear();
+            if (state.close_received || violated) break;
             // Reading stops while the handler is behind, so the peer is slowed down. A handler that takes nothing for
             // Timeouts::write is not coming soon: reading goes on, for pings and the closing handshake.
             while (!state.inbox.empty() && state.inbox_size >= state.max_message && state.open()) {
@@ -130,6 +130,19 @@ template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::stri
             buffer.append(chunk.data(), n);
         }
     } catch (const std::exception &) {}
+    if (violated) { // the close frame, then the end of TCP (RFC 6455 7.1.7), without waiting for an answer
+        while (state.written < state.queued && !state.dead) co_await state.sent.wait();
+        if (!state.dead) {
+            stream.shutdown_send();
+            // Closing with input unread resets the connection, which can lose the close frame: read it away, but not for long.
+            const Deadline deadline = Clock::now() + std::min<std::chrono::milliseconds>(limits.write, std::chrono::seconds(1));
+            try { while (Clock::now() < deadline && co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), deadline) > 0) {} }
+            catch (const std::exception &) {}
+            state.fd = -1;
+            stream.close();
+            co_return;
+        }
+    }
     if (!state.close_received && !(ended && state.close_sent)) state.fail(); // a close frame may still be waiting to be written
     if (state.finished()) { state.fd = -1; stream.close(); } // the server ends TCP first
 }

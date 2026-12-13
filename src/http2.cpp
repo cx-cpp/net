@@ -348,9 +348,10 @@ struct H2Tunnel {
     std::shared_ptr<H2Stream> stream;
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) { return h2.tunnel_read(id, stream, buffer, deadline); }
     Task<> write_all(std::span<const std::byte> data, Deadline) { return h2.tunnel_write(id, stream, data); } // Timeouts::write is kept by the window wait
-    void close() {
+    void shutdown_send() {
         if (!stream->reset && !h2.dead && !std::exchange(stream->ended, true)) h2.frame(data_frame, end_stream, id, {});
     }
+    void close() { shutdown_send(); }
 };
 
 void H2::start_tunnel(std::uint32_t id, const WebSocketHandler &socket) {

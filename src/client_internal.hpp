@@ -23,6 +23,7 @@ struct Connection {
     virtual ~Connection() = default;
     virtual Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) = 0;
     virtual Task<> write_all(std::span<const std::byte> data, Deadline deadline) = 0;
+    virtual void shutdown_send() noexcept {} // as TcpStream::shutdown_send; an HTTP/2 stream has none
     virtual int fd() const noexcept = 0;
     virtual void park() noexcept = 0;                  // as TcpStream::park
     virtual void resume(EventLoop &loop) noexcept = 0;

@@ -605,6 +605,7 @@ struct TlsConnection : detail::Connection {
     TlsConnection(TcpStream tcp, std::shared_ptr<TlsContext> settings, const std::string &host) : context(std::move(settings)), stream(std::move(tcp), *context, host) {}
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) override { return stream.read_some(buffer, deadline); }
     Task<> write_all(std::span<const std::byte> data, Deadline deadline) override { return stream.write_all(data, deadline); }
+    void shutdown_send() noexcept override { stream.shutdown_send(); }
     int fd() const noexcept override { return stream.fd(); }
     void park() noexcept override { stream.park(); }
     void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
