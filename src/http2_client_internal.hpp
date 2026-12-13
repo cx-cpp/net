@@ -12,7 +12,8 @@ class H2Client : public std::enable_shared_from_this<H2Client> {
 public:
     explicit H2Client(std::unique_ptr<Connection> connection); // the connection is open, with "h2" agreed for TLS
 
-    bool alive() const noexcept { return !dead_ && !goaway_; }
+    // Whether to keep it. An idle one is dropped once it is older than keep or the server has closed it or sent something.
+    bool alive(Clock::duration keep) const noexcept;
     // Whether another request may be sent from a coroutine of loop.
     bool usable(const EventLoop &loop) const noexcept;
     // One request and its response. repeat is set when it failed and may safely be sent again on another connection.
@@ -50,6 +51,7 @@ private:
 
     std::unique_ptr<Connection> connection_;
     EventLoop *active_ = nullptr;    // the loop the connection is on, null while parked
+    Clock::time_point idle_since_{};
     std::map<std::uint32_t, std::shared_ptr<Stream>> streams_;
     HpackDecoder decoder_;
     std::string in_, out_, block_;

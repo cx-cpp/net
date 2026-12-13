@@ -85,6 +85,8 @@ endif()
 if(IEUM_BUILD_EXAMPLES AND ITDA_TLS AND ITDA_ZLIB)
   add_executable(itda_verify_server verify/server.cpp)
   target_link_libraries(itda_verify_server PRIVATE ieum::itda_tls ieum::itda_zlib)
+  add_executable(itda_verify_app verify/app/app.cpp)
+  target_link_libraries(itda_verify_app PRIVATE ieum::itda_tls ieum::itda_zlib)
 endif()
 
 # <ieum/itda/offload.hpp> is header-only and needs dure, which is configured before itda.

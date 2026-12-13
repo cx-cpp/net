@@ -130,7 +130,7 @@ struct Pool {
     std::shared_ptr<H2Client> take_shared(const std::string &key) {
         const std::lock_guard lock(mutex);
         auto &kept = shared[{std::this_thread::get_id(), key}];
-        std::erase_if(kept, [](const auto &c) { return !c->alive(); });
+        std::erase_if(kept, [](const auto &c) { return !c->alive(keep); });
         for (const auto &c : kept)
             if (c->usable(EventLoop::current())) return c;
         return nullptr;

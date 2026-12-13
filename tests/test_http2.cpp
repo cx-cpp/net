@@ -698,6 +698,73 @@ void test_client() {
     loop.run();
 }
 
+// A kept connection that the server has closed meanwhile: a POST, which may not be sent twice, still has to work.
+Task<> after_idle(EventLoop &loop, std::string base) {
+    const http::Client client(http::ClientOptions{.http2 = true});
+    CHECK((co_await client.post(base + "/count", "abc")).body == "3");
+    co_await sleep_for(400ms);
+    CHECK((co_await client.post(base + "/count", "abcd")).body == "4");
+    loop.stop();
+}
+
+void test_client_after_idle() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.post("/count", count);
+    http::Timeouts timeouts;
+    timeouts.idle = 100ms;
+    loop.spawn(http::serve(loop, listener, router, timeouts));
+    loop.spawn(after_idle(loop, "http://127.0.0.1:" + std::to_string(listener.port())));
+    loop.run();
+}
+
+// The same with a server that just closes, without GOAWAY, as after a restart.
+Task<> after_close(EventLoop &loop, std::string url) {
+    const http::Client client(http::ClientOptions{.http2 = true});
+    CHECK((co_await client.post(url, "abc")).body == "ok");
+    co_await sleep_for(200ms);
+    try { CHECK((co_await client.post(url, "abc")).body == "ok"); }
+    catch (const std::exception &e) { std::fprintf(stderr, "second POST: %s\n", e.what()); std::exit(1); }
+    loop.stop();
+}
+
+void test_client_after_close() {
+    const int listening = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    socklen_t size = sizeof address;
+    CHECK(::bind(listening, reinterpret_cast<const sockaddr *>(&address), size) == 0 && ::listen(listening, 4) == 0);
+    CHECK(::getsockname(listening, reinterpret_cast<sockaddr *>(&address), &size) == 0);
+    std::thread server([listening] {
+        for (int i = 0; i < 2; ++i) { // one request on each connection
+            const int fd = ::accept(listening, nullptr, nullptr);
+            std::string block;
+            http::detail::hpack_encode(block, ":status", "200");
+            const std::string hello = frame(settings, 0, 0, "");
+            CHECK(::send(fd, hello.data(), hello.size(), MSG_NOSIGNAL) > 0);
+            std::string got;
+            std::array<char, 4096> chunk;
+            while (got.find("abc") == std::string::npos) {
+                const auto n = ::recv(fd, chunk.data(), chunk.size(), 0);
+                CHECK(n > 0);
+                got.append(chunk.data(), static_cast<std::size_t>(n));
+            }
+            const std::string reply = frame(headers, 4, 1, block) + frame(data, 1, 1, "ok");
+            CHECK(::send(fd, reply.data(), reply.size(), MSG_NOSIGNAL) > 0);
+            std::this_thread::sleep_for(50ms);
+            while (::recv(fd, chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) {}
+            ::close(fd);
+        }
+    });
+    EventLoop loop;
+    loop.spawn(after_close(loop, "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/"));
+    loop.run();
+    server.join();
+    ::close(listening);
+}
+
 int main() {
     test_hpack();
     test_requests();
@@ -711,6 +778,8 @@ int main() {
     test_cancelled_streams();
     test_turned_off();
     test_client();
+    test_client_after_idle();
+    test_client_after_close();
     test_websocket_streams();
     test_destroy_loop_with_websocket();
     std::puts("all http2 tests passed");

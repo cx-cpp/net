@@ -380,4 +380,5 @@ def checks(restart, certs, public, content):
     got = ask("/ws-client", url=f"wss://localhost:{PORT + 1}/ws", ca=f"{certs}/ca.pem")
     check("wss 연결", "connect_websocket wss://", got, got == "protocol=chat echoed=yes")
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

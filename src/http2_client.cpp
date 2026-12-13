@@ -1,5 +1,6 @@
 #include "http2_client_internal.hpp"
 #include "http2_frames_internal.hpp"
+#include <cerrno>
 #include <charconv>
 #include <sys/socket.h>
 
@@ -62,6 +63,15 @@ void H2Client::rest() noexcept {
     if (reading_ || writing_ || dead_ || !active_ || waiting()) return;
     connection_->park();
     active_ = nullptr;
+    idle_since_ = Clock::now();
+}
+
+bool H2Client::alive(Clock::duration keep) const noexcept {
+    if (dead_ || goaway_) return false;
+    if (active_) return true; // its reading task sees what arrives
+    char byte;
+    const bool quiet = ::recv(connection_->fd(), &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    return quiet && Clock::now() - idle_since_ < keep;
 }
 
 void H2Client::flush() {
