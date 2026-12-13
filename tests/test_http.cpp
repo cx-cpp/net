@@ -341,7 +341,7 @@ void test_handler_time_limit() {
         const auto start = Clock::now();
         const auto late = send_and_drain(open_to(port), request_for("/slow-stubborn?q=1"));
         CHECK(late.starts_with("HTTP/1.1 503") && late.find("Connection: close") != std::string::npos);
-        CHECK(late.ends_with("\r\n\r\n{\"error\":\"handler timed out\"}") && Clock::now() - start < 350ms);
+        CHECK(late.ends_with("\r\n\r\n{\"error\":\"handler timed out\"}\n") && Clock::now() - start < 350ms);
         const auto busy = send_and_drain(open_to(port), "");
         CHECK(busy.starts_with("HTTP/1.1 503") && busy.find("Retry-After") != std::string::npos);
         wait_for_slot();
@@ -819,8 +819,8 @@ void test_response_helpers() {
     CHECK(http::Response::json("{}").headers[0].value == "application/json");
     CHECK(http::Response::html("<p>").headers[0].value.starts_with("text/html"));
     const auto js = http::Response::json(Json{{"a", 1}, {"b", Json::array({true})}}, 201);
-    CHECK(js.status == 201 && js.body == R"({"a":1,"b":[true]})" && js.header("content-type") == "application/json");
-    CHECK(http::Response::json("{}").body == "{}" && http::Response::json(std::string("[1]")).body == "[1]" && http::Response::json(Json::object()).body == "{}");
+    CHECK(js.status == 201 && js.body == "{\"a\":1,\"b\":[true]}\n" && js.header("content-type") == "application/json");
+    CHECK(http::Response::json("{}").body == "{}" && http::Response::json(std::string("[1]")).body == "[1]" && http::Response::json(Json::object()).body == "{}\n");
     auto with_body = make_request("POST", "/j");
     with_body.body = R"({"name":"amy","n":[1,2]})";
     CHECK(with_body.json()["name"].as_string() == "amy" && with_body.json()["n"].size() == 2);
@@ -1018,7 +1018,7 @@ void test_helpers() {
         for (const char *line : {"GET /items/abc", "GET /items/1x", "GET /items/99999999999999999999", "GET /items/1?add=", "GET /items/1?add=z"})
             CHECK(ask(std::string(line)).starts_with("HTTP/1.1 400"));
         const auto missing = ask("GET /items/7");
-        CHECK(missing.starts_with("HTTP/1.1 404") && missing.ends_with(R"({"error":"no such item"})"));
+        CHECK(missing.starts_with("HTTP/1.1 404") && missing.ends_with("{\"error\":\"no such item\"}\n"));
         const auto two = exchange(port, "POST /json HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\noopsGET /none HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", 100);
         CHECK(two.starts_with("HTTP/1.1 400") && two.ends_with("none")); // the connection survives a bad body
         loop.stop();

@@ -147,7 +147,7 @@ struct Response {
     static Response html(std::string body, int status = 200) { return make("text/html; charset=utf-8", std::move(body), status); }
     static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
     static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
-    static Response json(const Json &value, int status = 200) { return make("application/json", value.dump(), status); }
+    static Response json(const Json &value, int status = 200) { return make("application/json", value.dump() + "\n", status); } // ends the line, for curl
     template <::ieum::itda::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
     static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
 

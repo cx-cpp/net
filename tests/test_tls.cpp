@@ -883,7 +883,7 @@ int main() {
 
     with_server(context, {.handler = 100ms}, [](std::uint16_t port) {
         const auto late = https(port, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n");
-        CHECK(late.starts_with("HTTP/1.1 503") && late.ends_with("{\"error\":\"handler timed out\"}"));
+        CHECK(late.starts_with("HTTP/1.1 503") && late.ends_with("{\"error\":\"handler timed out\"}\n"));
         std::this_thread::sleep_for(50ms); // the handler's wait was cancelled after the 503
     });
     CHECK(late_finished == 1);
