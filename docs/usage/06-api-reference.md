@@ -77,7 +77,7 @@
 | `Header { name, value }` | 헤더 한 줄 |
 | `Request` | `method`, `target`, `body`, `major_version`, `minor_version`, `headers`, `params`, `client_name` |
 | `Body` | 조각으로 받는 요청 본문. `Async<std::optional<std::string>> next()` |
-| `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `cookie`, `has_cookie`, `multipart`, `path`, `header_view`, `path_view` |
+| `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `form`, `has_form`, `cookie`, `has_cookie`, `multipart`, `path`, `header_view`, `path_view` |
 | `Response` | `status`, `headers`, `body`, `header(name)`, `set_cookie(cookie)` |
 | `Cookie`, `Part` | [쿠키](12-service.md#쿠키), [업로드](12-service.md#파일-업로드-multipartform-data) |
 | `Multipart(request, body)` | `next`, `read`. [업로드](12-service.md#파일-업로드-multipartform-data) |
@@ -115,7 +115,7 @@
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
 | `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `require_ocsp`, `unix_socket`, `max_redirects`, `max_response_body`, `protocols`, `http2` |
-| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
+| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`, [`with(이름, 값)`](08-http-client.md#요청마다-다른-헤더). [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
 

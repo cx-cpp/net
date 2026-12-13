@@ -35,17 +35,8 @@ struct Users {
     std::map<std::string, std::string> hashes; // 이름 -> hash_password의 결과
 };
 
-// 본문 "name=kim&password=..." 에서 값을 꺼냅니다. 예제를 짧게 하려고 퍼센트 디코딩은 하지 않았습니다.
-std::string field(const std::string &body, const std::string &name) {
-    const std::string all = "&" + body;
-    const auto at = all.find("&" + name + "=");
-    if (at == std::string::npos) return "";
-    const auto start = at + name.size() + 2;
-    return all.substr(start, all.find('&', start) - start);
-}
-
 itda::Async<Response> signup(http::Request request, itda::State<Users> users) {
-    const std::string name = field(request.body, "name"), password = field(request.body, "password");
+    const std::string name = request.form("name"), password = request.form("password");
     if (name.empty() || password.size() < 8) co_return Response::text("name and a password of 8 or more\n", 400);
     const std::string hash = co_await itda::hash_password(password);
     const std::lock_guard lock(users->mutex); // co_await 뒤에서 잠급니다
@@ -54,13 +45,13 @@ itda::Async<Response> signup(http::Request request, itda::State<Users> users) {
 }
 
 itda::Async<Response> login(http::Request request, itda::State<Users> users, http::Sessions sessions) {
-    const std::string name = field(request.body, "name");
+    const std::string name = request.form("name");
     std::string hash; // 없는 사용자면 빈 문자열: 걸리는 시간이 같습니다
     {
         const std::lock_guard lock(users->mutex);
         if (const auto found = users->hashes.find(name); found != users->hashes.end()) hash = found->second;
     }
-    if (!co_await itda::verify_password(field(request.body, "password"), hash)) co_return Response::text("wrong name or password\n", 401);
+    if (!co_await itda::verify_password(request.form("password"), hash)) co_return Response::text("wrong name or password\n", 401);
     Response response = Response::text("ok\n");
     sessions.start(response, itda::Json{{"name", name}});
     co_return response;

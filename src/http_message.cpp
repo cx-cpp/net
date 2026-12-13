@@ -195,11 +195,9 @@ std::string Response::header(std::string_view name, std::string fallback) const 
 namespace {
 int hex_value(char c) noexcept { return c >= '0' && c <= '9' ? c - '0' : lower(c) >= 'a' && lower(c) <= 'f' ? lower(c) - 'a' + 10 : -1; }
 
-// Finds name in the query string; the decoded value goes to *value when it is not null.
-bool find_query(std::string_view target, std::string_view name, std::string *value) {
-    const auto mark = target.find('?');
-    if (mark == std::string_view::npos) return false;
-    for (std::string_view rest = target.substr(mark + 1); !rest.empty();) {
+// Finds name among "a=1&b=2" pairs; the decoded value goes to *value when it is not null.
+bool find_pair(std::string_view pairs, std::string_view name, std::string *value) {
+    for (std::string_view rest = pairs; !rest.empty();) {
         const auto amp = rest.find('&');
         const std::string_view pair = rest.substr(0, amp);
         rest = amp == std::string_view::npos ? std::string_view{} : rest.substr(amp + 1);
@@ -209,6 +207,18 @@ bool find_query(std::string_view target, std::string_view name, std::string *val
         return true;
     }
     return false;
+}
+
+std::string_view query_of(std::string_view target) noexcept {
+    const auto mark = target.find('?');
+    return mark == std::string_view::npos ? std::string_view{} : target.substr(mark + 1);
+}
+
+// The body when it is an urlencoded form, else nothing.
+std::string_view form_of(const Request &request) noexcept {
+    const auto type = request.header_view("content-type");
+    const bool is_form = type && iequals(trim(type->substr(0, type->find(';'))), "application/x-www-form-urlencoded");
+    return is_form ? std::string_view(request.body) : std::string_view{};
 }
 } // namespace
 
@@ -226,9 +236,15 @@ std::string url_decode(std::string_view text, bool plus_as_space) {
 
 std::string Request::query(std::string_view name, std::string fallback) const {
     std::string value;
-    return find_query(target, name, &value) ? value : fallback;
+    return find_pair(query_of(target), name, &value) ? value : fallback;
 }
-bool Request::has_query(std::string_view name) const { return find_query(target, name, nullptr); }
+bool Request::has_query(std::string_view name) const { return find_pair(query_of(target), name, nullptr); }
+
+std::string Request::form(std::string_view name, std::string fallback) const {
+    std::string value;
+    return find_pair(form_of(*this), name, &value) ? value : fallback;
+}
+bool Request::has_form(std::string_view name) const { return find_pair(form_of(*this), name, nullptr); }
 
 Head parse_head(std::string_view text, std::size_t max_length) {
     if (!text.ends_with("\r\n\r\n")) return failed(400);

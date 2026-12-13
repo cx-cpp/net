@@ -92,6 +92,9 @@ struct Request {
     bool has_header(std::string_view name) const noexcept;
     bool has_param(std::string_view name) const noexcept;
     bool has_query(std::string_view name) const;
+    // A field of an HTML form (an application/x-www-form-urlencoded body), decoded as query() does; fallback for any other body.
+    std::string form(std::string_view name, std::string fallback = {}) const;
+    bool has_form(std::string_view name) const;
     std::string cookie(std::string_view name, std::string fallback = {}) const; // of the Cookie header, as sent
     bool has_cookie(std::string_view name) const;
     std::vector<Part> multipart() const; // the parts of a multipart/form-data body; throws BadRequest when it is not one
@@ -324,9 +327,13 @@ public:
     Task<Response> get(std::string url) const { return fetch("GET", std::move(url)); }
     Task<Response> post(std::string url, std::string body) const { return fetch("POST", std::move(url), std::move(body)); }
     Task<Response> fetch(std::string method, std::string url, std::string body = {}) const;
+    // A copy that also sends this header, over the same connections: client.with("Content-Type", "application/json").post(url, body).
+    // It replaces the headers of this name, from ClientOptions or from an earlier with().
+    Client with(std::string name, std::string value) const;
 
 private:
     std::shared_ptr<detail::Pool> pool_;
+    std::vector<Header> headers_{}; // of with()
 };
 
 // One-call server: owns the loop and listener, stops on SIGINT/SIGTERM, then returns.
