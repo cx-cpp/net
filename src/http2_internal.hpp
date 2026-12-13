@@ -23,6 +23,7 @@ struct H2Stream {
     std::int64_t recv_window = 0;           // what the peer may still send
     std::uint64_t received = 0;
     Deadline read_deadline = no_deadline;   // of the next() that is waiting
+    BodyPace pace{};
     Signal arrived{};                       // data, the end of the body, or a read that finished
 };
 
@@ -30,7 +31,7 @@ class H2 {
 public:
     static constexpr std::string_view preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
-    H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, std::size_t max_streamed_body);
+    H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes);
     void process(std::string &buffer); // handles every complete frame in it
     void tick();                       // acts on the deadlines that have passed
     Deadline next_deadline() const;
@@ -71,7 +72,7 @@ private:
 
     const Handler &handler_;
     Timeouts timeouts_;
-    std::size_t max_streamed_body_;
+    std::size_t max_streamed_body_, min_body_rate_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them
@@ -107,8 +108,8 @@ template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::mil
 }
 
 // buffer holds what was read already, from the start of the client preface.
-template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, std::size_t max_streamed_body, std::string buffer) {
-    const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, max_streamed_body);
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes, std::string buffer) {
+    const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, sizes);
     h2->client_name = client_name(stream);
     Task<> writer = h2_write(stream, *h2, limits.write);
     co_await Start{writer};

@@ -165,6 +165,7 @@ struct Timeouts {
     std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
     std::chrono::milliseconds header{10'000}; // whole header, from its first byte
     std::chrono::milliseconds body{30'000};   // whole body; each piece for a handler that takes http::Body
+    std::chrono::milliseconds body_rate_window{10'000}; // http::Body only: the waiting a body slower than Limits::min_body_rate may use up
     std::chrono::milliseconds write{30'000};  // whole response; each piece of a streamed one
     std::chrono::milliseconds handshake{10'000}; // TLS handshake only, ignored by plain serve
     std::chrono::milliseconds handler{30'000}; // a handler that suspends: 503 and close, but it still runs to its end; 0 means no limit; not applied with http::Body
@@ -175,6 +176,7 @@ struct Limits {
     std::size_t max_connections = 0; // 0 means RLIMIT_NOFILE minus a reserve; extra connections get 503 and are closed
     std::chrono::milliseconds accept_backoff{50}; // pause after accept fails for lack of fds or memory
     std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
+    std::size_t min_body_rate = 1024; // bytes per second a body read through http::Body must keep up, see Timeouts::body_rate_window; 0 means none
     std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
     std::size_t max_send_queue = 4 * 1024 * 1024; // WebSocket messages waiting to be written; more disconnects
     bool http2 = true; // accept HTTP/2: by ALPN over TLS, by its preface on plain connections

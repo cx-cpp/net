@@ -21,13 +21,15 @@ struct Incoming {
     std::exception_ptr error{}; // set once the body cannot be completed
     bool closed = false, reading = false; // closed: the handler returned, so the connection is no longer the body's
     std::coroutine_handle<> waiter{};     // the exchange, waiting for a read that was under way when the handler returned
+    BodyPace pace{};
 };
 
 [[noreturn]] inline void cut_short() { throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short"); }
 
 // Returns as soon as there is something, within Timeouts::body.
 template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &stream, Incoming &in) {
-    const auto deadline = Clock::now() + in.limits.body;
+    const auto start = Clock::now();
+    const auto deadline = in.pace.deadline(start, in.limits.body);
     if (std::exchange(in.expect_continue, false) && in.buffer.empty()) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", in.limits.write);
     std::string piece;
     if (in.chunked) {
@@ -38,7 +40,10 @@ template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &s
                 throw Error(in.status, in.status == 413 ? "request body too large" : "bad request body");
             }
             in.done = status == ChunkedDecoder::Status::done;
-            if (!piece.empty()) co_return std::move(piece);
+            if (!piece.empty()) {
+                in.pace.took(Clock::now() - start, piece.size());
+                co_return std::move(piece);
+            }
             if (in.done) co_return std::nullopt;
             if (!co_await fill(stream, in.buffer, deadline)) cut_short();
         }
@@ -52,6 +57,7 @@ template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &s
         if (n == 0) cut_short();
         piece.resize(n);
     }
+    in.pace.took(Clock::now() - start, piece.size());
     in.remaining -= piece.size();
     in.done = in.remaining == 0;
     co_return std::move(piece);

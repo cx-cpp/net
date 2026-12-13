@@ -181,7 +181,8 @@ router.post("/upload", upload);
 
 - 본문은 최대 `Limits::max_streamed_body`(기본 100 MiB)입니다. 넘으면 413을 보냅니다. `Content-Length`가 이미 넘으면 핸들러를 호출하지 않습니다.
 - `Timeouts::body`(30초)는 `next()` 한 번마다 적용합니다.
-- `Timeouts::handler`는 적용하지 않습니다. 업로드가 끝난 뒤에 핸들러가 오래 멈춰도 제한이 없고, 조금씩 보내는 클라이언트는 연결을 오래 차지할 수 있습니다.
+- 최소 전송 속도는 `Limits::min_body_rate`(기본 초당 1 KiB)입니다. `next()`가 데이터를 기다린 시간만 셉니다. 클라이언트는 `Timeouts::body_rate_window`(10초)만큼 기다리게 할 수 있고, 보낸 바이트만큼 그 여유를 되돌려 받습니다. 여유를 다 쓰면 `Timeouts::body`와 같이 처리합니다. 핸들러가 읽지 않고 처리하는 시간은 세지 않습니다. 0을 지정하면 속도를 검사하지 않습니다.
+- `Timeouts::handler`는 적용하지 않습니다. 업로드가 끝난 뒤에 핸들러가 오래 멈춰도 제한이 없습니다.
 
 ### 본문을 끝까지 받지 못한 경우
 
@@ -189,7 +190,7 @@ router.post("/upload", upload);
 
 | 상황 | 예외 | 응답 |
 |---|---|---|
-| 클라이언트가 연결을 끊음, 시간 초과 | `std::system_error` | 없이 연결을 닫음 |
+| 클라이언트가 연결을 끊음, 시간 초과, 최소 속도 미달 | `std::system_error` | 없이 연결을 닫음 |
 | 본문 크기 초과 | `http::Error` (413) | 413 |
 | 잘못된 chunk | `http::Error` (400, 431) | 해당 상태 |
 
@@ -269,6 +270,7 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 | `idle` | 60초 | 다음 요청의 첫 바이트 대기 |
 | `header` | 10초 | 헤더 전체 |
 | `body` | 30초 | 본문 전체. [스트리밍 요청 본문](#스트리밍-요청-본문)은 `next()`마다 |
+| `body_rate_window` | 10초 | `http::Body`만. 최소 속도보다 느린 본문이 기다리게 할 수 있는 시간 |
 | `write` | 30초 | 응답 전체. 스트리밍은 조각마다 |
 | `handshake` | 10초 | TLS 핸드셰이크 |
 | `ping` | 30초 | [WebSocket](10-websocket.md#제한과-시간) 연결 확인 |
@@ -299,6 +301,7 @@ itda: handler timed out: GET /report
 | `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. `threads`가 2 이상이면 스레드 수로 나눠 스레드마다 적용합니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
+| `min_body_rate` | 1024 | `http::Body`로 받는 본문의 최소 속도(초당 바이트). 0은 검사하지 않음 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
 | `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
 | `http2` | `true` | [HTTP/2](11-http2.md) 사용 |

@@ -1083,6 +1083,37 @@ void test_streaming_body_timeouts() {
     CHECK(seen->completed == 0 && seen->failed == 1);
 }
 
+// A streamed body has to keep up Limits::min_body_rate, however short the wait for each piece is.
+void test_streaming_body_rate() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0), unlimited(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, upload_router(seen), {.body_rate_window = 300ms}, {.min_body_rate = 100}));
+    loop.spawn(http::serve(loop, unlimited, upload_router(seen), {.body_rate_window = 300ms}, {.min_body_rate = 0}));
+    std::thread client([&, port = listener.port(), free_port = unlimited.port()] {
+        const auto trickle = [](std::uint16_t to, std::size_t step, int steps) { // step bytes every 100 ms
+            const int fd = open_to(to);
+            const std::string head = post_head("/slowly", "Content-Length: " + std::to_string(step * static_cast<std::size_t>(steps)) + "\r\n");
+            ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+            const std::string piece(step, 'x');
+            for (int i = 0; i < steps; ++i) {
+                std::this_thread::sleep_for(100ms);
+                ::send(fd, piece.data(), piece.size(), MSG_NOSIGNAL);
+            }
+            const auto out = read_response(fd);
+            ::close(fd);
+            return out;
+        };
+        CHECK(trickle(port, 1, 12).empty());                                  // 10 B/s
+        CHECK(trickle(port, 30, 10).ends_with("tag x " + std::string(300, 'x'))); // 300 B/s, for longer than the window
+        CHECK(trickle(free_port, 1, 8).ends_with("tag x xxxxxxxx"));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 // Misuse of Body from other tasks: refused with std::logic_error, never a touch of a connection that has moved on.
 struct Strays { int pieces = 0, refused = 0, failed = 0; };
 
@@ -1194,6 +1225,7 @@ int main() {
     test_streaming_and_files();
     test_streaming_body();
     test_streaming_body_timeouts();
+    test_streaming_body_rate();
     test_streaming_body_misuse();
     test_timeouts();
     test_handler_time_limit();

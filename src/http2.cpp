@@ -68,8 +68,8 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
 }
 } // namespace
 
-H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, std::size_t max_streamed_body)
-    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(max_streamed_body) {
+H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes)
+    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate) {
     const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size);
     frame(settings_frame, 0, 0, settings);
     frame(window_frame, 0, 0, u32(connection_window - default_window));
@@ -309,6 +309,7 @@ void H2::start_streaming(std::uint32_t id, bool ended) {
     stream->recv_window = stream_window;
     if (!ended) frame(window_frame, 0, id, u32(stream_window - default_window));
     stream->request.body_source = std::make_shared<BodyStream>();
+    stream->pace = {min_body_rate_, timeouts_.body_rate_window, timeouts_.body_rate_window};
     stream->request.body_source->next = [this, id, stream] { return read_body(id, stream); };
     start(id, 0);
 }
@@ -319,7 +320,8 @@ Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr
     if (stream->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
     if (std::exchange(stream->expect_continue, false) && stream->inbox.empty() && !stream->remote_closed && !stream->reset) send_continue(id);
     stream->reading = true;
-    stream->read_deadline = Clock::now() + timeouts_.body;
+    const auto start = Clock::now();
+    stream->read_deadline = stream->pace.deadline(start, timeouts_.body);
     while (stream->inbox.empty() && !stream->remote_closed && !stream->reset && !stream->too_large) co_await stream->arrived.wait();
     stream->reading = false;
     stream->read_deadline = no_deadline;
@@ -328,6 +330,7 @@ Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr
     if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short");
     if (stream->inbox.empty()) co_return std::nullopt;
     std::string piece = std::exchange(stream->inbox, {});
+    stream->pace.took(Clock::now() - start, piece.size());
     if (!stream->remote_closed) {
         stream->recv_window += static_cast<std::int64_t>(piece.size());
         frame(window_frame, 0, id, u32(static_cast<std::uint32_t>(piece.size())));
@@ -492,7 +495,7 @@ Deadline H2::next_deadline() const {
     const auto now = Clock::now();
     if (streams_.empty() && tasks.empty()) return std::min(idle_since_ + timeouts_.idle, block_deadline_);
     // Deadlines are set while the reader waits, so look at them often enough.
-    return now + std::clamp(std::min({timeouts_.body, timeouts_.write, timeouts_.header}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
+    return now + std::clamp(std::min({timeouts_.body, timeouts_.body_rate_window, timeouts_.write, timeouts_.header}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
 }
 
 } // namespace ieum::itda::http::detail

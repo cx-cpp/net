@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "ieum/itda/http.hpp"
 #include "text_internal.hpp"
 #include <array>
@@ -28,5 +29,17 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Dea
     buffer.append(chunk.data(), n);
     co_return n != 0;
 }
+
+// The waiting a streamed body may still use up: received bytes earn it back at Limits::min_body_rate, up to Timeouts::body_rate_window.
+struct BodyPace {
+    std::size_t rate = 0;
+    Clock::duration window{}, left{};
+
+    Deadline deadline(Deadline now, std::chrono::milliseconds piece) const { return now + (rate ? std::min<Clock::duration>(piece, left) : Clock::duration(piece)); }
+    void took(Clock::duration waited, std::size_t bytes) {
+        const std::chrono::duration<double> earned(static_cast<double>(bytes) / static_cast<double>(rate ? rate : 1));
+        if (rate) left = std::min(window, left - waited + std::chrono::duration_cast<Clock::duration>(earned));
+    }
+};
 
 } // namespace ieum::itda::http::detail

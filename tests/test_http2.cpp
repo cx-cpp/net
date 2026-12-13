@@ -352,6 +352,36 @@ void test_streamed_bodies() {
     CHECK(seen->completed >= 4 && seen->failed == 3);
 }
 
+void test_streamed_body_rate() {
+    State<Uploads> seen;
+    http::Router router;
+    router.post("/upload", upload, seen);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router), {.body_rate_window = 300ms}, {.min_body_rate = 100}));
+    std::thread client([&, port = listener.port()] {
+        Client c(port);
+        c.send(post(1, "/upload"));
+        for (int i = 0; i < 6; ++i) { // 10 B/s: cancelled, although no piece is late
+            std::this_thread::sleep_for(100ms);
+            c.send(frame(data, 0, 1, "a"));
+        }
+        const Frame f = c.next();
+        CHECK(f.type == rst && f.stream == 1 && f.payload[3] == 8);
+        c.send(post(3, "/upload"));
+        for (int i = 0; i < 8; ++i) { // 300 B/s
+            std::this_thread::sleep_for(100ms);
+            c.send(frame(data, i == 7 ? 1 : 0, 3, std::string(30, 'b')));
+        }
+        CHECK(c.replies(1)[3].body == expected("/upload", std::string(240, 'b')));
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->completed == 1 && seen->failed == 1);
+}
+
 template <class F> void with_server(http::Timeouts timeouts, F body) {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -511,6 +541,7 @@ int main() {
     test_destroy_loop();
     test_streamed_responses();
     test_streamed_bodies();
+    test_streamed_body_rate();
     test_turned_off();
     std::puts("all http2 tests passed");
 }

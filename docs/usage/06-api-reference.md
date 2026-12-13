@@ -92,8 +92,8 @@
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
 | `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key` |
-| `Timeouts` | `idle`, `header`, `body`, `write`, `handshake`, `handler`, `ping` |
-| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `max_message_size`, `max_send_queue`, `http2` |
+| `Timeouts` | `idle`, `header`, `body`, `body_rate_window`, `write`, `handshake`, `handler`, `ping` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
