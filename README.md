@@ -30,7 +30,7 @@ int main() {
 
 | 영역 | 내용 |
 |---|---|
-| 코루틴 | `Async<T>`, epoll 이벤트 루프 |
+| 코루틴 | `Async<T>`, epoll 이벤트 루프, io_uring (빌드 옵션) |
 | TCP, UDP | `TcpListener`, `TcpStream`, `connect`, `UdpSocket`, Unix 도메인 소켓, 마감 시각 |
 | HTTP 서버 | HTTP/1.1, 라우터, 스트리밍 요청 본문과 응답, 파일 서빙, 타임아웃, 요청 크기와 연결 수 제한, 멀티스레드 |
 | HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
@@ -81,7 +81,7 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | io_uring |
+| 향후 지원 예정 | Linux 외 플랫폼 |
 
 ## 제한 사항
 

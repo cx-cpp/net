@@ -54,7 +54,8 @@ TLS 없이 사용할 때의 명령입니다.
 S=vendor/ieum/libs/itda/src
 g++ -std=c++20 -O2 -pthread -I vendor/ieum/libs/itda/include main.cpp \
     $S/event_loop.cpp $S/tcp.cpp $S/http_message.cpp $S/http_router.cpp $S/http_server.cpp $S/http_client.cpp \
-    $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/websocket_client.cpp $S/http2_client.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
+    $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/websocket_client.cpp $S/http2_client.cpp $S/http2_tunnel.cpp \
+    $S/udp.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
 ```
 
 TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합니다.
@@ -75,6 +76,7 @@ TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합�
 |---|---|---|
 | `ITDA_TLS` | `OFF` | TLS 모듈을 빌드합니다. OpenSSL 3이 필요합니다. |
 | `ITDA_ZLIB` | `OFF` | 압축 모듈을 빌드합니다. zlib이 필요합니다. |
+| `ITDA_IOURING` | `OFF` | 평문 TCP의 읽기와 쓰기에 io_uring을 사용합니다. Linux 5.19 이상이 아니거나 커널이 막으면 epoll을 사용합니다. [측정 결과](../benchmarks/iouring.md) |
 | `IEUM_BUILD_ITDA`, `IEUM_BUILD_DURE` | `ON` | 해당 라이브러리를 빌드합니다. |
 | `IEUM_BUILD_TESTS` | 최상위 프로젝트일 때 `ON` | 테스트를 빌드합니다. |
 | `IEUM_BUILD_EXAMPLES` | 최상위 프로젝트일 때 `ON` | 예제를 빌드합니다. |

@@ -1,5 +1,8 @@
 #include "ieum/itda/tcp.hpp"
 #include "worker_internal.hpp"
+#ifdef ITDA_IOURING
+#include "uring_internal.hpp"
+#endif
 #include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
@@ -26,6 +29,11 @@ bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABO
 // Every write is a whole piece of a message, so Nagle's algorithm would only hold the last part back until the peer's delayed ACK.
 void no_delay(int fd) noexcept { const int yes = 1; (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
 constexpr std::string_view unix_prefix = "unix:";
+#ifdef ITDA_IOURING
+// Larger writes are sent at once, not through the ring: the buffer then does not live until the next poll. With many held at
+// a time, glibc gave their memory back and faulted it in again for every batch, three times slower with 64 KiB responses.
+constexpr std::size_t ring_send_limit = 4 * 1024;
+#endif
 
 sockaddr_un unix_address(const std::string &host) {
     sockaddr_un address{};
@@ -63,6 +71,15 @@ Task<TcpStream> connect_unix(EventLoop &loop, std::string host, Deadline deadlin
 } // namespace
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
+#ifdef ITDA_IOURING
+    while (loop_->uses_io_uring()) {
+        detail::RingOp op{*loop_, fd_, EventLoop::Event::read, buffer.data(), buffer.size(), deadline, 0, drained_};
+        const int n = co_await op;
+        if (n >= 0) { drained_ = static_cast<std::size_t>(n) < buffer.size(); co_return static_cast<std::size_t>(n); }
+        if (op.timed_out) timed_out("recv");
+        if (n != -EINTR && n != -EAGAIN && n != -ECANCELED) throw std::system_error(-n, std::system_category(), "recv");
+    }
+#endif
     while (true) {
         co_await turn();
         if (drained_ && !co_await loop_->readable(fd_, deadline)) timed_out("recv");
@@ -75,6 +92,15 @@ Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline dea
 }
 
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
+#ifdef ITDA_IOURING
+    while (loop_->uses_io_uring() && !data.empty() && data.size() < ring_send_limit) {
+        detail::RingOp op{*loop_, fd_, EventLoop::Event::write, const_cast<std::byte *>(data.data()), data.size(), deadline, MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0)};
+        const int n = co_await op;
+        if (n >= 0) data = data.subspan(static_cast<std::size_t>(n));
+        else if (op.timed_out) timed_out("send");
+        else if (n != -EINTR && n != -EAGAIN && n != -ECANCELED) throw std::system_error(-n, std::system_category(), "send");
+    }
+#endif
     while (!data.empty()) {
         co_await turn();
         const ssize_t n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0));

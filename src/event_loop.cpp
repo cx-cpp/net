@@ -1,4 +1,9 @@
 #include "ieum/itda/event_loop.hpp"
+#ifdef ITDA_IOURING
+#include "uring_internal.hpp"
+#else
+namespace ieum::itda::detail { class Ring {}; }
+#endif
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -45,12 +50,18 @@ EventLoop::EventLoop() {
     if (wake_fd_ < 0 || ::epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, wake_fd_, &ev) < 0) { close_fds(); fail("eventfd"); }
     inbox_ = std::make_shared<Inbox>();
     inbox_->wake_fd = wake_fd_;
+#ifdef ITDA_IOURING
+    ring_ = detail::Ring::make();
+#endif
 }
 
 EventLoop::~EventLoop() {
     while (!roots_.empty()) std::coroutine_handle<>::from_address(*roots_.begin()).destroy();
     std::vector<std::function<void()>> dropped; // destroyed outside the lock
     { const std::lock_guard lock(inbox_->mutex); inbox_->wake_fd = -1; dropped.swap(inbox_->calls); } // before the fd is closed and reused
+#ifdef ITDA_IOURING
+    if (ring_) detail::Ring::keep(std::move(ring_));
+#endif
     close_fds();
 }
 
@@ -143,13 +154,18 @@ void EventLoop::forget(int fd) noexcept {
         if (it->second.registered) ::epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, fd, nullptr);
         release(it->second.reader);
         release(it->second.writer);
+#ifdef ITDA_IOURING
+        for (detail::RingOp *op : {it->second.receiving, it->second.sending})
+            if (op) ring_->cancel_now(*op), finish(*op); // as above, nobody is resumed
+#endif
         watches_.erase(it);
     }
 }
 
 int EventLoop::next_timeout() const noexcept {
-    if (timers_.empty() && sleepers_.empty()) return -1;
-    const auto first = std::min(timers_.empty() ? no_deadline : timers_.begin()->first, sleepers_.empty() ? no_deadline : sleepers_.begin()->first);
+    if (timers_.empty() && sleepers_.empty() && ring_timers_.empty()) return -1;
+    const auto first = std::min({timers_.empty() ? no_deadline : timers_.begin()->first, sleepers_.empty() ? no_deadline : sleepers_.begin()->first,
+                                 ring_timers_.empty() ? no_deadline : ring_timers_.begin()->first});
     const auto left = std::chrono::ceil<std::chrono::milliseconds>(first - Clock::now()).count();
     return static_cast<int>(std::clamp<decltype(left)>(left, 0, INT_MAX));
 }
@@ -163,6 +179,15 @@ void EventLoop::expire() {
         waiter->timed_out = true;
         waiter->handle.resume();
     }
+#ifdef ITDA_IOURING
+    while (!ring_timers_.empty() && ring_timers_.begin()->first <= now) {
+        detail::RingOp &op = *ring_timers_.begin()->second;
+        ring_->cancel_now(op);
+        op.timed_out = op.result == -ECANCELED; // bytes that made it in time count
+        finish(op);
+        op.handle.resume();
+    }
+#endif
     while (!sleepers_.empty() && sleepers_.begin()->first <= now) {
         const auto handle = sleepers_.begin()->second;
         sleepers_.erase(sleepers_.begin());
@@ -183,7 +208,25 @@ void EventLoop::run() {
     while (!stopped_ && (pending_ > 0 || !sleepers_.empty() || !yielded_.empty())) {
         turns.clear();
         turns.swap(yielded_); // those that yield from here on wait for the poll after this one
-        const int count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
+        int count = 0;
+#ifdef ITDA_IOURING
+        if (ring_) { // one system call hands over every recv and send queued since the last one, and waits
+            if (!ring_->poll_armed) {
+                io_uring_sqe *sqe = ring_->entry();
+                sqe->opcode = IORING_OP_POLL_ADD;
+                sqe->fd = epoll_fd_;
+                sqe->poll32_events = EPOLLIN;
+                sqe->user_data = detail::Ring::poll_tag;
+                ring_->poll_armed = true;
+            }
+            const int timeout = turns.empty() && ring_->completed.empty() && !ring_->poll_fired ? next_timeout() : 0;
+            const __kernel_timespec limit{timeout / 1000, (timeout % 1000) * 1'000'000};
+            ring_->enter(timeout == 0 ? 0 : 1, timeout > 0 ? &limit : nullptr);
+            ring_->reap();
+            if (std::exchange(ring_->poll_fired, false)) count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), 0);
+        } else
+#endif
+            count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
         if (count < 0 && errno != EINTR) fail("epoll_wait");
         for (int i = 0; i < count; ++i) {
             const int fd = events[i].data.fd;
@@ -217,10 +260,60 @@ void EventLoop::run() {
             if (second) second.resume();
         }
         ++polls_;
+#ifdef ITDA_IOURING
+        if (ring_) // only those done by now: resuming one may add or take away others
+            for (std::size_t left = ring_->completed.size(); left && !ring_->completed.empty(); --left) {
+                detail::RingOp &op = *ring_->completed.front();
+                ring_->completed.pop_front();
+                finish(op);
+                op.handle.resume();
+            }
+#endif
         expire();
         for (const auto handle : turns) handle.resume();
     }
     stopped_ = false;
 }
+
+#ifdef ITDA_IOURING
+void detail::RingOp::start() {
+    EventLoop::Watch &w = loop.watches_[fd];
+    RingOp *&slot = side == EventLoop::Event::read ? w.receiving : w.sending;
+    if (slot) throw std::logic_error("itda: fd already awaited for this event");
+    io_uring_sqe *sqe = loop.ring_->entry(); // submitted with the next poll
+    sqe->opcode = side == EventLoop::Event::read ? IORING_OP_RECV : IORING_OP_SEND;
+    sqe->fd = fd;
+    sqe->addr = reinterpret_cast<std::uintptr_t>(data);
+    sqe->len = static_cast<unsigned>(std::min<std::size_t>(size, 1u << 30));
+    sqe->msg_flags = static_cast<unsigned>(flags);
+    if (poll_first) sqe->ioprio = IORING_RECVSEND_POLL_FIRST;
+    sqe->user_data = reinterpret_cast<std::uintptr_t>(this);
+    if (deadline != no_deadline) timer = loop.ring_timers_.emplace(deadline, this);
+    slot = this;
+    active = true;
+    done = false;
+    ++loop.pending_;
+}
+
+void detail::RingOp::interrupt() {
+    loop.ring_->cancel_now(*this);
+    loop.finish(*this);
+    handle.resume();
+}
+
+detail::RingOp::~RingOp() {
+    if (cancel && cancel->waiting == this) cancel->disarm();
+    if (active) loop.ring_->cancel_now(*this), loop.finish(*this);
+}
+
+void EventLoop::finish(detail::RingOp &op) noexcept {
+    if (!std::exchange(op.active, false)) return;
+    if (op.deadline != no_deadline) ring_timers_.erase(op.timer);
+    if (const auto it = watches_.find(op.fd); it != watches_.end()) (op.side == Event::read ? it->second.receiving : it->second.sending) = nullptr;
+    --pending_;
+}
+#else
+void EventLoop::finish(detail::RingOp &) noexcept {}
+#endif
 
 } // namespace ieum::itda

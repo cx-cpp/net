@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="484" viewBox="0 0 840 484" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">HTTP 처리량, 서버 스레드 1개 (천 요청/s, 클수록 좋음)</text>
+<rect x="190" y="36" width="12" height="12" rx="2" fill="#2a78d6"/><text x="208" y="46" fill="#52514e">epoll (기본)</text>
+<rect x="300" y="36" width="12" height="12" rx="2" fill="#eb6834"/><text x="318" y="46" fill="#52514e">io_uring</text>
+<line x1="190" y1="58" x2="190" y2="480" stroke="#c3c2b7"/>
+<text x="182" y="84" text-anchor="end" fill="#0b0b0b">13 B, 연결 1개</text>
+<path d="M190 64h87.0q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 연결 1개, epoll: 28,418 요청/s</title></path>
+<text x="287.0" y="77" fill="#52514e">28</text>
+<path d="M190 83h86.9q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 연결 1개, io_uring: 28,382 요청/s</title></path>
+<text x="286.9" y="96" fill="#52514e">28</text>
+<text x="182" y="130" text-anchor="end" fill="#0b0b0b">13 B, 16개</text>
+<path d="M190 110h257.5q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 16개, epoll: 81,669 요청/s</title></path>
+<text x="457.5" y="123" fill="#52514e">82</text>
+<path d="M190 129h317.7q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 16개, io_uring: 100,460 요청/s</title></path>
+<text x="517.7" y="142" fill="#52514e">100</text>
+<text x="182" y="176" text-anchor="end" fill="#0b0b0b">13 B, 128개</text>
+<path d="M190 156h304.0q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 128개, epoll: 96,180 요청/s</title></path>
+<text x="504.0" y="169" fill="#52514e">96</text>
+<path d="M190 175h373.4q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 128개, io_uring: 117,876 요청/s</title></path>
+<text x="573.4" y="188" fill="#52514e">118</text>
+<text x="182" y="222" text-anchor="end" fill="#0b0b0b">13 B, 512개</text>
+<path d="M190 202h297.7q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 512개, epoll: 94,225 요청/s</title></path>
+<text x="497.7" y="215" fill="#52514e">94</text>
+<path d="M190 221h356.8q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 512개, io_uring: 112,688 요청/s</title></path>
+<text x="556.8" y="234" fill="#52514e">113</text>
+<text x="182" y="268" text-anchor="end" fill="#0b0b0b">13 B, 2000개</text>
+<path d="M190 248h254.5q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 2000개, epoll: 80,725 요청/s</title></path>
+<text x="454.5" y="261" fill="#52514e">81</text>
+<path d="M190 267h234.1q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 2000개, io_uring: 74,366 요청/s</title></path>
+<text x="434.1" y="280" fill="#52514e">74</text>
+<text x="182" y="314" text-anchor="end" fill="#0b0b0b">13 B, 128개, 파이프라인 16</text>
+<path d="M190 294h429.0q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>13 B, 128개, 파이프라인 16, epoll: 135,240 요청/s</title></path>
+<text x="629.0" y="307" fill="#52514e">135</text>
+<path d="M190 313h556.0q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>13 B, 128개, 파이프라인 16, io_uring: 174,899 요청/s</title></path>
+<text x="756.0" y="326" fill="#52514e">175</text>
+<text x="182" y="360" text-anchor="end" fill="#0b0b0b">2 KiB, 64개</text>
+<path d="M190 340h273.3q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>2 KiB, 64개, epoll: 86,603 요청/s</title></path>
+<text x="473.3" y="353" fill="#52514e">87</text>
+<path d="M190 359h329.3q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>2 KiB, 64개, io_uring: 104,086 요청/s</title></path>
+<text x="529.3" y="372" fill="#52514e">104</text>
+<text x="182" y="406" text-anchor="end" fill="#0b0b0b">2 KiB, 512개</text>
+<path d="M190 386h267.9q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>2 KiB, 512개, epoll: 84,909 요청/s</title></path>
+<text x="467.9" y="399" fill="#52514e">85</text>
+<path d="M190 405h297.9q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>2 KiB, 512개, io_uring: 94,294 요청/s</title></path>
+<text x="497.9" y="418" fill="#52514e">94</text>
+<text x="182" y="452" text-anchor="end" fill="#0b0b0b">64 KiB, 64개</text>
+<path d="M190 432h98.8q4 0 4 4v9q0 4 -4 4H190z" fill="#2a78d6"><title>64 KiB, 64개, epoll: 32,113 요청/s</title></path>
+<text x="298.8" y="445" fill="#52514e">32</text>
+<path d="M190 451h97.5q4 0 4 4v9q0 4 -4 4H190z" fill="#eb6834"><title>64 KiB, 64개, io_uring: 31,702 요청/s</title></path>
+<text x="297.5" y="464" fill="#52514e">32</text>
+</svg>

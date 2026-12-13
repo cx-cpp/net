@@ -1,5 +1,6 @@
 option(ITDA_TLS "Build the TLS module of itda (needs OpenSSL 3)" OFF)
 option(ITDA_ZLIB "Build the compression module of itda (needs zlib)" OFF)
+option(ITDA_IOURING "TCP reads and writes through io_uring, where the kernel allows it (Linux 5.19 or newer)" OFF)
 
 find_package(Threads REQUIRED)
 
@@ -10,6 +11,9 @@ target_include_directories(ieum_itda PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SO
 target_compile_features(ieum_itda PUBLIC cxx_std_20)
 target_compile_options(ieum_itda PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(ieum_itda PUBLIC Threads::Threads)
+if(ITDA_IOURING)
+  target_compile_definitions(ieum_itda PRIVATE ITDA_IOURING=1)
+endif()
 ieum_register(TARGET ieum_itda COMPONENT itda DEPENDENCIES Threads)
 
 if(ITDA_TLS)
