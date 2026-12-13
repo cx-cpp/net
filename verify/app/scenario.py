@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Starts itda_verify_app and uses it the way people would, printing what was done and what came back.
 
-usage: scenario.py [path to itda_verify_app] [--soak MINUTES]
+usage: scenario.py [path to itda_verify_app] [--soak MINUTES | --browser [SCREENSHOT.png]]
+
+--browser uses a real headless Chromium instead (browser.js; NODE_PATH has to reach the playwright package).
 """
 import concurrent.futures, hashlib, http.client, json, os, shutil, socket, ssl, subprocess, sys, tempfile, time
 
@@ -185,11 +187,22 @@ def soak(service, work):
         early, late = samples[len(samples) // 4], samples[-1]
         check("메모리와 파일 핸들이 계속 늘지 않음", "1/4 지점과 마지막 비교", f"메모리 {early[0]} -> {late[0]} MB, fd {early[1]} -> {late[1]}", late[0] < early[0] * 1.3 + 5 and late[1] <= early[1] + 2)
 
+def browser(service):
+    section("실제 브라우저 (headless Chromium)")
+    at = args.index("--browser")
+    shot = [os.path.abspath(args[at + 1])] if len(args) > at + 1 else []
+    r = subprocess.run(["node", f"{here}/browser.js", str(PORT), *shot], capture_output=True, text=True, timeout=180)
+    for line in r.stdout.splitlines():
+        check(*json.loads(line))
+    if r.returncode or not r.stdout: check("브라우저 실행", "node browser.js", r.stderr[-600:], False)
+
 def main():
     work = tempfile.mkdtemp(prefix="itda-app-", dir=os.path.dirname(binary))
     service = Service(work)
     try:
-        if minutes:
+        if "--browser" in args:
+            browser(service)
+        elif minutes:
             soak(service, work)
         else:
             start = service.usage()

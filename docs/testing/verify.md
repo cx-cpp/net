@@ -41,8 +41,19 @@ python3 libs/itda/verify/app/scenario.py build/itda_verify_app --soak 60   # 60�
 
 채팅(HTTP/1.1 둘, HTTP/2 하나), 20 MiB 업로드와 이어받기, 느리거나 중간에 끊기는 업로드, 서버 간 HTTP/2 요청, 클라이언트 인증서, 내려받기 중단, 동시 요청 3000개, 파일 핸들과 메모리를 확인합니다. 포트는 9400입니다.
 
+## 실제 브라우저
+
+앱 서버의 페이지를 headless Chromium으로 열어 HTTP/2와 HTTP/1.1에서 각각 WebSocket 채팅(압축, 하위 프로토콜), 5 MiB 업로드와 내려받기, 메모 API, 콘솔 오류를 확인합니다. `playwright` 패키지와 Chromium이 필요합니다.
+
+```bash
+npm i playwright && npx playwright install chromium
+NODE_PATH=$PWD/node_modules python3 libs/itda/verify/app/scenario.py build/itda_verify_app --browser app.png
+```
+
+2026-12-13에 Chromium 160에서 19개 항목이 통과했습니다. HTTP/2에서는 WebSocket이 페이지와 같은 TCP 연결을 썼습니다(RFC 8441). 인증서 검사는 끄고 열었습니다.
+
 ## 확인하지 않는 것
 
 - 느린 DNS나 느린 디스크에서 루프가 멈추지 않는지. 작업이 다른 스레드에서 실행되는 것만 확인합니다.
-- 실제 브라우저. 앱 서버의 페이지(`/`)는 브라우저로 시험하지 않았습니다.
+- Chromium 외의 브라우저(Firefox, Safari)와 실제 네트워크 너머의 브라우저.
 - 부하·장시간 동작([soak](soak.md))과 잘못된 입력([퍼징](fuzzing.md))
