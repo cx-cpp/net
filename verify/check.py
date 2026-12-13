@@ -368,6 +368,25 @@ def checks(restart, certs, public, content):
     parts = [p.split(b"\r\n\r\n", 1)[1][:-2] for p in body.split(mark)[1:-1]]
     check("범위 여러 개", "Range: bytes=0-7,800-807,-8", f"{status}, {h.get('content-type', '').split(';')[0]}, 조각 {parts}", status == 206 and parts == [content[:8], content[800:808], content[-8:]])
 
+    section("서버의 응답 압축 (상대: curl)")
+    status, h, plain = curl("/report")
+    check("요청하지 않으면 그대로", "GET /report", f"{len(plain)}바이트, Content-Encoding: {h.get('content-encoding')}, Vary: {h.get('vary')}",
+          status == 200 and "content-encoding" not in h and h.get("vary") == "Accept-Encoding")
+    status, h, packed = curl("/report", "-H", "Accept-Encoding: gzip")
+    check("gzip으로 JSON 받기", "Accept-Encoding: gzip", f"{len(plain)} -> {len(packed)}바이트, Content-Length: {h.get('content-length')}",
+          h.get("content-encoding") == "gzip" and gzip.decompress(packed) == plain and h.get("content-length") == str(len(packed)))
+    for label, url, extra in (("HTTP/1.1", {}, ["--http1.1"]), ("HTTPS의 HTTP/2", dict(port=PORT + 1, scheme="https", host="localhost"), ["--cacert", f"{certs}/ca.pem", "--http2"])):
+        status, h, body = curl("/static/data.txt", "--compressed", *extra, **url)
+        check(f"1 MiB 텍스트 파일을 curl이 풀기, {label}", "curl --compressed /static/data.txt", f"{status}, Content-Encoding: {h.get('content-encoding')}, {len(body)}바이트, ETag: {h.get('etag')}",
+              status == 200 and h.get("content-encoding") == "gzip" and body == content and h.get("etag", "").startswith("W/"))
+        status, h2, _ = curl("/static/data.txt", "-H", "Accept-Encoding: gzip", "-H", f"If-None-Match: {h.get('etag')}", *extra, **url)
+        check(f"받은 W/ ETag로 304, {label}", "If-None-Match: <받은 ETag>", f"{status}", status == 304)
+        status, h, body = curl("/static/data.txt", "-H", "Accept-Encoding: gzip", "-H", "Range: bytes=0-4095", *extra, **url)
+        check(f"범위 요청은 압축하지 않음, {label}", "Range: bytes=0-4095 + Accept-Encoding: gzip", f"{status}, Content-Encoding: {h.get('content-encoding')}, {len(body)}바이트",
+              status == 206 and "content-encoding" not in h and body == content[:4096])
+    status, h, body = curl("/hello", "-H", "Accept-Encoding: gzip")
+    check("1 KiB보다 작으면 그대로", "GET /hello", f"{body!r}, Content-Encoding: {h.get('content-encoding')}", "content-encoding" not in h and body == b"hello\n")
+
     section("TLS: 선택적 클라이언트 인증서와 폐기 목록 (상대: curl)")
     tls = lambda *o, port=PORT + 1: curl("/whoami", "--cacert", f"{certs}/ca.pem", *o, port=port, scheme="https", host="localhost")
     who = lambda name: ("--cert", f"{certs}/{name}.pem", "--key", f"{certs}/{name}.key")

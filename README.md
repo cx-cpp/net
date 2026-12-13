@@ -37,7 +37,7 @@ int main() {
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
 | HTTP 클라이언트 | `http://`, `https://`, HTTP/2 (선택), 연결 재사용, 리다이렉트, WebSocket |
 | TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS), CRL, OCSP stapling, kTLS (선택, OpenSSL 3) |
-| 압축 | gzip·deflate 응답 해제, WebSocket permessage-deflate (선택, zlib) |
+| 압축 | 서버의 gzip 응답, 클라이언트의 gzip·deflate 해제, WebSocket permessage-deflate (선택, zlib) |
 | JSON | 외부 의존성이 없는 `Json` 타입, 구조체 변환(`ITDA_JSON`) |
 
 ## 요구 사항
@@ -88,7 +88,7 @@ int main() {
 - [작업 취소](docs/usage/04-http-server.md#작업-취소)는 `co_await`에서 기다리는 핸들러에만 적용합니다. `co_await` 없이 계산하는 코드는 시간 제한으로도 멈추지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 사용하세요.
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 대신 조각마다의 시간 제한과 [최소 전송 속도](docs/usage/04-http-server.md#크기와-시간-제한)를 적용합니다.
-- 압축(gzip 응답 해제, permessage-deflate)은 `ITDA_ZLIB=ON`인 선택 모듈입니다. 서버는 HTTP 응답을 압축하지 않습니다.
+- 압축은 `ITDA_ZLIB=ON`인 선택 모듈입니다. 서버는 [gzip](docs/usage/04-http-server.md#응답-압축)만 지원합니다(br, zstd 없음).
 - HTTP 클라이언트는 응답 본문을 전부 메모리에 받습니다. HTTP/2는 `ClientOptions::http2`를 켜야 사용합니다. 최대 크기는 `ClientOptions::max_response_body`(기본 1 MiB)입니다.
 - 파일의 내용은 페이지 캐시에 없으면 별도 스레드에서 읽습니다. 파일 열기와 경로 확인은 루프에서 합니다.
 - 오류 응답을 보낸 직후 연결을 닫는 경우, 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.

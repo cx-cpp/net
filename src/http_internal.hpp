@@ -24,6 +24,7 @@ struct Codec {
     std::string (*deflate_message)(std::string_view data, int window_bits);                  // permessage-deflate, no context takeover
     Inflated (*inflate_message)(std::string_view data, std::string &out, std::size_t max);
     Inflated (*inflate_body)(std::string_view encoding, std::string_view data, std::string &out, std::size_t max); // gzip or deflate
+    void (*compress_response)(Response &response, std::string_view accept_encoding, std::size_t min_size); // gzip, where it helps
 };
 void set_codec(const Codec *codec) noexcept;
 const Codec *codec() noexcept; // null without the module

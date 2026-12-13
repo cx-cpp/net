@@ -55,7 +55,7 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
 } // namespace
 
 H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes)
-    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate), max_message_(sizes.max_message_size), max_queue_(sizes.max_send_queue) {
+    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate), max_message_(sizes.max_message_size), max_queue_(sizes.max_send_queue), min_compress_size_(sizes.min_compress_size) {
     const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size) + std::string("\0\10", 2) + u32(1); // 8: WebSockets
     frame(settings_frame, 0, 0, settings);
     frame(window_frame, 0, 0, u32(connection_window - default_window));
@@ -471,6 +471,8 @@ void H2::reap() {
 Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int status) {
     const bool head_only = stream->request.method == "HEAD", streaming = stream->streaming;
     Response response{.status = status};
+    const Codec *const zip = min_compress_size_ ? codec() : nullptr;
+    const std::string accepted = zip ? stream->request.header("accept-encoding") : std::string();
     if (!status) {
         stream->request.client_name = client_name;
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
@@ -494,6 +496,7 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
         if (stream->too_large && response.status < 400) response = {.status = 413};
         stream->inbox.clear();
     }
+    if (zip) zip->compress_response(response, accepted, min_compress_size_);
     co_await respond(id, std::move(stream), std::move(response), head_only);
 }
 

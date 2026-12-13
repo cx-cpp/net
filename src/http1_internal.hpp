@@ -180,6 +180,8 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
         const bool http11 = head.request.minor_version == 1;
+        const Codec *const zip = sizes.min_compress_size && http11 ? codec() : nullptr; // HTTP/1.0 has no chunked encoding
+        const std::string accepted = zip ? head.request.header("accept-encoding") : std::string();
         RunHandler run(handler, std::move(head.request), streaming ? std::chrono::milliseconds(0) : limits.handler);
         auto outcome = co_await run;
         if (!outcome) {
@@ -203,6 +205,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             }
             if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
         }
+        if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
         if (!co_await write_response(stream, response, head.keep_alive, head_only, http11, limits.write)) co_return;
         if (incoming && !incoming->done) co_await drain(stream, *incoming);
         if (!head.keep_alive) co_return;

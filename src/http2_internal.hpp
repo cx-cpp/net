@@ -85,7 +85,7 @@ private:
 
     const Handler &handler_;
     Timeouts timeouts_;
-    std::size_t max_streamed_body_, min_body_rate_, max_message_, max_queue_;
+    std::size_t max_streamed_body_, min_body_rate_, max_message_, max_queue_, min_compress_size_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them

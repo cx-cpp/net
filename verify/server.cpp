@@ -49,6 +49,13 @@ Async<Response> get(Request request) {
     } catch (const std::exception &error) { co_return Response::text(std::string("error=") + error.what()); }
 }
 
+// A JSON answer large and repetitive enough to be worth compressing.
+Response report() {
+    Json list = Json::array();
+    for (int i = 0; i < 500; ++i) list.push_back(Json{{"id", i}, {"state", "ok"}});
+    return Response::json(list);
+}
+
 struct Shared { std::optional<http::Client> client; }; // one Client for every /burst
 
 Async<> one(const http::Client &client, std::string url, std::vector<std::string> &answers) {
@@ -119,7 +126,7 @@ int main(int argc, char **argv) {
     const State<Shared> shared;
     shared->client.emplace(http::ClientOptions{.ca_file = certs + "ca.pem", .http2 = true});
     router.get("/burst", burst, shared);
-    router.get("/hello", hello).get("/whoami", whoami).get("/get", get).get("/ws-client", ws_client).get("/half", half_close);
+    router.get("/hello", hello).get("/whoami", whoami).get("/get", get).get("/ws-client", ws_client).get("/half", half_close).get("/report", report);
     router.post("/orders", order);
     router.subprotocol("chat").websocket("/ws", echo);
     router.files("/static", argv[3], "max-age=60");
