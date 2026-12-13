@@ -24,6 +24,7 @@ class EventLoop {
 public:
     enum class Event { read, write };
 
+    // A wait of a task whose cancellation was asked for throws itda::Cancelled.
     struct IoAwaiter {
         EventLoop &loop;
         int fd;
@@ -31,26 +32,71 @@ public:
         Deadline deadline;
         std::coroutine_handle<> handle{};
         bool timed_out = false;
+        detail::CancelState *cancel = nullptr;
         bool await_ready() noexcept { return loop.consume(fd, event); } // an edge arrived while nobody waited
-        void await_suspend(std::coroutine_handle<> h) { handle = h; loop.watch(*this); }
-        bool await_resume() const noexcept { return !timed_out; } // false means the deadline passed
+        template <class P> bool await_suspend(std::coroutine_handle<P> h) {
+            cancel = detail::cancel_of(h);
+            if (cancel && cancel->cancelled) return false;
+            handle = h;
+            loop.watch(*this);
+            if (cancel) cancel->arm([](void *self) { static_cast<IoAwaiter *>(self)->interrupt(); }, this);
+            return true;
+        }
+        bool await_resume() const { // false means the deadline passed
+            if (cancel) {
+                cancel->disarm();
+                if (cancel->cancelled) throw Cancelled();
+            }
+            return !timed_out;
+        }
+        void interrupt() {
+            loop.unwatch(fd, event);
+            handle.resume();
+        }
+        ~IoAwaiter() { if (cancel && cancel->waiting == this) cancel->disarm(); }
     };
 
     struct SleepAwaiter {
         EventLoop &loop;
         Deadline deadline;
+        std::coroutine_handle<> handle{};
+        std::multimap<Deadline, std::coroutine_handle<>>::iterator timer{};
+        detail::CancelState *cancel = nullptr;
         bool await_ready() const noexcept { return false; }
-        void await_suspend(std::coroutine_handle<> h) { loop.sleepers_.emplace(deadline, h); }
-        void await_resume() const noexcept {}
+        template <class P> bool await_suspend(std::coroutine_handle<P> h) {
+            cancel = detail::cancel_of(h);
+            if (cancel && cancel->cancelled) return false;
+            handle = h;
+            timer = loop.sleepers_.emplace(deadline, h);
+            if (cancel) cancel->arm([](void *self) { static_cast<SleepAwaiter *>(self)->interrupt(); }, this);
+            return true;
+        }
+        void await_resume() const {
+            if (!cancel) return;
+            cancel->disarm();
+            if (cancel->cancelled) throw Cancelled();
+        }
+        void interrupt() {
+            loop.sleepers_.erase(timer);
+            handle.resume();
+        }
+        ~SleepAwaiter() { if (cancel && cancel->waiting == this) cancel->disarm(); }
     };
 
-    // Resumed by a call from any thread; see suspend_until().
+    // Resumed by a call from any thread; see suspend_until(). Cancellation is noticed once that call has come.
     struct ExternalAwaiter {
         EventLoop &loop;
         std::function<void(std::function<void()>)> start;
+        detail::CancelState *cancel = nullptr;
         bool await_ready() const noexcept { return false; }
-        void await_suspend(std::coroutine_handle<> h);
-        void await_resume() const noexcept {}
+        template <class P> void await_suspend(std::coroutine_handle<P> h) {
+            cancel = detail::cancel_of(h);
+            suspend(h);
+        }
+        void await_resume() const { if (cancel && cancel->cancelled) throw Cancelled(); }
+
+    private:
+        void suspend(std::coroutine_handle<> h);
     };
 
     using Sleepers = std::multimap<Deadline, std::coroutine_handle<>>;
@@ -68,12 +114,17 @@ public:
     struct TurnAwaiter {
         EventLoop &loop;
         Budget &budget;
+        detail::CancelState *cancel = nullptr;
         bool await_ready() noexcept {
             if (budget.poll != loop.polls_) budget = {loop.polls_, 0};
             return ++budget.used <= turn_limit;
         }
-        void await_suspend(std::coroutine_handle<> h) { budget.used = 0; loop.yielded_.push_back(h); }
-        void await_resume() const noexcept {}
+        template <class P> void await_suspend(std::coroutine_handle<P> h) {
+            cancel = detail::cancel_of(h);
+            budget.used = 0;
+            loop.yielded_.push_back(h);
+        }
+        void await_resume() const { if (cancel && cancel->cancelled) throw Cancelled(); }
     };
 
     EventLoop();
@@ -127,6 +178,7 @@ private:
     IoAwaiter *release(Slot &slot) noexcept;
     int next_timeout() const noexcept;
     void expire();
+    void unwatch(int fd, Event event) noexcept; // takes back one pending wait
     void close_fds() noexcept;
 
     int epoll_fd_ = -1;

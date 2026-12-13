@@ -3,7 +3,10 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <charconv>
+#include <map>
+#include <mutex>
 #include <stdexcept>
+#include <sys/socket.h>
 
 namespace ieum::itda::http {
 
@@ -97,8 +100,9 @@ void check_request(const std::string &method, const ClientOptions &options) {
     }
 }
 
-std::string build_request(const std::string &method, const Url &url, const std::string &body, const ClientOptions &options) {
-    std::string out = method + " " + url.target + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\n";
+std::string build_request(const std::string &method, const Url &url, const std::string &body, const ClientOptions &options, bool keep_alive) {
+    std::string out = method + " " + url.target + " HTTP/1.1\r\nHost: " + url.authority + "\r\n";
+    if (!keep_alive) out += "Connection: close\r\n";
     for (const auto &h : options.headers) out += h.name + ": " + h.value + "\r\n";
     if (!body.empty() || method == "POST" || method == "PUT" || method == "PATCH") out += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     out += "\r\n" + body;
@@ -107,25 +111,136 @@ std::string build_request(const std::string &method, const Url &url, const std::
 
 } // namespace detail
 
+namespace detail {
+
+struct Pool {
+    static constexpr std::size_t max_idle = 8; // per server
+    static constexpr std::chrono::seconds keep{30};
+    struct Idle { std::unique_ptr<Connection> connection; Clock::time_point since; };
+
+    explicit Pool(ClientOptions options) : options(std::move(options)) {}
+    const ClientOptions options;
+    std::mutex mutex{};
+    std::map<std::string, std::vector<Idle>> idle{};
+
+    // The newest kept connection to key that the server has not closed or written to.
+    std::unique_ptr<Connection> take(const std::string &key) {
+        const std::lock_guard lock(mutex);
+        auto &kept = idle[key];
+        while (!kept.empty()) {
+            Idle last = std::move(kept.back());
+            kept.pop_back();
+            char byte;
+            const bool quiet = ::recv(last.connection->fd(), &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+            if (quiet && Clock::now() - last.since < keep) return std::move(last.connection);
+        }
+        return nullptr;
+    }
+    void put(const std::string &key, std::unique_ptr<Connection> connection) {
+        const std::lock_guard lock(mutex);
+        auto &kept = idle[key];
+        if (kept.size() < max_idle) kept.push_back({std::move(connection), Clock::now()});
+    }
+};
+
+} // namespace detail
+
 namespace {
-std::atomic<detail::HttpsFetch> g_https{nullptr};
+std::atomic<detail::HttpsOpen> g_https{nullptr};
+
+struct PlainConnection : detail::Connection {
+    TcpStream stream;
+    explicit PlainConnection(TcpStream stream) noexcept : stream(std::move(stream)) {}
+    Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) override { return stream.read_some(buffer, deadline); }
+    Task<> write_all(std::span<const std::byte> data, Deadline deadline) override { return stream.write_all(data, deadline); }
+    int fd() const noexcept override { return stream.fd(); }
+    void park() noexcept override { stream.park(); }
+    void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
+};
+
+// One request and its response, on a kept connection when there is one.
+Task<Response> send_one(std::string method, detail::Url target, const std::string &body, const ClientOptions &options, std::shared_ptr<detail::Pool> pool, Deadline deadline) {
+    const std::string request = detail::build_request(method, target, body, options, pool != nullptr);
+    const std::string key = (target.tls ? "https://" : "http://") + target.host + ':' + std::to_string(target.port);
+    const bool repeatable = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE";
+    while (true) {
+        std::unique_ptr<detail::Connection> connection = pool ? pool->take(key) : nullptr;
+        const bool reused = connection != nullptr;
+        if (reused) connection->resume(EventLoop::current());
+        else if (!target.tls) connection = std::make_unique<PlainConnection>(co_await connect(target.host, target.port, deadline));
+        else {
+            const auto https = g_https.load();
+            if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
+            connection = co_await https(target.host, target.port, options, deadline);
+        }
+        detail::Received received;
+        try {
+            co_await connection->write_all(std::as_bytes(std::span(request)), deadline);
+            Response response = co_await detail::read_response(*connection, method == "HEAD", deadline, &received);
+            if (pool && received.reusable) {
+                connection->park();
+                pool->put(key, std::move(connection));
+            }
+            co_return response;
+        } catch (const std::exception &) { // the server may close a kept connection just as it is used
+            if (!reused || received.started || !repeatable || Clock::now() >= deadline) throw;
+        }
+    }
+}
+
+// The URL that a Location header of a response from base means; empty when it is not http or https.
+std::string redirected(const detail::Url &base, const std::string &location) {
+    if (location.starts_with("http://") || location.starts_with("https://")) return location;
+    const std::string scheme = base.tls ? "https:" : "http:";
+    if (location.starts_with("//")) return scheme + location;
+    if (location.find(':') < location.find_first_of("/?#")) return {};
+    const std::string origin = scheme + "//" + base.authority;
+    const std::string path = base.target.substr(0, base.target.find('?'));
+    if (location.starts_with('/')) return origin + location;
+    if (location.starts_with('?')) return origin + path + location;
+    return origin + path.substr(0, path.rfind('/') + 1) + location;
+}
+
+Task<Response> request_following(std::string method, std::string url, std::string body, ClientOptions options, std::shared_ptr<detail::Pool> pool) {
+    const Deadline deadline = Clock::now() + options.timeout;
+    detail::Url target = detail::parse_url(url);
+    detail::check_request(method, options);
+    const auto drop = [&options](std::initializer_list<const char *> names) {
+        std::erase_if(options.headers, [&](const Header &h) { return std::ranges::any_of(names, [&](const char *n) { return detail::iequals(h.name, n); }); });
+    };
+    for (int hops = 0;; ++hops) {
+        Response response = co_await send_one(method, target, body, options, pool, deadline);
+        const int status = response.status;
+        if (hops >= options.max_redirects || (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)) co_return response;
+        const std::string next = redirected(target, response.header("location"));
+        if (response.header("location").empty() || next.empty() || (target.tls && !next.starts_with("https://"))) co_return response;
+        detail::Url to = detail::parse_url(next);
+        if (to.tls != target.tls || to.host != target.host || to.port != target.port) {
+            drop({"authorization", "cookie", "proxy-authorization"});
+            options.certificate.clear();
+            options.private_key.clear();
+        }
+        if ((status == 303 && method != "HEAD") || ((status == 301 || status == 302) && method == "POST")) {
+            method = "GET";
+            body.clear();
+            drop({"content-type"});
+        }
+        target = std::move(to);
+    }
+}
+
 } // namespace
 
-void detail::set_https_fetch(HttpsFetch fetch) noexcept { g_https = fetch; }
+void detail::set_https_open(HttpsOpen open) noexcept { g_https = open; }
 
 Task<Response> fetch(std::string method, std::string url, std::string body, ClientOptions options) {
-    const Deadline deadline = Clock::now() + options.timeout;
-    const detail::Url target = detail::parse_url(url);
-    detail::check_request(method, options);
-    if (target.tls) {
-        const auto https = g_https.load();
-        if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
-        co_return co_await https(std::move(method), std::move(url), std::move(body), std::move(options));
-    }
-    const std::string request = detail::build_request(method, target, body, options);
-    TcpStream stream = co_await connect(target.host, target.port, deadline);
-    co_await stream.write_all(std::as_bytes(std::span(request)), deadline);
-    co_return co_await detail::read_response(stream, method == "HEAD", deadline);
+    return request_following(std::move(method), std::move(url), std::move(body), std::move(options), nullptr);
+}
+
+Client::Client(ClientOptions options) : pool_(std::make_shared<detail::Pool>(std::move(options))) {}
+
+Task<Response> Client::fetch(std::string method, std::string url, std::string body) const {
+    return request_following(std::move(method), std::move(url), std::move(body), pool_->options, pool_);
 }
 
 } // namespace ieum::itda::http

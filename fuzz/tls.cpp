@@ -24,7 +24,7 @@ itda::Task<> serve(itda::TcpStream tcp, itda::TlsContext &context, const http::H
         stream.offer_http2();
         co_await stream.handshake(itda::Clock::now() + std::chrono::milliseconds(100));
         if (checked && stream.client_name() != expected) std::abort(); // the CN of the certificate the client proved it has
-        if (stream.negotiated_http2()) co_await http::detail::h2_session(stream, handler, limits, 100'000, {});
+        if (stream.negotiated_http2()) co_await http::detail::h2_session(stream, handler, limits, http::Limits{.max_streamed_body = 100'000}, {});
         else co_await http::detail::exchange(stream, handler, limits, {.max_streamed_body = 100'000});
     } catch (const std::system_error &) {}
 }

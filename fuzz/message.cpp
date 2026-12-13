@@ -33,9 +33,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     try {
         const detail::Url target = detail::parse_url(url);
         detail::check_request(method, options);
-        const std::string request = detail::build_request(method, target, "", options);
-        check_head(request, 5 + (method == "POST" || method == "PUT" || method == "PATCH")); // request line, Host, ours, Connection, blank
-        if (std::count(request.begin(), request.begin() + static_cast<std::ptrdiff_t>(request.find('\r')), ' ') != 2) std::abort();
+        for (const bool keep_alive : {false, true}) {
+            const std::string request = detail::build_request(method, target, "", options, keep_alive);
+            // request line, Host, ours, blank, then Connection: close without keep-alive and Content-Length for a method with a body
+            check_head(request, 4 + !keep_alive + (method == "POST" || method == "PUT" || method == "PATCH"));
+            if (std::count(request.begin(), request.begin() + static_cast<std::ptrdiff_t>(request.find('\r')), ' ') != 2) std::abort();
+        }
     } catch (const std::invalid_argument &) {}
     return 0;
 }

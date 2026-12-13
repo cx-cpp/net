@@ -181,7 +181,8 @@ router.post("/upload", upload);
 
 - 본문은 최대 `Limits::max_streamed_body`(기본 100 MiB)입니다. 넘으면 413을 보냅니다. `Content-Length`가 이미 넘으면 핸들러를 호출하지 않습니다.
 - `Timeouts::body`(30초)는 `next()` 한 번마다 적용합니다.
-- `Timeouts::handler`는 적용하지 않습니다. 업로드가 끝난 뒤에 핸들러가 오래 멈춰도 제한이 없고, 조금씩 보내는 클라이언트는 연결을 오래 차지할 수 있습니다.
+- 최소 전송 속도는 `Limits::min_body_rate`(기본 초당 1 KiB)입니다. `next()`가 데이터를 기다린 시간만 셉니다. 클라이언트는 `Timeouts::body_rate_window`(10초)만큼 기다리게 할 수 있고, 보낸 바이트만큼 그 여유를 되돌려 받습니다. 여유를 다 쓰면 `Timeouts::body`와 같이 처리합니다. 핸들러가 읽지 않고 처리하는 시간은 세지 않습니다. 0을 지정하면 속도를 검사하지 않습니다.
+- `Timeouts::handler`는 적용하지 않습니다. 업로드가 끝난 뒤에 핸들러가 오래 멈춰도 제한이 없습니다.
 
 ### 본문을 끝까지 받지 못한 경우
 
@@ -189,7 +190,7 @@ router.post("/upload", upload);
 
 | 상황 | 예외 | 응답 |
 |---|---|---|
-| 클라이언트가 연결을 끊음, 시간 초과 | `std::system_error` | 없이 연결을 닫음 |
+| 클라이언트가 연결을 끊음, 시간 초과, 최소 속도 미달 | `std::system_error` | 없이 연결을 닫음 |
 | 본문 크기 초과 | `http::Error` (413) | 413 |
 | 잘못된 chunk | `http::Error` (400, 431) | 해당 상태 |
 
@@ -211,6 +212,21 @@ router.files("/static", "public");   // GET /static/app.css -> public/app.css
 - 폴더 밖을 가리키는 경로(`..`, 심볼릭 링크 포함)는 404입니다.
 - 폴더가 없으면 등록할 때 `std::invalid_argument`를 던집니다.
 - `Response::file`은 경로를 검사하지 않습니다. 요청에서 받은 값을 전달하면 안 됩니다.
+
+### 캐시 검증과 부분 요청
+
+`router.files`는 파일의 크기와 수정 시각으로 `ETag`를 만들고 `Last-Modified`, `Accept-Ranges`와 함께 보냅니다. 핸들러에서 `Response::file`로 보내는 응답에는 적용하지 않습니다.
+
+| 요청 | 응답 |
+|---|---|
+| `If-None-Match`에 현재 `ETag`나 `*` | 304, 본문 없음 |
+| `If-Modified-Since`가 수정 시각 이후 (`If-None-Match`가 없을 때) | 304, 본문 없음 |
+| `Range: bytes=0-99`, `bytes=100-`, `bytes=-100` | 206과 `Content-Range` |
+| 파일 크기를 벗어난 범위 | 416 |
+| 범위 여러 개, 잘못된 형식 | 200, 전체 파일 |
+
+- `Range`는 `GET`에만 적용합니다. `If-Range`가 현재 `ETag`나 `Last-Modified`와 다르면 전체를 보냅니다.
+- `Cache-Control`은 보내지 않습니다.
 
 예제: [http_files.cpp](../../examples/http_files.cpp)
 
@@ -269,6 +285,7 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 | `idle` | 60초 | 다음 요청의 첫 바이트 대기 |
 | `header` | 10초 | 헤더 전체 |
 | `body` | 30초 | 본문 전체. [스트리밍 요청 본문](#스트리밍-요청-본문)은 `next()`마다 |
+| `body_rate_window` | 10초 | `http::Body`만. 최소 속도보다 느린 본문이 기다리게 할 수 있는 시간 |
 | `write` | 30초 | 응답 전체. 스트리밍은 조각마다 |
 | `handshake` | 10초 | TLS 핸드셰이크 |
 | `ping` | 30초 | [WebSocket](10-websocket.md#제한과-시간) 연결 확인 |
@@ -287,10 +304,32 @@ http::run({.port = 8080, .timeouts = {.handler = 10s}}, router);
 itda: handler timed out: GET /report
 ```
 
-- 핸들러는 중단하지 않습니다. 끝까지 실행하며 반환값과 예외는 버립니다.
-- 끝날 때까지 그 연결은 `max_connections`에 포함됩니다. 끝나지 않는 핸들러는 메모리와 연결 자리를 계속 차지합니다.
+- 503을 보낸 뒤 핸들러를 [취소](#작업-취소)합니다. 반환값과 예외는 버립니다.
+- 끝날 때까지 그 연결은 `max_connections`에 포함됩니다.
 - `co_await`에서 멈춘 핸들러에만 적용합니다. 일반 함수와, `co_await` 없이 계산하거나 블로킹하는 구간은 중간에 끊지 못합니다.
 - 스트리밍 응답은 핸들러가 `Response`를 반환할 때까지만 제한합니다.
+
+### 작업 취소
+
+핸들러가 시간 제한을 넘기거나, HTTP/2 클라이언트가 요청을 취소하거나 연결을 닫으면 핸들러를 취소합니다. 핸들러가 기다리던 itda 작업은 `itda::Cancelled`를 던지고, 그 뒤의 대기도 모두 같은 예외를 던집니다.
+
+```cpp
+itda::Async<Response> report(Request) {
+    try {
+        co_await itda::sleep_for(std::chrono::seconds(60));
+    } catch (const itda::Cancelled &) {
+        // 정리할 것이 있으면 여기서 합니다
+        throw;
+    }
+    co_return Response::text("done");
+}
+```
+
+- 취소되는 대기: `sleep_for`, 소켓 읽기와 쓰기, `connect`, `http::get` 같은 클라이언트 호출, `readable`, `writable`. 핸들러가 `co_await`하는 `Async` 함수 안의 대기도 포함합니다.
+- `offload`는 스레드의 작업을 멈추지 못합니다. 작업이 끝난 뒤에 예외를 던집니다.
+- 취소 중에도 끝내야 하는 작업은 `itda::EventLoop::current().spawn(...)`으로 따로 띄우세요. 띄운 작업은 취소하지 않습니다.
+- HTTP/1.1에서 클라이언트가 먼저 연결을 끊은 것은 핸들러가 반환할 때까지 알지 못합니다. 이 경우는 시간 제한으로 취소합니다.
+- WebSocket 핸들러는 취소하지 않습니다.
 
 ## Limits
 
@@ -299,6 +338,7 @@ itda: handler timed out: GET /report
 | `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. `threads`가 2 이상이면 스레드 수로 나눠 스레드마다 적용합니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
+| `min_body_rate` | 1024 | `http::Body`로 받는 본문의 최소 속도(초당 바이트). 0은 검사하지 않음 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
 | `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
 | `http2` | `true` | [HTTP/2](11-http2.md) 사용 |
@@ -357,8 +397,8 @@ int main() {
 
 ## 제한 사항
 
-- [핸들러 실행 시간 제한](#핸들러-실행-시간-제한)은 핸들러를 중단하지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 실행하세요.
+- [핸들러 실행 시간 제한](#핸들러-실행-시간-제한)은 `co_await` 없이 계산하거나 블로킹하는 핸들러를 멈추지 못합니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 실행하세요.
 - 응답을 보내는 동안에는 요청 본문을 읽을 수 없습니다.
 - 파일 읽기는 이벤트 루프를 블로킹합니다. 평문 HTTP/1.1에서 64KB 이상 파일은 `sendfile`로 보내 읽기 복사는 없지만, 디스크를 기다리는 시간은 루프에서 발생합니다.
-- 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다.
+- 파일 서빙은 범위를 하나만 처리하며 `Cache-Control`을 설정하지 않습니다.
 - `http::run`으로 HTTPS를 실행하려면 인증서와 키를 지정하고 TLS 모듈을 포함하세요. 루프를 직접 다루려면 [`serve_tls`](07-tls.md)를 사용합니다.

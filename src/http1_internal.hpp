@@ -128,7 +128,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
         if (std::exchange(first, false) && sizes.http2 && buffer.starts_with("PRI * HTTP/2.0\r\n\r\n")) {
-            co_await h2_session(stream, handler, limits, sizes.max_streamed_body, std::move(buffer));
+            co_await h2_session(stream, handler, limits, sizes, std::move(buffer));
             co_return;
         }
         // The size of a Content-Length body is checked after routing, which decides the limit.
@@ -155,6 +155,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             buffer.erase(0, used); // no time limit, so no log line that needs the head
             used = 0;
             incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(sizes.max_streamed_body)});
+            incoming->pace = {sizes.min_body_rate, limits.body_rate_window, limits.body_rate_window};
             if (head.content_length > sizes.max_streamed_body) {
                 co_await send(stream, serialize({.status = 413}, false, false), limits.write);
                 co_await drain(stream, *incoming);

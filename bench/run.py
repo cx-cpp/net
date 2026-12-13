@@ -121,6 +121,45 @@ def table(runs, kind, conns, servers):
     return header + [row for _, row in sorted(rows, reverse=True)]
 
 
+def chart(title, panels, unit, digits=0):
+    """Horizontal bars in side-by-side panels on one scale; itda in blue, the others in gray. panels: [(heading, [(name, value)])]."""
+    label, bar, row, top, width = 100, 250, 26, 58, 420
+    high = max(v for _, rows in panels for _, v in rows)
+    height = top + row * max(len(rows) for _, rows in panels) + 10
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width * len(panels)}" height="{height}" viewBox="0 0 {width * len(panels)} {height}" font-family="sans-serif" font-size="12">',
+           f'<rect width="100%" height="100%" fill="#fcfcfb"/>', f'<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">{title} ({unit})</text>']
+    for i, (heading, rows) in enumerate(panels):
+        x = i * width + label
+        out.append(f'<text x="{x}" y="46" fill="#52514e">{heading}</text>')
+        out.append(f'<line x1="{x}" y1="{top - 4}" x2="{x}" y2="{height - 8}" stroke="#c3c2b7"/>')
+        for j, (name, value) in enumerate(rows):
+            y, length = top + j * row, max(bar * value / high, 1)
+            r = min(4, length)
+            out.append(f'<text x="{x - 6}" y="{y + 13}" text-anchor="end" fill="#0b0b0b">{name}</text>')
+            out.append(f'<path d="M{x} {y}h{length - r:.1f}q{r} 0 {r} {r}v{18 - 2 * r}q0 {r} {-r} {r}H{x}z" fill="{"#2a78d6" if name == "itda" else "#b4b2aa"}"><title>{name}: {value:,.{digits}f} {unit}</title></path>')
+            out.append(f'<text x="{x + length + 6:.1f}" y="{y + 13}" fill="#52514e">{value:,.{digits}f}</text>')
+    return "\n".join(out + ["</svg>", ""])
+
+
+def charts(data):
+    """{file name: SVG} of the medians in data."""
+    out = {}
+    for kind, title, servers in (("http", "HTTP/1.1", HTTP), ("echo", "TCP echo", ECHO)):
+        for key, metric, unit, scale, digits, best_first in (("rps", "처리량", "req/s", 1, 0, True), ("p99_us", "p99 지연", "ms", 0.001, 2, False)):
+            panels = []
+            for conns in data["config"]["connections"]:
+                rows = [(n, statistics.median(r[key] for r in data["runs"] if (r["kind"], r["connections"], r["server"]) == (kind, conns, n)) * scale) for n in servers]
+                panels.append((f"연결 {conns}개", sorted(rows, key=lambda row: row[1], reverse=best_first)))
+            out[f"{kind}-{key.split('_')[0]}.svg"] = chart(f"{title} {metric}", panels, unit, digits)
+    return out
+
+
+def write_report(out, data):
+    (out / "charts").mkdir(parents=True, exist_ok=True)
+    for name, svg in charts(data).items(): (out / "charts" / name).write_text(svg)
+    (out / "results.md").write_text(report(data))
+
+
 def report(data):
     c = data["config"]
     lines = ["# 벤치마크 결과", "", f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/run.py`가 생성합니다.", "",
@@ -145,6 +184,7 @@ def report(data):
     for kind, title, servers in (("http", "HTTP/1.1", HTTP), ("echo", "TCP echo", ECHO)):
         for conns in c["connections"]:
             lines += ["", f"## {title}, 연결 {conns}개", ""] + table(data["runs"], kind, conns, servers)
+        lines += ["", f"![{title} 처리량](charts/{kind}-rps.svg)", "", f"![{title} p99 지연](charts/{kind}-p99.svg)"]
     lines += ["", "## HTTP 응답 크기", "", "| 서버 | 응답 전체 바이트 | 헤더 |", "|---|---|---|"]
     for name, text in data["responses"].items():
         headers = [line.split(":")[0] for line in text.split(CRLF + CRLF)[0].split(CRLF)[1:]]
@@ -174,7 +214,7 @@ def main():
     parser.add_argument("--report", type=Path, help="only regenerate results.md from a raw JSON")
     args = parser.parse_args()
     if args.report:
-        (args.out / "results.md").write_text(report(json.loads(args.report.read_text())))
+        write_report(args.out, json.loads(args.report.read_text()))
         return
     out = args.build_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -203,7 +243,7 @@ def main():
                     data["runs"].append({"kind": kind, "server": name, "connections": conns, "repeat": repeat, **result})
                     (args.out / raw).write_text(json.dumps(data, ensure_ascii=False, indent=1))
                     print(f"run {repeat + 1} {kind} c={conns} {name}: {result['rps']:,.0f} req/s, errors {result['errors']}", flush=True)
-    (args.out / "results.md").write_text(report(data))
+    write_report(args.out, data)
     print("wrote", args.out / "results.md")
 
 

@@ -86,7 +86,7 @@ Task<Response> Router::operator()(Request &&request) const {
     const std::string_view path = request.path_view();
     if (allowed.empty() && (request.method == "GET" || request.method == "HEAD"))
         for (const auto &mount : mounts_)
-            if (path.starts_with(mount.prefix)) return Task<Response>::ready(detail::file_under(mount.root, path.substr(mount.prefix.size())));
+            if (path.starts_with(mount.prefix)) return Task<Response>::ready(detail::file_under(mount.root, path.substr(mount.prefix.size()), request));
     if (!allowed.empty()) return Task<Response>::ready(Response{.status = 405, .headers = {{"Allow", std::move(allowed)}}, .body = "method not allowed\n"});
     return Task<Response>::ready(Response{.status = 404, .body = "not found\n"});
 }

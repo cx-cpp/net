@@ -49,8 +49,13 @@ void TcpStream::send_now(std::span<const std::byte> data) noexcept { if (fd_ >= 
 
 void TcpStream::close() noexcept {
     if (fd_ < 0) return;
-    loop_->forget(fd_);
+    if (loop_) loop_->forget(fd_);
     ::close(std::exchange(fd_, -1));
+}
+
+void TcpStream::park() noexcept {
+    if (loop_ && fd_ >= 0) loop_->forget(fd_);
+    loop_ = nullptr;
 }
 
 // Tries each address of the name in turn, IPv6 and IPv4, until one connects.

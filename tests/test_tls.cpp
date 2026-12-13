@@ -85,7 +85,10 @@ Task<http::Response> upload(http::Request, http::Body body) {
 }
 
 Task<http::Response> handle(const http::Request &r) {
-    if (r.target == "/slow") { co_await sleep_for(400ms); late_finished += r.header("host") == "x"; }
+    if (r.target == "/slow") {
+        try { co_await sleep_for(400ms); }
+        catch (const ieum::itda::Cancelled &) { late_finished += r.header("host") == "x"; throw; } // the request is still there
+    }
     co_return http::Response{.body = r.method + " " + r.target + " " + std::to_string(r.body.size())};
 }
 
@@ -119,6 +122,9 @@ Task<> https_checks(EventLoop &loop, std::uint16_t tls_port, std::uint16_t plain
     CHECK(posted.body == "POST /p 5");
     const auto head = co_await http::fetch("HEAD", base + "/h", "", trusted);
     CHECK(head.status == 200 && head.body.empty());
+    const http::Client client(trusted); // the second request goes over the kept TLS connection
+    CHECK((co_await client.get(base + "/1")).body == "GET /1 0");
+    CHECK((co_await client.post(base + "/2", "abc")).body == "POST /2 3");
     CHECK(co_await fails_with(http::get(base + "/"), "verification failed")); // the self-signed certificate is not in the system store
     CHECK(co_await fails_with(http::get("https://127.0.0.1:" + std::to_string(tls_port) + "/", trusted), "verification failed")); // the certificate names localhost, not the address
     CHECK(co_await fails_with(http::get(base + "/", missing_ca), "trusted certificates"));
@@ -455,7 +461,7 @@ int main() {
     with_server(context, {.handler = 100ms}, [](std::uint16_t port) {
         const auto late = https(port, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n");
         CHECK(late.starts_with("HTTP/1.1 503") && late.ends_with("{\"error\":\"handler timed out\"}"));
-        std::this_thread::sleep_for(500ms); // the handler still runs to its end
+        std::this_thread::sleep_for(50ms); // the handler's wait was cancelled after the 503
     });
     CHECK(late_finished == 1);
     with_server(context, {.handshake = 200ms}, [](std::uint16_t port) {

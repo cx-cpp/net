@@ -58,6 +58,8 @@ public:
     std::string client_name() const;          // server side, after the handshake: CN of the verified client certificate, else empty
     void shutdown_send() noexcept;            // close_notify and no more writing; reading still works
     void hold(bool more) noexcept { hold_ = more; } // as TcpStream::hold
+    void park() noexcept { tcp_.park(); }                          // as TcpStream::park
+    void resume(EventLoop &loop) noexcept { tcp_.resume(loop); }
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
 
 private:

@@ -44,7 +44,44 @@ itda::Async<> job() {
 | `ca_file` | 빈 문자열 | 신뢰할 인증서 PEM 파일. 비어 있으면 시스템 저장소 |
 | `certificate`, `private_key` | 빈 문자열 | 클라이언트 인증서와 키 PEM 파일. [mTLS](07-tls.md#클라이언트-인증서-mtls)를 요구하는 서버에 사용 |
 
+`max_redirects`(기본 0)는 [리다이렉트](#리다이렉트)에서 설명합니다.
+
 `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`은 클라이언트가 설정하므로 지정할 수 없습니다.
+
+## 연결 재사용: `http::Client`
+
+`get`, `post`, `fetch`는 요청마다 새로 접속합니다. 같은 서버에 여러 번 요청하려면 `http::Client`를 사용하세요.
+
+```cpp
+itda::Async<> job() {
+    itda::http::Client client({.timeout = std::chrono::seconds(5)});
+    auto first = co_await client.get("https://example.com/a");
+    auto second = co_await client.get("https://example.com/b");   // 같은 연결을 씁니다
+}
+```
+
+- 옵션은 생성할 때 지정하며 모든 요청에 적용합니다.
+- 서버마다 유휴 연결을 8개까지, 30초 동안 보관합니다.
+- 복사본은 같은 보관 목록을 씁니다. 루프를 실행하는 어느 스레드에서든 사용할 수 있고, 보관한 연결은 루프가 끝난 뒤에도 유지됩니다.
+- 서버가 닫은 연결은 사용하기 전에 확인해 버립니다. 사용하는 순간에 닫힌 경우 `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`, `TRACE`는 새 연결로 다시 보내고, `POST`와 `PATCH`는 예외를 던집니다.
+
+## 리다이렉트
+
+`ClientOptions::max_redirects`를 지정하면 301, 302, 303, 307, 308 응답의 `Location`을 따라갑니다. 기본값 0은 첫 응답을 그대로 반환합니다.
+
+```cpp
+auto response = co_await itda::http::get("http://example.com/", {.max_redirects = 5});
+```
+
+| 상황 | 동작 |
+|---|---|
+| 303, 또는 301·302에 대한 `POST` | 본문 없는 `GET`으로 바꿉니다. |
+| 307, 308 | 메서드와 본문을 유지합니다. |
+| 스킴, 호스트, 포트가 달라짐 | `Authorization`, `Cookie`, `Proxy-Authorization` 헤더와 클라이언트 인증서를 뺍니다. |
+| `https`에서 `http`로, 또는 다른 스킴으로 | 따라가지 않고 그 응답을 반환합니다. |
+| 횟수 초과 | 마지막 3xx 응답을 반환합니다. |
+
+`timeout`은 따라가는 요청 전체에 적용합니다.
 
 ## 응답 처리
 
@@ -85,8 +122,8 @@ try {
 
 ## 제한 사항
 
-- 요청마다 새로 접속합니다. 연결 재사용을 지원하지 않습니다.
-- 리다이렉트를 따라가지 않습니다. `Location` 헤더를 직접 읽습니다.
+- 파이프라이닝과 HTTP/2를 지원하지 않습니다.
+- 상대 `Location`의 `.`과 `..`은 정리하지 않고 그대로 보냅니다.
 - IPv6 주소는 `http://[::1]:8080/`처럼 대괄호로 씁니다.
 - 이름 조회는 이벤트 루프를 블로킹합니다.
 - TLS 세션 재개를 지원하지 않습니다.

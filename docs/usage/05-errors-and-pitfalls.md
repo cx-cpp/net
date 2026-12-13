@@ -15,6 +15,7 @@
 | `read_some`, `write_all` | 마감 지남, 연결 재설정, 상대가 끊음 | `std::system_error` |
 | `read_some`, `write_all`, `readable`, `writable` | 같은 fd의 같은 방향을 동시에 대기 | `std::logic_error` |
 | `sleep_for`, `EventLoop::current()` | 실행 중인 루프가 없음 | `std::logic_error` |
+| 핸들러 안의 대기 | [취소](04-http-server.md#작업-취소)됨 | `itda::Cancelled` |
 | `Json::parse` | JSON이 아님, 중첩이 200단계 초과 | `std::invalid_argument` |
 | `request.json()`, `param_int`, `query_int` | 해석 실패 | `http::BadRequest` (`std::invalid_argument`의 하위 타입) |
 | `Json::operator[]` 쓰기 | 객체나 배열이 아닌 값 | `std::logic_error` |

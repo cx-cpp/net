@@ -16,6 +16,8 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
+#include <future>
+#include <tuple>
 #include <unistd.h>
 
 namespace itda = ieum::itda;
@@ -283,8 +285,18 @@ struct CapturedStderr {
 };
 
 // Takes the request by reference, so it must stay valid after the time limit.
+int g_cancelled = 0;
+
 Task<http::Response> slow_handle(const http::Request &r, int &finished) {
-    if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
+    try {
+        // A wait for another thread cannot be interrupted, so this one keeps its connection slot until the thread is done.
+        if (r.path_view() == "/slow-stubborn")
+            co_await ieum::itda::suspend_until([](std::function<void()> done) { std::thread([done] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); done(); }).detach(); });
+        else if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
+    } catch (const ieum::itda::Cancelled &) {
+        ++g_cancelled;
+        throw;
+    }
     if (r.path_view() == "/quick") co_await sleep_for(std::chrono::milliseconds(10));
     CHECK(r.header("host") == "x");
     if (r.path_view() == "/slow-throw") throw std::runtime_error("too late to matter");
@@ -324,7 +336,7 @@ void test_handler_time_limit() {
             CHECK(!"the slot was never freed");
         };
         const auto start = Clock::now();
-        const auto late = send_and_drain(open_to(port), request_for("/slow?q=1"));
+        const auto late = send_and_drain(open_to(port), request_for("/slow-stubborn?q=1"));
         CHECK(late.starts_with("HTTP/1.1 503") && late.find("Connection: close") != std::string::npos);
         CHECK(late.ends_with("\r\n\r\n{\"error\":\"handler timed out\"}") && Clock::now() - start < 350ms);
         const auto busy = send_and_drain(open_to(port), "");
@@ -353,10 +365,57 @@ void test_handler_time_limit() {
     loop.run();
     client.join();
     const auto log = captured.take();
-    CHECK(log.find("itda: handler timed out: GET /slow\n") != std::string::npos);
+    CHECK(log.find("itda: handler timed out: GET /slow-stubborn\n") != std::string::npos);
     CHECK(log.find("itda: handler timed out: POST /slow-chunked\n") != std::string::npos);
     CHECK(count(log, "handler timed out") == 4);
-    CHECK(finished >= 8); // every late handler but the throwing one ran to its end
+    CHECK(finished >= 5 && g_cancelled == 4); // the quick ones finished, every late one was cancelled
+}
+
+// A handler over its limit is cancelled: what it waits on throws, through the tasks it awaits, while a task it spawned goes on.
+struct Seen { int cancelled = 0, after = 0, spawned = 0; };
+
+Task<> detached_work(ieum::itda::State<Seen> seen) {
+    co_await sleep_for(std::chrono::milliseconds(150));
+    ++seen->spawned;
+}
+
+Task<> nested_wait(int fd) { co_await EventLoop::current().readable(fd); }
+
+Task<http::Response> cancel_me(http::Request request, ieum::itda::State<Seen> seen, int fd) {
+    EventLoop::current().spawn(detached_work(seen));
+    const std::string kind = request.query("kind", "");
+    try {
+        if (kind == "sleep") co_await sleep_for(std::chrono::seconds(30));
+        if (kind == "read") co_await nested_wait(fd);
+        if (kind == "fetch") co_await http::get(request.query("url", ""));
+        if (kind == "spin") while (true) co_await sleep_for(std::chrono::milliseconds(1));
+    } catch (const ieum::itda::Cancelled &) { ++seen->cancelled; }
+    try { co_await sleep_for(std::chrono::milliseconds(1)); } catch (const ieum::itda::Cancelled &) { ++seen->after; } // every later wait throws too
+    co_return http::Response::text("late");
+}
+
+void test_cancellation() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Seen> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0), silent(loop, "127.0.0.1", 0);
+    int quiet[2];
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, quiet) == 0);
+    http::Router router;
+    router.get("/", cancel_me, seen, quiet[0]);
+    loop.spawn(http::serve(loop, listener, router, {.handler = 50ms}));
+    CapturedStderr captured;
+    std::thread client([&, port = listener.port(), other = silent.port()] {
+        for (const std::string &kind : {std::string("sleep"), std::string("read"), "fetch&url=http://127.0.0.1:" + std::to_string(other) + "/", std::string("spin")})
+            CHECK(send_and_drain(open_to(port), request_for("/?kind=" + kind)).starts_with("HTTP/1.1 503"));
+        std::this_thread::sleep_for(300ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    ::close(quiet[0]);
+    ::close(quiet[1]);
+    CHECK(seen->cancelled == 4 && seen->after == 4 && seen->spawned == 4);
 }
 
 // Zero means no limit, and a handler that blocks without suspending is not covered.
@@ -604,6 +663,39 @@ void test_streaming_and_files() {
         const auto index = ask("GET /static/sub HTTP/1.1");
         CHECK(index.find("text/html") != std::string::npos && index.ends_with("<p>sub</p>"));
         CHECK(ask("GET /static/empty.txt HTTP/1.1").find("Content-Length: 0\r\n") != std::string::npos);
+
+        // Range and the validators.
+        const auto field = [](const std::string &reply, const std::string &name) {
+            const auto at = reply.find("\r\n" + name + ": ");
+            return at == std::string::npos ? std::string() : reply.substr(at + name.size() + 4, reply.find("\r\n", at + 2) - at - name.size() - 4);
+        };
+        const auto body = [](const std::string &reply) { return reply.substr(reply.find("\r\n\r\n") + 4); };
+        const std::string tag = field(file, "ETag"), when = field(file, "Last-Modified");
+        CHECK(!tag.empty() && when.ends_with(" GMT") && field(file, "Accept-Ranges") == "bytes");
+        for (const auto &header : {"If-None-Match: " + tag, "If-None-Match: \"no\", W/" + tag, std::string("If-None-Match: *"), "If-Modified-Since: " + when}) {
+            const auto reply = ask("GET /static/big.bin HTTP/1.1\r\n" + header);
+            CHECK(reply.starts_with("HTTP/1.1 304") && body(reply).empty() && reply.find("Content-Length") == std::string::npos && field(reply, "ETag") == tag);
+        }
+        for (const auto &header : {std::string("If-None-Match: \"no\""), std::string("If-Modified-Since: Sun, 06 Nov 1994 08:49:37 GMT"), std::string("If-Modified-Since: junk")})
+            CHECK(ask("GET /static/big.bin HTTP/1.1\r\n" + header).starts_with("HTTP/1.1 200"));
+        const auto part = [&](const std::string &range) { return ask("GET /static/huge.bin HTTP/1.1\r\nRange: " + range); };
+        const std::size_t n = huge.size();
+        const std::string total = std::to_string(n);
+        for (const auto &[range, first, size] : {std::tuple<std::string, std::size_t, std::size_t>{"bytes=0-9", 0, 10}, {"bytes=5-5", 5, 1}, {"bytes=100-300000", 100, 299901},
+                                                 {"bytes=-7", n - 7, 7}, {"bytes=" + std::to_string(n - 3) + "-", n - 3, 3}, {"bytes=8000000-99999999", 8000000, n - 8000000}}) {
+            const auto reply = part(range);
+            CHECK(reply.starts_with("HTTP/1.1 206") && body(reply) == huge.substr(first, size));
+            CHECK(field(reply, "Content-Range") == "bytes " + std::to_string(first) + "-" + std::to_string(first + size - 1) + "/" + total);
+        }
+        for (const auto &range : {"bytes=" + total + "-", std::string("bytes=-0")}) {
+            const auto reply = part(range);
+            CHECK(reply.starts_with("HTTP/1.1 416") && field(reply, "Content-Range") == "bytes */" + total);
+        }
+        for (const char *range : {"bytes=0-1,3-4", "bytes=9-1", "bytes=a-", "bytes=", "bytes=-", "items=0-1", "bytes=99999999999999999999999-"})
+            CHECK(part(range).starts_with("HTTP/1.1 200"));
+        CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: " + tag).starts_with("HTTP/1.1 206"));
+        CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: \"old\"").starts_with("HTTP/1.1 200"));
+        CHECK(ask("HEAD /static/big.bin HTTP/1.1\r\nRange: bytes=0-1").starts_with("HTTP/1.1 200"));
         for (const char *path : {"/static/none", "/static/../secret.txt", "/static/%2e%2e/secret.txt", "/static/..%2fsecret.txt",
                                  "/static/link.txt", "/static//etc/passwd", "/static/%2fetc%2fpasswd", "/static/sub%00", "/static"}) {
             const auto reply = ask("GET " + std::string(path) + " HTTP/1.1");
@@ -836,6 +928,91 @@ Task<> client_checks(EventLoop &loop, std::string base, std::vector<std::string>
     CHECK(co_await throws<std::invalid_argument>(http::get(base, injected)));
     CHECK(co_await throws<std::invalid_argument>(http::fetch("GE T", base)));
     loop.stop();
+}
+
+// Answers every request on each connection with its number; close_after > 0 closes a connection after that many, without saying so.
+Task<> numbered(EventLoop &loop, TcpListener &listener, int close_after) {
+    const auto session = [](TcpStream stream, int number, int close_after) -> Task<> {
+        std::array<std::byte, 4096> buffer;
+        const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n" + std::to_string(number);
+        try {
+            for (int i = 0; close_after == 0 || i < close_after; ++i) {
+                if (co_await stream.read_some(buffer) == 0) co_return;
+                co_await stream.write_all(std::as_bytes(std::span(reply)));
+            }
+        } catch (const std::system_error &) {}
+    };
+    for (int number = 1;; ++number) loop.spawn(session(co_await listener.accept(), number, close_after));
+}
+
+std::string fetched(const http::Client &client, const std::string &url, const std::string &method = "GET") {
+    return block_on([](http::Client client, std::string method, std::string url) -> Task<std::string> {
+        const auto response = co_await client.fetch(method, url);
+        co_return response.body;
+    }(client, method, url));
+}
+
+// Each call below runs on a loop of its own, so a kept connection outlives the loop it was made on.
+void test_client_reuse() {
+    std::promise<std::pair<std::uint16_t, std::uint16_t>> ports;
+    EventLoop loop;
+    std::thread server([&] {
+        TcpListener keeps(loop, "127.0.0.1", 0), drops(loop, "127.0.0.1", 0);
+        loop.spawn(numbered(loop, keeps, 0));
+        loop.spawn(numbered(loop, drops, 1));
+        ports.set_value({keeps.port(), drops.port()});
+        loop.run();
+    });
+    const auto [keeps, drops] = ports.get_future().get();
+    const std::string kept = "http://127.0.0.1:" + std::to_string(keeps) + "/", dropped = "http://127.0.0.1:" + std::to_string(drops) + "/";
+    {
+        const http::Client client;
+        CHECK(fetched(client, kept) == "1" && fetched(client, kept) == "1" && fetched(client, kept, "POST") == "1");
+        CHECK(block_on(http::get(kept)).body == "2"); // the one-call functions keep nothing
+        CHECK(fetched(client, dropped) == "1");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(fetched(client, dropped) == "2"); // the closed connection is noticed and replaced
+        CHECK(fetched(client, kept) == "1");
+    }
+    loop.remote().call([&] { loop.stop(); });
+    server.join();
+}
+
+http::Response redirect_to(http::Request request) {
+    return http::Response::redirect(request.query("to"), static_cast<int>(request.query_int("status", 302)));
+}
+
+http::Response seen(http::Request request) {
+    return http::Response::text(request.method + " " + request.target + " [" + request.body + "] " + request.header("authorization", "-") + " " + request.header("content-type", "-"));
+}
+
+Task<> redirect_checks(EventLoop &loop, std::string base, std::string other) {
+    http::ClientOptions options;
+    options.headers = {{"Authorization", "secret"}, {"Content-Type", "text/plain"}};
+    CHECK((co_await http::post(base + "/go?to=/seen", "data", options)).status == 302); // not followed unless asked
+    options.max_redirects = 3;
+    const http::Client client(options);
+    const auto ask = [&](std::string method, std::string url) -> Task<std::string> { co_return (co_await client.fetch(method, url, "data")).body; };
+    for (const char *status : {"301", "302", "303"}) CHECK(co_await ask("POST", base + "/go?to=/seen&status=" + status) == "GET /seen [] secret -");
+    for (const char *status : {"307", "308"}) CHECK(co_await ask("POST", base + "/go?to=/seen&status=" + status) == "POST /seen [data] secret text/plain");
+    CHECK(co_await ask("PUT", base + "/go?to=seen%3Fa%3D1") == "PUT /seen?a=1 [data] secret text/plain"); // relative
+    CHECK(co_await ask("GET", base + "/go?to=" + other + "/seen") == "GET /seen [data] - text/plain"); // another port
+    CHECK((co_await client.get(base + "/loop")).status == 302);                                         // gives up and returns it
+    CHECK((co_await client.get(base + "/go?to=ftp://x/")).status == 302);
+    loop.stop();
+}
+
+void test_client_redirects() {
+    EventLoop loop;
+    TcpListener first(loop, "127.0.0.1", 0), second(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/go", redirect_to).post("/go", redirect_to).put("/go", redirect_to).get("/seen", seen).post("/seen", seen).put("/seen", seen)
+          .get("/loop", [](http::Request) { return http::Response::redirect("/loop"); });
+    loop.spawn(http::serve(loop, first, router));
+    loop.spawn(http::serve(loop, second, router));
+    const auto url = [](const TcpListener &l) { return "http://127.0.0.1:" + std::to_string(l.port()); };
+    loop.spawn(redirect_checks(loop, url(first), url(second)));
+    loop.run();
 }
 
 void test_threads() {
@@ -1083,6 +1260,37 @@ void test_streaming_body_timeouts() {
     CHECK(seen->completed == 0 && seen->failed == 1);
 }
 
+// A streamed body has to keep up Limits::min_body_rate, however short the wait for each piece is.
+void test_streaming_body_rate() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0), unlimited(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, upload_router(seen), {.body_rate_window = 300ms}, {.min_body_rate = 100}));
+    loop.spawn(http::serve(loop, unlimited, upload_router(seen), {.body_rate_window = 300ms}, {.min_body_rate = 0}));
+    std::thread client([&, port = listener.port(), free_port = unlimited.port()] {
+        const auto trickle = [](std::uint16_t to, std::size_t step, int steps) { // step bytes every 100 ms
+            const int fd = open_to(to);
+            const std::string head = post_head("/slowly", "Content-Length: " + std::to_string(step * static_cast<std::size_t>(steps)) + "\r\n");
+            ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
+            const std::string piece(step, 'x');
+            for (int i = 0; i < steps; ++i) {
+                std::this_thread::sleep_for(100ms);
+                ::send(fd, piece.data(), piece.size(), MSG_NOSIGNAL);
+            }
+            const auto out = read_response(fd);
+            ::close(fd);
+            return out;
+        };
+        CHECK(trickle(port, 1, 12).empty());                                  // 10 B/s
+        CHECK(trickle(port, 30, 10).ends_with("tag x " + std::string(300, 'x'))); // 300 B/s, for longer than the window
+        CHECK(trickle(free_port, 1, 8).ends_with("tag x xxxxxxxx"));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 // Misuse of Body from other tasks: refused with std::logic_error, never a touch of a connection that has moved on.
 struct Strays { int pieces = 0, refused = 0, failed = 0; };
 
@@ -1185,6 +1393,8 @@ int main() {
     test_threads();
     test_client();
     test_ipv6_client();
+    test_client_reuse();
+    test_client_redirects();
     test_parser_mutations();
     test_chunked_decoder();
     test_chunked_decoder_mutations();
@@ -1194,9 +1404,11 @@ int main() {
     test_streaming_and_files();
     test_streaming_body();
     test_streaming_body_timeouts();
+    test_streaming_body_rate();
     test_streaming_body_misuse();
     test_timeouts();
     test_handler_time_limit();
+    test_cancellation();
     test_handler_without_time_limit();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();

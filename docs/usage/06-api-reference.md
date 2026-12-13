@@ -10,6 +10,7 @@
 | `Async<T = void>` | `Task<T>`의 별칭 |
 | `co_await task` | 실행하고 결과를 반환합니다. 예외를 다시 던집니다. |
 | `Task<T>::ready(value)` | 이미 끝난 작업. 코루틴 프레임을 할당하지 않습니다. |
+| `Cancelled` | 취소된 핸들러의 대기가 던지는 예외. [작업 취소](04-http-server.md#작업-취소) |
 
 ## `<ieum/itda/state.hpp>`
 
@@ -63,6 +64,7 @@
 | `hold(bool)` | `true`면 곧 더 보낼 것이므로 덜 찬 패킷을 잠시 붙잡아 합칩니다. 응답을 여러 번에 나눠 쓸 때 사용합니다. |
 | `loop()`, `fd()` | 소속 루프, 소켓 번호. TLS처럼 직접 입출력하는 계층용 |
 | `close()` | 닫기 |
+| `park()`, `resume(loop)` | 유휴 연결을 루프에서 떼었다가 다시 붙입니다. 루프가 끝난 뒤에도 보관할 때 씁니다. |
 | `Async<TcpStream> connect(host, port, Deadline)` | 접속. `EventLoop &`를 첫 인자로 받는 형태도 있습니다. |
 
 ## `<ieum/itda/http.hpp>`
@@ -92,8 +94,8 @@
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
 | `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key` |
-| `Timeouts` | `idle`, `header`, `body`, `write`, `handshake`, `handler`, `ping` |
-| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `max_message_size`, `max_send_queue`, `http2` |
+| `Timeouts` | `idle`, `header`, `body`, `body_rate_window`, `write`, `handshake`, `handler`, `ping` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
@@ -103,7 +105,8 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `max_redirects` |
+| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
 
