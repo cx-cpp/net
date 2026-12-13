@@ -89,7 +89,7 @@ itda::Async<> echo(itda::EventLoop &loop) {
 | 함수 | 설명 |
 |---|---|
 | `co_await stream.read_some(버퍼, 마감)` | 읽은 바이트 수를 반환합니다. 버퍼를 채우지 않을 수 있습니다. 0은 상대가 전송을 끝냈다는 뜻입니다. |
-| `co_await stream.write_all(데이터, 마감)` | 전부 보낼 때까지 대기합니다. |
+| `co_await stream.write_all(데이터, 마감)` | 전부 보낼 때까지 대기합니다. 데이터는 `std::span<const std::byte>`나 문자열(`std::string`, `"hello\n"`)입니다. |
 | `stream.send_now(데이터)` | 한 번만 보내고 오류를 무시합니다. |
 | `stream.close()` | 소켓을 닫습니다. 소멸자도 닫습니다. |
 

@@ -60,6 +60,7 @@
 | `TcpStream` | 연결된 소켓. 이동만 가능 |
 | `Async<std::size_t> read_some(span<std::byte>, Deadline)` | 읽은 바이트 수. 0은 상대가 닫음 |
 | `Async<> write_all(span<const std::byte>, Deadline)` | 전부 전송 |
+| `Async<> write_all(std::string, Deadline)` | 문자열 전부 전송 |
 | `send_now(span<const std::byte>)` | 대기 없이 한 번 전송 |
 | `hold(bool)` | `true`면 곧 더 보낼 것이므로 덜 찬 패킷을 잠시 붙잡아 합칩니다. 응답을 여러 번에 나눠 쓸 때 사용합니다. |
 | `loop()`, `fd()` | 소속 루프, 소켓 번호. TLS처럼 직접 입출력하는 계층용 |
@@ -89,7 +90,7 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use`(경로를 정하는 형태 포함) |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `route`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use`(경로를 정하는 형태 포함) |
 | `Next`, `Middleware`, `cors(options)`, `CorsOptions` | [미들웨어](12-service.md#미들웨어) |
 | `Gate rate_limit(RateLimit)` | [요청 수 제한](12-service.md#요청-수-제한) |
 | `Sessions(SessionOptions)` | `start`, `get`, `set`, `end`, `size`. [세션](12-service.md#세션) |
