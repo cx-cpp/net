@@ -87,6 +87,7 @@ public:
     Task<> handshake(Deadline deadline = no_deadline); // throws std::system_error on failure or timeout
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
+    Task<> write_all(std::string text, Deadline deadline = no_deadline);
     int fd() const noexcept { return tcp_.fd(); }
     void offer_http2() noexcept;              // server side, before the handshake: accept "h2" by ALPN
     void offer_protocols() noexcept; // a client's ALPN: h2, then http/1.1

@@ -19,6 +19,7 @@ public:
     // Both throw std::system_error(std::errc::timed_out) when the deadline passes while waiting.
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
+    Task<> write_all(std::string text, Deadline deadline = no_deadline);
     void send_now(std::span<const std::byte> data) noexcept; // one non-blocking attempt, errors ignored
     void shutdown_send() noexcept; // no more writing; the peer reads the end, and reading still works
     void close() noexcept;

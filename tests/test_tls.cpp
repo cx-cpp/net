@@ -328,7 +328,7 @@ Task<bool> resumed_request(EventLoop &loop, std::uint16_t port, TlsContext &clie
     stream.reuse_session(key);
     co_await stream.handshake(Clock::now() + 5s);
     const std::string request = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
-    co_await stream.write_all(std::as_bytes(std::span(request)), Clock::now() + 5s);
+    co_await stream.write_all(request, Clock::now() + 5s);
     std::array<std::byte, 1024> buffer; // the ticket of TLS 1.3 arrives with the answer
     while (co_await stream.read_some(buffer, Clock::now() + 5s)) {}
     co_return stream.resumed();

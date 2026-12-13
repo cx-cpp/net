@@ -546,7 +546,7 @@ private:
 // Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each), and may
 // end in "*name", which takes the rest of the path, slashes included, unless it has a "." or ".." segment. Parameters are as sent
 // (not percent-decoded). Routes with "*" are tried after all others.
-// A path that matches only under another method gets 405 with Allow; no match gets 404. HEAD uses the GET route.
+// A path that matches only under another method gets 405 with Allow; no match gets 404. HEAD uses the GET route unless it has its own.
 // Handlers take the same shapes as for run(), and a Router can be passed to run() itself.
 // Extra arguments are handed to the handler after the request: router.get("/todos", list_todos, app) calls list_todos(request, app).
 class Router {
@@ -556,6 +556,8 @@ public:
     template <class F, class... Args> Router &put(std::string pattern, F handler, Args... args) { return add("PUT", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &patch(std::string pattern, F handler, Args... args) { return add("PATCH", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &del(std::string pattern, F handler, Args... args) { return add("DELETE", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    // Any method, as sent: route("OPTIONS", "/todos", handler). Throws std::invalid_argument unless it is an upper-case token.
+    template <class F, class... Args> Router &route(std::string method, std::string pattern, F handler, Args... args) { return add(std::move(method), std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     // Runs before every request of this router, in the order added, also for 404, files and WebSocket handshakes:
     //     Async<Response> log(Request request, Next next) { auto response = co_await next(std::move(request)); ...; co_return response; }
     // or, to let a request through or answer it instead:

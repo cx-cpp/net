@@ -564,6 +564,8 @@ Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline dea
     }
 }
 
+Task<> TlsStream::write_all(std::string text, Deadline deadline) { co_await write_all(std::as_bytes(std::span(text)), deadline); }
+
 Task<> TlsStream::write_all(std::span<const std::byte> data, Deadline deadline) {
     while (!data.empty()) {
         ERR_clear_error();

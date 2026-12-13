@@ -972,6 +972,35 @@ void test_path_middleware() {
     std::filesystem::remove_all(root);
 }
 
+void test_route_method() {
+    const auto name = [](const char *text) { return [text](http::Request) { return http::Response{.headers = {{"X-Route", text}}}; }; };
+    http::Router router;
+    router.get("/a", name("get")).route("OPTIONS", "/a", name("options")).route("PROPFIND", "/a", name("propfind"));
+    router.get("/h", name("get")).route("HEAD", "/h", name("head"));
+    router.get("/*rest", name("rest")).route("HEAD", "/*rest", name("rest-head"));
+    for (const char *bad : {"", "get", "Options", "GE T", "GET\r\n"}) {
+        bool refused = false;
+        try { router.route(bad, "/x", name("x")); } catch (const std::invalid_argument &) { refused = true; }
+        CHECK(refused);
+    }
+
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        const auto ask = [port](const std::string &line) { return send_and_drain(open_to(port), line + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); };
+        const auto answered = [&](const std::string &line, const std::string &route) { return ask(line).find("X-Route: " + route + "\r\n") != std::string::npos; };
+        CHECK(answered("GET /a", "get") && answered("HEAD /a", "get") && answered("OPTIONS /a", "options") && answered("PROPFIND /a", "propfind"));
+        CHECK(answered("GET /h", "get") && answered("HEAD /h", "head"));
+        CHECK(answered("GET /other", "rest") && answered("HEAD /other", "rest-head"));
+        const std::string refused = ask("DELETE /a");
+        CHECK(refused.starts_with("HTTP/1.1 405") && refused.find("Allow: GET, OPTIONS, PROPFIND, HEAD\r\n") != std::string::npos);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 void test_helpers() {
     CHECK(ieum::itda::attempt([] { return 5; }) == 5);
     CHECK(!ieum::itda::attempt([] { return std::stoi("x"); }));
@@ -1675,6 +1704,7 @@ int main() {
     test_router();
     test_form();
     test_path_middleware();
+    test_route_method();
     test_helpers();
     test_state();
     ieum::itda::block_on(check_bound_arguments());
