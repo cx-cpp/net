@@ -2,12 +2,16 @@
 #include "accept_internal.hpp"
 #include "client_internal.hpp"
 #include "http1_internal.hpp"
+#include <fstream>
+#include <mutex>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
 #include <new>
 #include <optional>
+#include <openssl/ocsp.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -72,6 +76,82 @@ int select_protocol(SSL *ssl, const unsigned char **out, unsigned char *out_leng
                 return SSL_TLSEXT_ERR_OK;
             }
     return SSL_TLSEXT_ERR_NOACK;
+}
+
+} // namespace
+
+namespace detail {
+// An OCSP response read from a file, again when the file changes.
+struct OcspStaple {
+    std::string path, response;
+    std::mutex mutex;
+    struct timespec modified{};
+    off_t size = -1;
+    Clock::time_point looked{};
+
+    // Takes the file if it holds an OCSP response; otherwise what was there stays.
+    bool load() {
+        struct stat info{};
+        if (::stat(path.c_str(), &info) != 0) return false;
+        if (info.st_size == size && info.st_mtim.tv_sec == modified.tv_sec && info.st_mtim.tv_nsec == modified.tv_nsec) return true;
+        std::ifstream file(path, std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(file), {});
+        const auto *at = reinterpret_cast<const unsigned char *>(bytes.data());
+        OCSP_RESPONSE *parsed = d2i_OCSP_RESPONSE(nullptr, &at, static_cast<long>(bytes.size()));
+        ERR_clear_error();
+        if (!parsed) return false;
+        OCSP_RESPONSE_free(parsed);
+        response = std::move(bytes), modified = info.st_mtim, size = info.st_size;
+        return true;
+    }
+};
+} // namespace detail
+
+namespace {
+
+// Puts the response into the handshake of a client that asked for one.
+int send_staple(SSL *ssl, void *argument) noexcept {
+    try {
+        auto &staple = *static_cast<detail::OcspStaple *>(argument);
+        const std::lock_guard lock(staple.mutex);
+        if (const auto now = Clock::now(); now - staple.looked >= std::chrono::seconds(1)) staple.looked = now, staple.load();
+        void *copy = OPENSSL_memdup(staple.response.data(), staple.response.size());
+        if (!copy) return SSL_TLSEXT_ERR_NOACK;
+        SSL_set_tlsext_status_ocsp_resp(ssl, static_cast<unsigned char *>(copy), static_cast<long>(staple.response.size())); // takes the copy
+        return SSL_TLSEXT_ERR_OK;
+    } catch (const std::exception &) { return SSL_TLSEXT_ERR_NOACK; }
+}
+
+enum class Ocsp { good, revoked, unknown }; // unknown: nothing that can be relied on
+
+// What the stapled response says about the server's certificate, checked against the chain that was just verified.
+Ocsp stapled_status(SSL *ssl) {
+    const unsigned char *data = nullptr;
+    const long length = SSL_get_tlsext_status_ocsp_resp(ssl, &data);
+    STACK_OF(X509) *chain = SSL_get0_verified_chain(ssl);
+    if (length <= 0 || !chain || sk_X509_num(chain) < 1) return Ocsp::unknown;
+    X509 *certificate = sk_X509_value(chain, 0), *issuer = sk_X509_value(chain, sk_X509_num(chain) > 1 ? 1 : 0);
+    const std::unique_ptr<OCSP_RESPONSE, decltype(&OCSP_RESPONSE_free)> response(d2i_OCSP_RESPONSE(nullptr, &data, length), &OCSP_RESPONSE_free);
+    if (!response || OCSP_response_status(response.get()) != OCSP_RESPONSE_STATUS_SUCCESSFUL) return Ocsp::unknown;
+    const std::unique_ptr<OCSP_BASICRESP, decltype(&OCSP_BASICRESP_free)> basic(OCSP_response_get1_basic(response.get()), &OCSP_BASICRESP_free);
+    // The signer has to be the issuer, or a responder the issuer has authorized.
+    if (!basic || OCSP_basic_verify(basic.get(), chain, SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), 0) <= 0) return Ocsp::unknown;
+    for (int i = 0; i < OCSP_resp_count(basic.get()); ++i) {
+        OCSP_SINGLERESP *single = OCSP_resp_get0(basic.get(), i);
+        auto *id = const_cast<OCSP_CERTID *>(OCSP_SINGLERESP_get0_id(single));
+        ASN1_OBJECT *hash = nullptr;
+        OCSP_id_get0_info(nullptr, &hash, nullptr, nullptr, id);
+        const EVP_MD *digest = EVP_get_digestbyobj(hash);
+        const std::unique_ptr<OCSP_CERTID, decltype(&OCSP_CERTID_free)> ours(digest ? OCSP_cert_to_id(digest, certificate, issuer) : nullptr, &OCSP_CERTID_free);
+        if (!ours || OCSP_id_cmp(ours.get(), id) != 0) continue;
+        int reason = 0;
+        ASN1_GENERALIZEDTIME *revoked = nullptr, *updated = nullptr, *next_update = nullptr;
+        const int status = OCSP_single_get0_status(single, &reason, &revoked, &updated, &next_update);
+        if (status == V_OCSP_CERTSTATUS_REVOKED) return Ocsp::revoked; // that does not expire
+        constexpr long skew = 300; // seconds two clocks may differ
+        return status == V_OCSP_CERTSTATUS_GOOD && OCSP_check_validity(updated, next_update, skew, -1) == 1 ? Ocsp::good : Ocsp::unknown;
+    }
+    return Ocsp::unknown;
 }
 
 // The settings that servers and clients share.
@@ -165,12 +245,27 @@ void TlsContext::add_revocation_list(const std::string &crl_file) {
     revocation_lists_.push_back(std::move(stored));
 }
 
+void TlsContext::staple(ssl_ctx_st *ctx, const std::string &response_file) {
+    auto entry = std::make_unique<detail::OcspStaple>();
+    entry->path = response_file;
+    entry->looked = Clock::now();
+    if (!entry->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+    SSL_CTX_set_tlsext_status_cb(ctx, send_staple);
+    SSL_CTX_set_tlsext_status_arg(ctx, entry.get());
+    staples_.push_back(std::move(entry));
+}
+
+void TlsContext::staple_ocsp(const std::string &response_file) {
+    if (client_side_) throw std::runtime_error("itda: staple_ocsp is for server contexts");
+    staple(ctx_, response_file);
+}
+
 TlsContext::~TlsContext() {
     for (const auto &[name, ctx] : names_) SSL_CTX_free(ctx);
     SSL_CTX_free(ctx_);
 }
 
-void TlsContext::add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem) {
+void TlsContext::add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem, const std::string &ocsp_response) {
     if (client_side_) throw std::runtime_error("itda: add_certificate is for server contexts");
     if (name.empty()) throw std::runtime_error("itda: add_certificate needs a server name");
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
@@ -182,6 +277,10 @@ void TlsContext::add_certificate(const std::string &name, const std::string &cer
     }
     for (const auto &list : revocation_lists_)
         if (!revoke_with(ctx, list)) { SSL_CTX_free(ctx); fail_with_queue("loading the revocation list"); }
+    if (!ocsp_response.empty()) {
+        try { staple(ctx, ocsp_response); }
+        catch (...) { SSL_CTX_free(ctx); throw; }
+    }
     for (auto &[existing, old] : names_)
         if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
     names_.emplace_back(std::move(stored), ctx);
@@ -218,6 +317,8 @@ TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)),
 
 TlsStream::TlsStream(TcpStream tcp, TlsContext &context, const std::string &server_name) : TlsStream(std::move(tcp), context) {
     SSL_set_connect_state(ssl_);
+    require_ocsp_ = context.require_ocsp_;
+    SSL_set_tlsext_status_type(ssl_, TLSEXT_STATUSTYPE_ocsp); // ask for a stapled response
     unsigned char address[16];
     const bool numeric = ::inet_pton(AF_INET, server_name.c_str(), address) == 1 || ::inet_pton(AF_INET6, server_name.c_str(), address) == 1;
     if (numeric) { if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl_), server_name.c_str()) != 1) fail_with_queue("setting the expected address"); } // an address is no SNI name
@@ -344,9 +445,21 @@ Task<> TlsStream::handshake(Deadline deadline) {
             if (kernel_) quiet.emplace();
             result = SSL_is_server(ssl_) ? SSL_accept(ssl_) : SSL_connect(ssl_);
         }
-        if (result == 1) { established_ = true; co_return; }
+        if (result == 1) {
+            established_ = true;
+            if (!SSL_is_server(ssl_)) check_ocsp();
+            co_return;
+        }
         if (!co_await next(result, "tls handshake", deadline)) throw_errc(std::errc::connection_reset, "tls handshake");
     }
+}
+
+void TlsStream::check_ocsp() {
+    const Ocsp status = stapled_status(ssl_);
+    ERR_clear_error();
+    if (status == Ocsp::good || (status == Ocsp::unknown && !require_ocsp_)) return;
+    broken_ = true;
+    throw std::runtime_error(status == Ocsp::revoked ? "itda: tls certificate verification failed: revoked (OCSP)" : "itda: tls certificate verification failed: no current OCSP response");
 }
 
 Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
@@ -416,9 +529,10 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
     TcpStream tcp = co_await connect(options.unix_socket.empty() ? host : "unix:" + options.unix_socket, port, deadline);
     static const auto shared = std::make_shared<TlsContext>(TlsContext::client); // the system trust store, built on first use
     auto context = shared;
-    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty() || !options.crl_file.empty()) {
+    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty() || !options.crl_file.empty() || options.require_ocsp) {
         context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
         if (!options.crl_file.empty()) context->add_revocation_list(options.crl_file);
+        if (options.require_ocsp) context->require_ocsp_staple();
     }
     auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
     if (options.http2) connection->stream.offer_protocols();
@@ -428,8 +542,9 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
 } // namespace
 
 namespace {
-std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key, bool ktls) {
+std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key, bool ktls, const std::string &ocsp_response) {
     auto context = std::make_shared<TlsContext>(certificate, private_key);
+    if (!ocsp_response.empty()) context->staple_ocsp(ocsp_response);
     if (ktls) context->enable_ktls(); // without support the server runs as usual
     return context;
 }

@@ -142,5 +142,5 @@ auto response = co_await client.get("https://example.com/");
 - 서버 푸시는 받지 않으며, 트레일러는 버립니다.
 - 상대 `Location`의 `.`과 `..`은 정리하지 않고 그대로 보냅니다.
 - IPv6 주소는 `http://[::1]:8080/`처럼 대괄호로 씁니다.
-- TLS 옵션으로 `crl_file`(폐기된 인증서 목록)을 지정할 수 있습니다. OCSP는 확인하지 않습니다.
+- TLS 옵션으로 `crl_file`(폐기된 인증서 목록)을 지정할 수 있습니다. 서버가 보낸 OCSP 응답이 `revoked`이면 실패합니다. `require_ocsp`는 [OCSP](07-tls.md#ocsp-stapling)를 참고하세요.
 - TLS 세션 재개를 지원하지 않습니다.

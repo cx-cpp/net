@@ -200,6 +200,7 @@ struct ClientOptions {
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
     std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
     std::string crl_file{};                            // https only: PEM file of revoked certificates, see TlsContext::add_revocation_list
+    bool require_ocsp = false;                         // https only, see TlsContext::require_ocsp_staple
     std::string unix_socket{};                         // connect to this Unix domain socket; the URL still names the host and path
     // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
@@ -249,13 +250,14 @@ struct Options {
     Limits limits{};
     std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
     bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
+    std::string ocsp_response{};              // with HTTPS: TlsContext::staple_ocsp
 };
 
 class Router;
 
 namespace detail {
 void run_impl(const Options &options, Handler handler);
-using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls);
+using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls, const std::string &ocsp_response);
 using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
 void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
 

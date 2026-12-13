@@ -38,9 +38,12 @@ def make_certificates(d):
         extra = ["-extfile", "san.cnf"] if name in ("server", "revoked") else []
         openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x" + serial, "-days", "2", "-out", f"{name}.pem", *extra)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "mallory.key", "-out", "mallory.pem", "-days", "2", "-subj", "/CN=mallory")
+    openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-valid", "server.pem")
     for name in ("bob", "revoked"):
         openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-revoke", f"{name}.pem")
     openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-gencrl", "-out", "ca.crl")
+    for name in ("server", "revoked"):  # OCSP responses about the two server certificates, signed by the CA
+        openssl("ocsp", "-index", "index.txt", "-CA", "ca.pem", "-rsigner", "ca.pem", "-rkey", "ca.key", "-issuer", "ca.pem", "-cert", f"{name}.pem", "-ndays", "2", "-respout", f"{name}.ocsp")
 
 # ---- a WebSocket peer written from RFC 6455 and 7692, sharing no code with itda
 
@@ -234,6 +237,34 @@ def h2_checks(certs):
         node.terminate()
         node.wait()
 
+def ocsp_checks(certs):
+    section("OCSP stapling: itda 서버 (상대: openssl s_client)")
+    for port, name, expected in ((PORT + 1, "정상 인증서", "Cert Status: good"), (PORT + 2, "폐기된 인증서", "Cert Status: revoked")):
+        r = subprocess.run(["openssl", "s_client", "-connect", f"127.0.0.1:{port}", "-status", "-CAfile", f"{certs}/ca.pem"], input="", capture_output=True, text=True, timeout=20)
+        got = next((l.strip() for l in r.stdout.splitlines() if "Cert Status" in l), "응답 없음")
+        check(f"{name}의 응답을 함께 보냄", f"s_client -status, 포트 {port}", got, expected in got)
+
+    section("OCSP 확인: itda 클라이언트 -> openssl s_server")
+    ca = f"{certs}/ca.pem"
+    cases = (("good 응답", "server", "server.ocsp", "status=200", "status=200"), ("응답 없음", "server", None, "status=200", "no current OCSP response"),
+             ("revoked 응답", "revoked", "revoked.ocsp", "revoked (OCSP)", "revoked (OCSP)"), ("다른 인증서에 관한 응답", "server", "revoked.ocsp", "status=200", "no current OCSP response"))
+    for label, certificate, staple, plain, required in cases:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        command = ["openssl", "s_server", "-accept", f"127.0.0.1:{port}", "-cert", f"{certs}/{certificate}.pem", "-key", f"{certs}/{certificate}.key", "-www"]
+        if staple: command += ["-status_file", f"{certs}/{staple}"]
+        server = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            while "ACCEPT" not in server.stdout.readline():
+                if server.poll() is not None: break
+            url = f"https://localhost:{port}/"
+            got = [ask("/get", url=url, ca=ca, **extra).split(" bytes=")[0] for extra in ({}, {"ocsp": 1})]
+            check(label, "get (기본), get (require_ocsp)", " | ".join(got), plain in got[0] and required in got[1])
+        finally:
+            server.terminate()
+            server.wait()
+
 def kernel_sends():
     """How many connections have had the kernel encrypt their output, since boot; None without the tls module."""
     try:
@@ -350,6 +381,8 @@ def checks(restart, certs, public, content):
 
     ktls_checks(certs, public, content)
 
+    ocsp_checks(certs)
+
     section("HTTP 클라이언트 (itda -> 파이썬 서버)")
     origin = start(ThreadingHTTPServer(("127.0.0.1", 0), Origin))
     base = f"http://127.0.0.1:{origin}"
@@ -368,7 +401,7 @@ def checks(restart, certs, public, content):
     got = ask("/get", url=base + "/big", max=3 * 1024 * 1024)
     check("제한을 3 MiB로 올리면 받음", "max_response_body = 3 MiB", got[:40], got.startswith(f"status=200 bytes={2 * 1024 * 1024}"))
     got = ask("/get", url=f"https://localhost:{PORT + 2}/hello", ca=f"{certs}/ca.pem")
-    check("(대조) 폐기 목록 없이는 접속됨", "폐기된 서버 인증서, crl_file 없음", got, got.startswith("status=200"))
+    check("서버가 보낸 OCSP revoked만으로도 거부", "폐기된 서버 인증서, crl_file 없음", got, "revoked (OCSP)" in got)
     got = ask("/get", url=f"https://localhost:{PORT + 2}/hello", ca=f"{certs}/ca.pem", crl=f"{certs}/ca.crl")
     check("클라이언트 crl_file은 폐기된 서버를 거부", "같은 요청에 crl_file 추가", got, got.startswith("error="))
 

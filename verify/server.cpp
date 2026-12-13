@@ -38,6 +38,7 @@ Async<Response> get(Request request) {
     options.ca_file = request.query("ca");
     options.crl_file = request.query("crl");
     options.http2 = request.query_int("http2") != 0;
+    options.require_ocsp = request.query_int("ocsp") != 0;
     options.unix_socket = request.query("unix");
     options.timeout = std::chrono::milliseconds(request.query_int("timeout", 5000));
     options.headers = {{"X-Token", "abc"}};
@@ -127,6 +128,8 @@ int main(int argc, char **argv) {
     asking.request_client_certificate(certs + "ca.pem");
     asking.add_revocation_list(certs + "ca.crl");
     TlsContext revoked(certs + "revoked.pem", certs + "revoked.key");
+    asking.staple_ocsp(certs + "server.ocsp");
+    revoked.staple_ocsp(certs + "revoked.ocsp");
     TlsContext kernel(certs + "server.pem", certs + "server.key");
     std::printf("ktls %s\n", kernel.enable_ktls() ? "yes" : "no");
 

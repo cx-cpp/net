@@ -10,7 +10,7 @@ cmake --build build -j
 python3 libs/itda/verify/check.py build/itda_verify_server
 ```
 
-`curl`과 `openssl` 명령이 필요합니다. 127.0.0.1의 9300–9303 포트를 사용합니다. `--serve`를 붙이면 검사 뒤에 서버를 켜 둡니다.
+`curl`과 `openssl` 명령이 필요합니다. 127.0.0.1의 9300–9303 포트(9300은 UDP도)를 사용합니다. `--serve`를 붙이면 검사 뒤에 서버를 켜 둡니다.
 
 ## 확인하는 것
 
@@ -25,6 +25,9 @@ python3 libs/itda/verify/check.py build/itda_verify_server
 | HTTP/2 클라이언트(ALPN, h2c, 업로드·다운로드, 동시 요청, 거부·GOAWAY) | Node의 `http2` 서버 (`node`가 없으면 건너뜀) |
 | HTTP/2 위의 WebSocket(h2c, HTTPS), 잘못된 요청의 거절 | Node의 `http2` 클라이언트 |
 | kTLS(TLS 1.2·1.3), TLS 위의 `sendfile`, 전송 중 끊김 | curl, 파이썬 TLS, `/proc/net/tls_stat` (커널 `tls` 모듈이 없으면 건너뜀) |
+| JSON 구조체 변환, Unix 도메인 소켓, UDP | curl, 파이썬 소켓 |
+| HTTP/2 위의 `connect_websocket` | Node의 HTTP/2 서버 |
+| OCSP stapling과 확인 | `openssl s_client`, `openssl s_server` |
 | 이름 조회와 디스크 읽기를 다른 스레드에서 함 | 서버 프로세스의 스레드 수 |
 
 ## 앱 서버 시나리오
