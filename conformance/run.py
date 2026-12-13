@@ -21,18 +21,43 @@ def h2spec(binary, work, name, port, tls):
     return name, len(cases), failed, ""
 
 
+# One container per group: a single run of every case is killed (exit 137) in the compression cases.
+GROUPS = ["1 2 3 4 5 6 7 10", "9", "12.1 12.2", "12.3 12.4", "12.5", "13.1 13.2", "13.3 13.4", "13.5 13.6", "13.7"]
+
+
 def autobahn(work):
-    spec = {"outdir": "/work/reports", "servers": [{"agent": "itda", "url": "ws://127.0.0.1:9500/echo"}], "cases": ["*"]}
-    with open(os.path.join(work, "spec.json"), "w") as out:
-        json.dump(spec, out)
-    subprocess.run(["docker", "run", "--rm", "--network", "host", "-v", f"{work}:/work", IMAGE,
-                    "wstest", "-m", "fuzzingclient", "-s", "/work/spec.json"], check=True)
-    with open(os.path.join(work, "reports", "index.json")) as report:
-        cases = json.load(report)["itda"]
+    cases, broken = {}, []
+    for number, group in enumerate(GROUPS):
+        spec = {"outdir": f"/work/reports{number}", "servers": [{"agent": "itda", "url": "ws://127.0.0.1:9500/echo"}],
+                "cases": [f"{g}.*" for g in group.split()]}
+        with open(os.path.join(work, "spec.json"), "w") as out:
+            json.dump(spec, out)
+        code = subprocess.run(["docker", "run", "--rm", "--network", "host", "-v", f"{work}:/work", IMAGE,
+                               "wstest", "-m", "fuzzingclient", "-s", "/work/spec.json"], stdout=subprocess.DEVNULL).returncode
+        if code:
+            broken.append(f"cases {group}: wstest exited with {code}")
+            continue
+        with open(os.path.join(work, f"reports{number}", "index.json")) as report:
+            cases.update(json.load(report)["itda"])
     failed = [f'{case}: {r["behavior"]}, close {r["behaviorClose"]}' for case, r in cases.items()
               if r["behavior"] not in PASSING or r["behaviorClose"] not in PASSING]
     counts = collections.Counter(r["behavior"] for r in cases.values())
-    return "Autobahn", len(cases), failed, ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+    return "Autobahn", len(cases), failed + broken, ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+
+
+def report(result):
+    """Prints one result as GitHub annotations, and tells whether it is bad."""
+    name, total, failed, note = result
+    unexpected = [f for f in failed if f not in EXPECTED.get(name, set())]
+    print(f"\n::notice::{name}: {total} cases, {len(unexpected)} unexpected failures" + (f" ({note})" if note else ""))
+    if unexpected:
+        print(f"::error::{name}%0A" + "%0A".join(unexpected[:100]))
+    return bool(unexpected) or total == 0
+
+
+def peak_memory(pid):
+    with open(f"/proc/{pid}/status") as status:
+        return next((line.split(":", 1)[1].strip() for line in status if line.startswith("VmHWM")), "unknown")
 
 
 def main():
@@ -50,22 +75,18 @@ def main():
                     break
                 except OSError:
                     time.sleep(0.1)
-            results = [h2spec(tool, work, "h2spec plain", 9500, False), h2spec(tool, work, "h2spec TLS", 9501, True), autobahn(work)]
-            alive = process.poll() is None
+            bad = report(h2spec(tool, work, "h2spec plain", 9500, False))
+            bad = report(h2spec(tool, work, "h2spec TLS", 9501, True)) or bad
+            bad = report(autobahn(work)) or bad
+            if process.poll() is None:
+                print(f"::notice::server peak memory: {peak_memory(process.pid)}")
+            else:
+                print(f"::error::the server exited during the run with {process.returncode}")
+                bad = True
         finally:
             process.kill()
     finally:
         shutil.rmtree(work, ignore_errors=True)  # docker leaves files of root that stay
-    bad = not alive
-    for name, total, failed, note in results:
-        unexpected = [f for f in failed if f not in EXPECTED.get(name, set())]
-        bad = bad or bool(unexpected) or total == 0
-        line = f"{name}: {total - len(failed)}/{total} passed, {len(unexpected)} unexpected failures" + (f" ({note})" if note else "")
-        print("::notice::" + line)  # GitHub shows these on the run page
-        if unexpected:
-            print(f"::error::{name}%0A" + "%0A".join(unexpected[:100]))
-    if not alive:
-        print("::error::the server exited during the run")
     return 1 if bad else 0
 
 
@@ -73,5 +94,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:  # as an annotation, readable without the log
-        print("::error::" + traceback.format_exc()[-3000:].replace("\n", "%0A"))
+        print("\n::error::" + traceback.format_exc()[-3000:].replace("\n", "%0A"))
         raise
