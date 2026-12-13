@@ -158,6 +158,7 @@ std::string agreed = ws.protocol();                      // 합의하지 않았�
 서버는 HTTP/2 연결에서도 WebSocket을 받습니다(RFC 8441). 브라우저는 HTTPS에서 이미 열린 HTTP/2 연결로 WebSocket을 열며, 핸들러는 HTTP/1.1과 같습니다. `Limits::http2`를 끄면 HTTP/1.1만 사용합니다.
 
 - 연결 하나의 동시 스트림 100개에 WebSocket도 포함됩니다.
-- `connect_websocket`은 HTTP/1.1로만 연결합니다.
+- `connect_websocket`은 기본으로 HTTP/1.1을 씁니다. `{.http2 = true}`를 주면 HTTP/2로 엽니다. `wss://`는 서버가 HTTP/2나 extended CONNECT를 지원하지 않으면 HTTP/1.1로 다시 연결합니다. `ws://`는 처음부터 HTTP/2로 말하므로 서버가 지원해야 합니다.
+- WebSocket마다 연결을 따로 씁니다. `http::Client`의 연결을 함께 쓰지 않습니다.
 
 예제: [websocket_chat.cpp](../../examples/websocket_chat.cpp)

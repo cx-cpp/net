@@ -207,7 +207,8 @@ struct ClientOptions {
     std::size_t max_response_body = max_body_size; // a larger response body throws std::runtime_error; it is kept in memory whole
     std::vector<std::string> protocols{};           // connect_websocket only: subprotocols offered, the preferred one first
     // HTTP/2. https: used when the server offers it, else HTTP/1.1. http: spoken from the start, so the server has to speak it.
-    // Requests of one Client on one thread then share a connection.
+    // Requests of one Client on one thread then share a connection. connect_websocket uses a connection of its own, and HTTP/1.1
+    // when the server does not take WebSockets over HTTP/2 (RFC 8441).
     bool http2 = false;
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});

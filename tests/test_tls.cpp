@@ -358,6 +358,9 @@ Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path di
     http::WebSocket ws = co_await http::connect_websocket("wss" + url.substr(5) + "ws", known);
     CHECK(co_await ws.receive() == "[alice]");
     CHECK(!co_await ws.receive() && ws.close_code() == 1000);
+    http::WebSocket tunnel = co_await http::connect_websocket("wss" + url.substr(5) + "ws", over_h2); // RFC 8441
+    CHECK(co_await tunnel.receive() == "[alice]");
+    CHECK(!co_await tunnel.receive() && tunnel.close_code() == 1000);
     loop.stop();
 }
 

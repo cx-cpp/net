@@ -1,5 +1,6 @@
 #include "client_internal.hpp"
 #include "encoding_internal.hpp"
+#include "http2_tunnel_internal.hpp"
 #include "websocket_internal.hpp"
 #include <random>
 
@@ -35,10 +36,7 @@ struct Handle {
 };
 
 // The server's choice of subprotocol and extension has to be among what was offered.
-void accept_handshake(const Response &response, const std::string &key, const ClientOptions &options, detail::WsState &state) {
-    if (response.status != 101) throw std::runtime_error("itda: WebSocket handshake refused: HTTP " + std::to_string(response.status));
-    if (!detail::iequals(detail::trim(response.header("upgrade")), "websocket") || detail::trim(response.header("sec-websocket-accept")) != detail::websocket_accept(key))
-        detail::malformed("bad WebSocket handshake");
+void accept_choices(const Response &response, const ClientOptions &options, detail::WsState &state) {
     state.protocol = detail::trim(response.header("sec-websocket-protocol"));
     if (!state.protocol.empty() && std::ranges::find(options.protocols, state.protocol) == options.protocols.end()) detail::malformed("unrequested WebSocket subprotocol");
     const std::string header = response.header("sec-websocket-extensions");
@@ -59,6 +57,23 @@ void accept_handshake(const Response &response, const std::string &key, const Cl
     state.deflate = true;
 }
 
+[[noreturn]] void refused(int status) { throw std::runtime_error("itda: WebSocket handshake refused: HTTP " + std::to_string(status)); }
+
+// The handshake is done: the connection is run by a task of its own, and the caller gets a handle to it.
+WebSocket start_session(std::unique_ptr<detail::Connection> connection, std::shared_ptr<detail::WsState> state, std::string buffer) {
+    auto handle = std::make_shared<Handle>(state);
+    EventLoop::current().spawn(client_session(std::move(connection), state, std::move(buffer)));
+    return WebSocket(std::shared_ptr<detail::WsState>(std::move(handle), state.get()));
+}
+
+std::shared_ptr<detail::WsState> client_state(const detail::Connection &connection, const ClientOptions &options) {
+    std::shared_ptr<detail::WsState> state(new detail::WsState{EventLoop::current(), connection.fd(), options.max_response_body, Limits{}.max_send_queue});
+    state->client = true;
+    return state;
+}
+
+constexpr const char *deflate_offer = "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
+
 } // namespace
 
 Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
@@ -73,17 +88,38 @@ Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
         offered += (offered.empty() ? "" : ", ") + name;
     }
 
+    const Deadline deadline = Clock::now() + options.timeout;
+    if (options.http2) {
+        auto connection = co_await detail::open_connection(target, options, deadline);
+        if (!target.tls || connection->negotiated_http2()) {
+            std::vector<Header> headers{{"sec-websocket-version", "13"}};
+            if (!offered.empty()) headers.push_back({"sec-websocket-protocol", offered});
+            if (detail::codec()) headers.push_back({"sec-websocket-extensions", deflate_offer});
+            for (Header h : options.headers) {
+                for (char &c : h.name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (h.name != "keep-alive" && h.name != "proxy-connection" && h.name != "te") headers.push_back(std::move(h)); // not in HTTP/2
+            }
+            auto tunnel = co_await detail::open_tunnel(std::move(connection), target, std::move(headers), deadline);
+            if (tunnel.stream) {
+                if (tunnel.response.status != 200) refused(tunnel.response.status);
+                const auto state = client_state(*tunnel.stream, options);
+                accept_choices(tunnel.response, options, *state);
+                co_return start_session(std::move(tunnel.stream), state, {});
+            }
+        }
+        options.http2 = false; // the server has no WebSockets over HTTP/2: once more over HTTP/1.1
+    }
+
     std::random_device random;
     std::array<std::uint32_t, 4> words{random(), random(), random(), random()};
     const std::string key = detail::base64(std::span(reinterpret_cast<const unsigned char *>(words.data()), sizeof words));
     std::string request = "GET " + target.target + " HTTP/1.1\r\nHost: " + target.authority +
                           "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n";
     if (!offered.empty()) request += "Sec-WebSocket-Protocol: " + offered + "\r\n";
-    if (detail::codec()) request += "Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover\r\n";
+    if (detail::codec()) request += std::string("Sec-WebSocket-Extensions: ") + deflate_offer + "\r\n";
     for (const auto &h : options.headers) request += h.name + ": " + h.value + "\r\n";
     request += "\r\n";
 
-    const Deadline deadline = Clock::now() + options.timeout;
     auto connection = co_await detail::open_connection(target, options, deadline);
     co_await connection->write_all(std::as_bytes(std::span(request)), deadline);
     std::string buffer; // what follows the head is the first frames
@@ -95,13 +131,12 @@ Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
     const Response response = detail::parse_response_head(std::string_view(buffer).substr(0, end + 4));
     buffer.erase(0, end + 4);
 
-    EventLoop &loop = EventLoop::current();
-    const std::shared_ptr<detail::WsState> state(new detail::WsState{loop, connection->fd(), options.max_response_body, Limits{}.max_send_queue});
-    state->client = true;
-    accept_handshake(response, key, options, *state);
-    auto handle = std::make_shared<Handle>(state);
-    loop.spawn(client_session(std::move(connection), state, std::move(buffer)));
-    co_return WebSocket(std::shared_ptr<detail::WsState>(std::move(handle), state.get()));
+    if (response.status != 101) refused(response.status);
+    if (!detail::iequals(detail::trim(response.header("upgrade")), "websocket") || detail::trim(response.header("sec-websocket-accept")) != detail::websocket_accept(key))
+        detail::malformed("bad WebSocket handshake");
+    const auto state = client_state(*connection, options);
+    accept_choices(response, options, *state);
+    co_return start_session(std::move(connection), state, std::move(buffer));
 }
 
 } // namespace ieum::itda::http

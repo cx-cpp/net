@@ -194,7 +194,7 @@ def h2_checks(certs):
     section("HTTP/2 클라이언트 (itda -> Node의 HTTP/2 서버)")
     node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "h2_origin.js"), certs], stdout=subprocess.PIPE, text=True)
     try:
-        plain, secure = node.stdout.readline().split()
+        plain, secure, sockets, old = node.stdout.readline().split()
         h2c, h2 = f"http://127.0.0.1:{plain}", f"https://localhost:{secure}"
         ca = f"{certs}/ca.pem"
         got = ask("/get", url=h2 + "/hello", http2=1, ca=ca)
@@ -221,6 +221,15 @@ def h2_checks(certs):
         check("GOAWAY 뒤에는 새 연결", "응답마다 GOAWAY를 보내는 서버에 4번", got, got.count("error=") == 0 and "requests=4" in got)
         got = curl("/seen", "--http2-prior-knowledge", port=int(plain))[2].decode()
         check("서버가 본 것", "Node 서버의 기록", got, "/never:8" in got and "/big:8" in got)
+
+        section("HTTP/2 위의 WebSocket 클라이언트 (itda -> Node의 HTTP/2 서버)")
+        for port, way, label in ((sockets, "h2", "extended CONNECT"), (old, "h1", "extended CONNECT를 끈 서버에는 HTTP/1.1로 다시 연결")):
+            got = ask("/ws-client", url=f"wss://localhost:{port}/", http2=1, ca=ca)
+            time.sleep(0.3)
+            r = subprocess.run(["curl", "-sS", "--max-time", "5", "--cacert", ca, f"https://localhost:{port}/"], capture_output=True, text=True).stdout
+            seen_by_node = json.loads(r or "[]")
+            check(f"wss + http2: {label}", "connect_websocket, 5000바이트 왕복 후 닫기", f"{got}; Node 서버 기록 {seen_by_node}",
+                  got == "protocol=chat echoed=yes" and seen_by_node[-2:] == [way, f"{way} closed"])
     finally:
         node.terminate()
         node.wait()

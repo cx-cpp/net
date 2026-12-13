@@ -79,6 +79,7 @@ Async<Response> ws_client(Request request) {
     http::ClientOptions options;
     options.protocols = {"chat"};
     options.ca_file = request.query("ca");
+    options.http2 = request.query_int("http2") != 0;
     try {
         auto socket = co_await http::connect_websocket(request.query("url"), options);
         const std::string message(5000, 'z');
