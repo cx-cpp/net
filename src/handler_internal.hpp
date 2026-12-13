@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <exception>
 #include <optional>
+#include <string>
+#include <string_view>
 
 // Running a request's handler, shared by HTTP/1.1 and HTTP/2.
 namespace ieum::itda::http::detail {
@@ -12,7 +14,16 @@ struct Outcome {
     Response response;      // always valid: a broken response or an unexpected exception becomes a 500
     bool failed = false;    // the handler threw something other than Error or BadRequest, or its response was not valid
     int handler_status = 0; // the status before a broken response was replaced
+    std::string reason{};   // why it failed, for the log; empty after a cancellation
 };
+
+// One line for a 500 that is sent. reason may hold what a client sent, so nothing in it can start a line of its own.
+inline void log_failure(std::string_view request, std::string_view reason) {
+    if (reason.empty()) return;
+    std::string line = std::string(request) + ": " + std::string(reason.substr(0, 500));
+    for (char &c : line) if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+    std::fprintf(stderr, "itda: 500 %s\n", line.c_str());
+}
 
 // Awaiting it runs the handler within limit (none when zero): an Outcome, or nothing when the time ran out. An awaiter, not a coroutine, so a request costs no extra frame.
 class RunHandler {
@@ -47,11 +58,13 @@ public:
         }
         catch (const Error &e) { out.response = Response::json(Json{{"error", e.what()}}, e.status()); }
         catch (const BadRequest &e) { out.response = Response::json(Json{{"error", e.what()}}, 400); }
-        catch (...) { out.response = {.status = 500}; out.failed = true; }
+        catch (const Cancelled &) { out.response = {.status = 500}; out.failed = true; }
+        catch (const std::exception &e) { out.response = {.status = 500}; out.failed = true; out.reason = *e.what() ? e.what() : "exception without a message"; }
+        catch (...) { out.response = {.status = 500}; out.failed = true; out.reason = "unknown exception"; }
         out.handler_status = out.response.status;
         const bool switching = probe_ && out.response.status == switching_protocols;
         if (switching) out.response.status = 200; // only so that the headers are checked
-        if (!valid(out.response)) { out.response = {.status = 500}; out.failed = true; }
+        if (!valid(out.response)) { out.response = {.status = 500}; out.failed = true; out.reason = "the response has a status or header that cannot be sent"; }
         else if (switching) out.response.status = switching_protocols;
         return out;
     }

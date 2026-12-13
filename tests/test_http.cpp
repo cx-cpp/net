@@ -421,6 +421,55 @@ void test_cancellation() {
     CHECK(seen->cancelled == 4 && seen->after == 4 && seen->spawned == 4);
 }
 
+// A 500 says why on stderr; other answers and clients that leave do not.
+Task<http::Response> read_then_throw(http::Body body) {
+    while (co_await body.next()) {}
+    throw std::runtime_error("after the body");
+}
+
+void test_failure_log() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.use([](const http::Request &r) -> std::optional<http::Response> {
+        if (r.path() == "/ws") throw std::runtime_error("no handshake");
+        return std::nullopt;
+    });
+    router.get("/boom", []() -> http::Response { throw std::runtime_error("broken\r\nitda: forged"); });
+    router.get("/odd", []() -> http::Response { throw 7; });
+    router.get("/header", [] { return http::Response{.headers = {{"X", "a\nb"}}}; });
+    router.get("/missing", []() -> http::Response { throw http::Error(404, "expected"); });
+    router.post("/upload", read_then_throw);
+    router.websocket("/ws", [](http::WebSocket) -> Task<> { co_return; });
+    loop.spawn(http::serve(loop, listener, router));
+    CapturedStderr captured;
+    std::thread client([&, port = listener.port()] {
+        const std::string url = "http://127.0.0.1:" + std::to_string(port);
+        for (const char *path : {"/boom?key=secret", "/odd", "/header"}) CHECK(send_and_drain(open_to(port), request_for(path)).starts_with("HTTP/1.1 500"));
+        CHECK(send_and_drain(open_to(port), "GET /missing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 404"));
+        CHECK(send_and_drain(open_to(port), "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhi").starts_with("HTTP/1.1 500"));
+        const int gone = open_to(port); // leaves in the middle of its body: nothing is sent, so nothing is logged
+        const std::string half = "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nhi";
+        ::send(gone, half.data(), half.size(), MSG_NOSIGNAL);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ::close(gone);
+        CHECK(send_and_drain(open_to(port), "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").starts_with("HTTP/1.1 500"));
+        CHECK(block_on(http::get(url + "/boom", {.http2 = true})).status == 500);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    const auto log = captured.take();
+    CHECK(count(log, "itda: 500 GET /boom: broken  itda: forged\n") == 2); // HTTP/1.1 and HTTP/2, without the query
+    CHECK(log.find("itda: 500 GET /odd: unknown exception\n") != std::string::npos);
+    CHECK(log.find("itda: 500 GET /header: the response has a status or header that cannot be sent\n") != std::string::npos);
+    CHECK(log.find("itda: 500 POST /upload: after the body\n") != std::string::npos);
+    CHECK(log.find("itda: 500 GET /ws: no handshake\n") != std::string::npos);
+    CHECK(count(log, "itda: 500 ") == 6 && log.find("secret") == std::string::npos);
+}
+
 // Zero means no limit, and a handler that blocks without suspending is not covered.
 void test_handler_without_time_limit() {
     using namespace std::chrono_literals;
@@ -1558,6 +1607,7 @@ int main() {
     test_timeouts();
     test_handler_time_limit();
     test_cancellation();
+    test_failure_log();
     test_handler_without_time_limit();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();
