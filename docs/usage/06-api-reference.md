@@ -91,6 +91,8 @@
 |---|---|
 | `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use` |
 | `Next`, `Middleware`, `cors(options)`, `CorsOptions` | [미들웨어](12-service.md#미들웨어) |
+| `Gate rate_limit(RateLimit)` | [요청 수 제한](12-service.md#요청-수-제한) |
+| `Sessions(SessionOptions)` | `start`, `get`, `set`, `end`, `size`. [세션](12-service.md#세션) |
 | `Task<bool> shutdown(timeout)` | 이 루프의 서버를 [마무리합니다](12-service.md#종료). |
 | `WebSocket` | `receive`, `binary`, `protocol`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
 | `connect_websocket(url, options)` | `ws://`, `wss://`에 연결해 `WebSocket`을 돌려줍니다. [10장](10-websocket.md#클라이언트) |
@@ -129,6 +131,7 @@
 | `TlsContext(certificate_chain_pem, private_key_pem)` | 서버 설정. 인자는 파일 경로입니다. |
 | `TlsContext::reload()` | 인증서, 키, CA, CRL, OCSP 파일을 다시 읽습니다. |
 | `TlsStream::reuse_session(key)`, `resumed()` | 클라이언트의 TLS 세션 재사용 |
+| `hash_password(password)`, `verify_password(password, stored)` | `<ieum/itda/password.hpp>`. [비밀번호](12-service.md#비밀번호) |
 | `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |

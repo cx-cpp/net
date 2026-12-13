@@ -411,6 +411,45 @@ struct CorsOptions {
 };
 Middleware cors(CorsOptions options); // for Router::use(); throws std::invalid_argument for "*" with credentials
 
+// What a middleware that only lets a request through or answers it is: std::nullopt lets it through.
+using Gate = std::function<std::optional<Response>(const Request &)>;
+
+// How often one client may ask. On average `requests` per `per`, and up to `burst` at once.
+struct RateLimit {
+    std::size_t requests = 100;
+    std::chrono::milliseconds per{1000};
+    std::size_t burst = 0;                              // 0: as many as requests
+    std::function<std::string(const Request &)> key{};  // who is asking, "" for no limit; none: remote_address (IPv6: its /64)
+    std::size_t max_keys = 100'000;                     // the longest unused are forgotten
+};
+// For Router::use(): answers 429 with Retry-After. The count is one for all threads. Throws std::invalid_argument for zeros.
+Gate rate_limit(RateLimit options = {});
+
+struct SessionOptions {
+    std::string cookie = "session";
+    std::chrono::seconds idle{30 * 60};             // ends after this long without a request
+    std::chrono::seconds lifetime{24 * 60 * 60};    // and after this long whatever happens
+    std::size_t max_sessions = 100'000;             // the longest unused end first
+    bool secure = true;                             // the cookie goes over https only; false for plain http
+    std::string same_site = "Lax", path = "/", domain{};
+};
+
+// Who is logged in: data kept in the server's memory under a random id that the client holds in a cookie. Copies share
+// the store and any thread may use it. Sessions are gone when the program ends and are not shared between processes.
+class Sessions {
+public:
+    explicit Sessions(SessionOptions options = {}); // throws std::invalid_argument
+    void start(Response &response, Json data) const; // a new session, and its cookie on response
+    std::optional<Json> get(const Request &request) const; // of the request's cookie
+    bool set(const Request &request, Json data) const;     // false without a session
+    void end(const Request &request, Response &response) const; // forgets it and deletes the cookie
+    std::size_t size() const;
+
+private:
+    struct Store;
+    std::shared_ptr<Store> store_;
+};
+
 // Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each), and may
 // end in "*name", which takes the rest of the path, slashes included, unless it has a "." or ".." segment. Parameters are as sent
 // (not percent-decoded). Routes with "*" are tried after all others.

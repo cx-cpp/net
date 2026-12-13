@@ -1,5 +1,6 @@
 // What a service needs around its routes: wildcards, cookies, middleware, CORS, uploads, body limits and shutdown.
 #include "ieum/itda/http.hpp"
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -88,6 +89,95 @@ void test_multipart() {
     CHECK(bad("--XyZ\r\n\r\nx\r\n--XyZ--")); // a part without a name
     CHECK(bad("--XyZ\r\nX: " + std::string(10000, 'a') + "\r\n\r\n\r\n--XyZ--"));
     CHECK(!bad("--XyZ--"));
+}
+
+int status_of(const std::optional<http::Response> &answer) { return answer ? answer->status : 200; }
+
+void test_rate_limit() {
+    const auto from = [](std::string address, std::string target = "/") {
+        http::Request request{.target = std::move(target)};
+        request.remote_address = std::move(address);
+        return request;
+    };
+    const auto limit = http::rate_limit({.requests = 10, .per = 1s, .burst = 3});
+    for (int i = 0; i < 3; ++i) CHECK(!limit(from("10.0.0.1")));
+    const auto refused = limit(from("10.0.0.1"));
+    CHECK(status_of(refused) == 429 && refused->header("retry-after") == "1");
+    CHECK(!limit(from("10.0.0.2")));                        // each client has its own count
+    CHECK(!limit(from("")) && !limit(from("")));            // nothing to tell them apart by: not limited
+    std::this_thread::sleep_for(150ms);
+    CHECK(!limit(from("10.0.0.1")) && status_of(limit(from("10.0.0.1"))) == 429); // one more after a tenth of a second
+
+    const auto v6 = http::rate_limit({.requests = 1, .per = 1min});
+    CHECK(!v6(from("2001:db8:0:1::5")) && status_of(v6(from("2001:db8:0:1:ffff::9"))) == 429 && !v6(from("2001:db8:0:2::5")));
+
+    const auto login = http::rate_limit({.requests = 1, .per = 1min, .key = [](const http::Request &r) { return r.path() == "/login" ? r.remote_address : ""; }});
+    CHECK(!login(from("a", "/")) && !login(from("a", "/")) && !login(from("a", "/login")) && status_of(login(from("a", "/login"))) == 429);
+    CHECK(login(from("a", "/login"))->header("retry-after") == "60");
+
+    const auto small = http::rate_limit({.requests = 1, .per = 1min, .max_keys = 16}); // one per part
+    CHECK(!small(from("x")));
+    for (int i = 0; i < 500; ++i) small(from("k" + std::to_string(i)));
+    CHECK(!small(from("x"))); // forgotten for newer ones, so it starts over
+
+    CHECK(throws([] { http::rate_limit({.requests = 0}); }) && throws([] { http::rate_limit({.per = 0ms}); }));
+
+    const auto shared = http::rate_limit({.requests = 1000, .per = 1h});
+    std::atomic<int> passed = 0;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) threads.emplace_back([&] { for (int i = 0; i < 1000; ++i) passed += !shared(from("one")); });
+    for (auto &thread : threads) thread.join();
+    CHECK(passed == 1000);
+}
+
+// The request a client makes after getting this response's cookie.
+http::Request with_cookie_of(const http::Response &response) {
+    const std::string set = response.header("set-cookie");
+    return http::Request{.headers = {{"Cookie", set.substr(0, set.find(';'))}}};
+}
+
+void test_sessions() {
+    const http::Sessions sessions;
+    http::Response login;
+    sessions.start(login, Json{{"user", "kim"}});
+    const std::string set = login.header("set-cookie");
+    CHECK(set.starts_with("session=") && set.find(';') == 8 + 64 && set.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax"));
+    const auto request = with_cookie_of(login);
+    const http::Sessions copy = sessions; // the same store
+    CHECK(copy.get(request) && (*copy.get(request)).dump() == "{\"user\":\"kim\"}");
+    CHECK(sessions.set(request, Json{{"user", "lee"}}) && sessions.get(request)->dump() == "{\"user\":\"lee\"}");
+    CHECK(!sessions.get(http::Request{}) && !sessions.get(http::Request{.headers = {{"Cookie", "session=" + std::string(64, '0')}}}));
+    CHECK(!sessions.set(http::Request{}, Json{}));
+
+    http::Response second;
+    sessions.start(second, Json{{"user", "kim"}});
+    CHECK(second.header("set-cookie") != set && sessions.size() == 2);
+    http::Response logout;
+    sessions.end(request, logout);
+    CHECK(logout.header("set-cookie").starts_with("session=; Path=/; Max-Age=0;"));
+    CHECK(!sessions.get(request) && sessions.get(with_cookie_of(second)) && sessions.size() == 1);
+
+    const http::Sessions brief({.idle = 1s, .lifetime = 2s, .secure = false});
+    http::Response first;
+    brief.start(first, Json{1});
+    CHECK(first.header("set-cookie").find("Secure") == std::string::npos);
+    const auto kept = with_cookie_of(first);
+    std::this_thread::sleep_for(700ms);
+    CHECK(brief.get(kept)); // used, so the idle time starts over
+    std::this_thread::sleep_for(700ms);
+    CHECK(brief.get(kept));
+    std::this_thread::sleep_for(700ms);
+    CHECK(!brief.get(kept)); // over its lifetime although in use
+
+    const http::Sessions two({.max_sessions = 2});
+    http::Response a, b, c;
+    two.start(a, Json{1});
+    two.start(b, Json{2});
+    CHECK(two.get(with_cookie_of(a))); // now b is the one unused for longest
+    two.start(c, Json{3});
+    CHECK(two.size() == 2 && two.get(with_cookie_of(a)) && !two.get(with_cookie_of(b)) && two.get(with_cookie_of(c)));
+
+    CHECK(throws([] { http::Sessions bad({.cookie = "a b"}); }) && throws([] { http::Sessions bad({.max_sessions = 0}); }));
 }
 
 // Reads the parts as they arrive and reports their sizes.
@@ -292,6 +382,8 @@ int main() {
     test_wildcard();
     test_cookies();
     test_multipart();
+    test_rate_limit();
+    test_sessions();
     test_service();
     test_shutdown();
     test_run_signal();

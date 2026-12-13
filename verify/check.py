@@ -229,6 +229,35 @@ def service_checks(restart, certs, content, work):
     status, h, _ = curl("/hello", "-H", "Origin: https://evil.example")
     check("다른 출처에는 허용 헤더 없음", "Origin: https://evil.example", h.get("access-control-allow-origin"), status == 200 and "access-control-allow-origin" not in h)
 
+    section("비밀번호와 세션 (상대: curl, 파이썬 hashlib)")
+    status, _, body = curl("/signup", "-d", "open sesame")
+    line = body.decode()
+    parts = line.split("$")
+    pad = lambda t: base64.b64decode(t + "=" * (-len(t) % 4))
+    again = hashlib.scrypt(b"open sesame", salt=pad(parts[3]), n=2 ** 14, r=8, p=5, dklen=32, maxmem=2 ** 26) if len(parts) == 5 else b""
+    check("저장할 해시는 파이썬의 scrypt와 같음", "POST /signup 'open sesame'", line, parts[1:3] == ["scrypt", "ln=14,r=8,p=5"] and again == pad(parts[4]))
+    started = time.time()
+    status, _, body = curl("/enter", "-d", "open says me")
+    check("틀린 비밀번호", "POST /enter", f"{status}, {(time.time() - started) * 1000:.0f} ms", status == 401)
+    jar = f"{work}/sid"
+    status, h, _ = curl("/enter", "-d", "open sesame", "-c", jar)
+    cookie = h.get("set-cookie", "")
+    check("맞으면 세션 쿠키", "POST /enter", cookie, status == 200 and cookie.startswith("sid=") and len(cookie.split(";")[0]) == 4 + 64 and "HttpOnly" in cookie)
+    status, _, body = curl("/me", "-b", jar)
+    check("쿠키로 누구인지 확인", "GET /me", f"{status} {body.decode()}", status == 200 and json.loads(body) == {"user": "kim"})
+    status, _, _ = curl("/me", "-b", "sid=" + "0" * 64)
+    check("지어낸 쿠키는 거절", "Cookie: sid=000...", status, status == 401)
+    curl("/leave", "-X", "POST", "-b", jar)
+    status, _, _ = curl("/me", "-b", jar)
+    check("로그아웃 뒤에는 같은 쿠키가 안 통함", "POST /leave 뒤 GET /me", status, status == 401)
+
+    section("요청 수 제한 (상대: curl)")
+    codes = [curl("/limited") for _ in range(4)]
+    check("분당 3번, 4번째는 429", "GET /limited 4번", f"{[c[0] for c in codes]}, Retry-After {codes[3][1].get('retry-after')}",
+          [c[0] for c in codes] == [200, 200, 200, 429] and codes[3][1].get("retry-after") == "20")
+    status, _, _ = curl("/hello")
+    check("다른 경로는 제한하지 않음", "GET /hello", status, status == 200)
+
     section("파일 업로드 (상대: curl -F)")
     blob = os.urandom(3 * 1024 * 1024)
     with open(f"{work}/blob.bin", "wb") as f: f.write(blob)

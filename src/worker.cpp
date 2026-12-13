@@ -61,20 +61,20 @@ struct Queue {
 };
 
 // Never destroyed: a thread may still be in a blocking call when the program ends.
-Queue &queue() {
-    static Queue *const shared = new Queue;
-    return *shared;
+Queue &queue(Lane lane) {
+    static Queue *const shared = new Queue[2];
+    return shared[static_cast<int>(lane)];
 }
 
 } // namespace
 
-Task<bool> run_aside(std::function<void()> work, Deadline deadline) {
+Task<bool> run_aside(std::function<void()> work, Deadline deadline, Lane lane) {
     const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (fd < 0) throw std::system_error(errno, std::system_category(), "eventfd");
     const auto job = std::make_shared<Job>(std::move(work), fd);
     EventLoop &loop = EventLoop::current();
     struct Watched { EventLoop &loop; int fd; ~Watched() { loop.forget(fd); } } watched{loop, fd}; // before the job closes it
-    queue().add(job);
+    queue(lane).add(job);
     while (!job->done.load(std::memory_order_acquire))
         if (!co_await loop.readable(fd, deadline)) co_return false;
     co_return true;

@@ -1,3 +1,4 @@
+#include "ieum/itda/password.hpp"
 #include "ieum/itda/tls.hpp"
 #include <arpa/inet.h>
 #include <array>
@@ -402,6 +403,39 @@ void test_reload_on_sighup(const std::filesystem::path &dir) {
     http::Options options{.port = port, .threads = 2, .certificate = path("hup-cert.pem"), .private_key = path("hup-key.pem"), .reload_certificate_on_sighup = true};
     http::run(options, plain_hello);
     client.join();
+}
+
+Task<> password_checks(EventLoop &loop) {
+    const std::string stored = co_await hash_password("correct horse");
+    CHECK(stored.starts_with("$scrypt$ln=14,r=8,p=5$") && stored.size() == 22 + 22 + 1 + 43);
+    CHECK(co_await verify_password("correct horse", stored));
+    CHECK(!co_await verify_password("correct horsf", stored));
+    CHECK(!co_await verify_password("", stored));
+    CHECK(co_await hash_password("correct horse") != stored); // a new salt
+    // A line made elsewhere (Python's hashlib.scrypt: password "pleaseletmein", salt "0123456789abcdef", n=16, r=1, p=1).
+    CHECK(co_await verify_password("pleaseletmein", "$scrypt$ln=4,r=1,p=1$MDEyMzQ1Njc4OWFiY2RlZg$ABvWpMhIeWXSymcZMrkOqkRiflnDWviKG+urhSohXcs"));
+    std::string flipped = stored;
+    flipped[flipped.size() - 2] = flipped[flipped.size() - 2] == 'A' ? 'B' : 'A';
+    for (const std::string &bad : {std::string(), flipped, stored.substr(0, stored.size() - 1), std::string("plain"), std::string("$scrypt$ln=40,r=8,p=1$MDEyMzQ1Njc4OWFiY2RlZg$") + std::string(43, 'A'),
+                                   std::string("$scrypt$ln=14,r=999,p=1$x$y")})
+        CHECK(!co_await verify_password("correct horse", bad));
+    CHECK(!co_await verify_password(std::string(1025, 'a'), stored));
+    bool refused = false;
+    try { co_await hash_password(std::string(1025, 'a')); } catch (const http::Error &e) { refused = e.status() == 400; }
+    CHECK(refused);
+    int ticks = 0;
+    bool done = false;
+    loop.spawn([](int &ticks, bool &done) -> Task<> { while (!done) { co_await sleep_for(1ms); ++ticks; } }(ticks, done));
+    co_await verify_password("x", stored);
+    done = true;
+    CHECK(ticks > 5); // the loop went on meanwhile
+    loop.stop();
+}
+
+void test_passwords() {
+    EventLoop loop;
+    loop.spawn(password_checks(loop));
+    loop.run();
 }
 
 // add_certificate picks by SNI name: exact, then a one-label wildcard, else the constructor's certificate.
@@ -833,6 +867,7 @@ int main() {
     test_sni(dir);
     test_reload_and_resumption(dir);
     test_reload_on_sighup(dir);
+    test_passwords();
     test_client_certificate(dir);
     test_optional_certificate_and_revocation(dir);
     test_ktls(dir);

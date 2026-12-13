@@ -4,6 +4,7 @@
 // port+4: HTTPS whose certificate is read again by /reload.
 #include <ieum/itda.hpp>
 #include <ieum/itda/compress.hpp>
+#include <ieum/itda/password.hpp>
 #include <ieum/itda/tls.hpp>
 #include <cstdio>
 #include <set>
@@ -160,6 +161,29 @@ Response reload(State<Certificate> live) {
     return Response::text("reloaded");
 }
 
+// Sessions: the password of the only user is hashed when it logs in first, as a signup would have done.
+struct Accounts { std::optional<std::string> stored; };
+Async<Response> signup(Request request, State<Accounts> accounts) {
+    accounts->stored = co_await hash_password(request.body);
+    co_return Response::text(*accounts->stored);
+}
+Async<Response> enter(Request request, State<Accounts> accounts, http::Sessions sessions) {
+    if (!co_await verify_password(request.body, accounts->stored.value_or(""))) co_return Response::text("wrong\n", 401);
+    Response response = Response::text("welcome\n");
+    sessions.start(response, Json{{"user", "kim"}});
+    co_return response;
+}
+Response me(Request request, http::Sessions sessions) {
+    const auto session = sessions.get(request);
+    return session ? Response::json(*session) : Response::text("who?\n", 401);
+}
+Response leave(Request request, http::Sessions sessions) {
+    Response response = Response::text("bye\n");
+    sessions.end(request, response);
+    return response;
+}
+Response limited() { return Response::text("in\n"); }
+
 // Answers each datagram with the same bytes.
 Task<> udp_echo(UdpSocket &socket) {
     while (true) {
@@ -180,6 +204,12 @@ int main(int argc, char **argv) {
     live->context = std::make_shared<TlsContext>(certs + "live.pem", certs + "live.key");
     router.use(http::cors({.origins = {"https://app.example"}, .credentials = true}));
     router.use(require_login);
+    router.use(http::rate_limit({.requests = 3, .per = std::chrono::minutes(1),
+                                 .key = [](const Request &r) { return r.path() == "/limited" ? r.remote_address : std::string(); }}));
+    const State<Accounts> accounts;
+    const http::Sessions sessions({.cookie = "sid", .secure = false});
+    router.post("/signup", signup, accounts).post("/enter", enter, accounts, sessions).get("/me", me, sessions).post("/leave", leave, sessions);
+    router.get("/limited", limited);
     router.post("/login", login).get("/private/me", mine).get("/files/*path", rest).get("/address", address).post("/upload", upload);
     router.get("/slow", slowly).get("/drain", drain).get("/reload", reload, live);
     router.get("/burst", burst, shared);

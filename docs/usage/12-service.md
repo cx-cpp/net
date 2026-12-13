@@ -1,6 +1,6 @@
 # 12. 서비스에서 쓰는 기능
 
-미들웨어, CORS, 쿠키, 파일 업로드, 종료와 인증서 교체를 설명합니다.
+미들웨어, CORS, 요청 수 제한, 쿠키, 세션, 비밀번호, 파일 업로드, 종료와 인증서 교체를 설명합니다.
 
 ## 미들웨어
 
@@ -61,6 +61,29 @@ router.use(require_login);
 
 CORS는 브라우저가 지키는 규칙입니다. 다른 프로그램의 접근을 막는 인증이 아닙니다. WebSocket의 출처는 CORS가 아니라 [`allow_origin`](10-websocket.md)으로 정합니다.
 
+## 요청 수 제한
+
+`http::rate_limit`은 한 클라이언트가 보낼 수 있는 요청 수를 제한합니다. 넘으면 429와 `Retry-After` 헤더로 응답합니다.
+
+```cpp
+router.use(http::rate_limit({.requests = 100, .per = std::chrono::seconds(1), .burst = 200}));   // 모든 요청
+router.use(http::rate_limit({.requests = 5, .per = std::chrono::minutes(1),                      // 로그인 시도
+                             .key = [](const http::Request &r) { return r.path() == "/login" ? r.remote_address : std::string(); }}));
+```
+
+| `RateLimit` | 기본값 | 설명 |
+|---|---|---|
+| `requests`, `per` | 100, 1초 | `per` 동안 평균 `requests`번 |
+| `burst` | 0 (`requests`와 같음) | 한꺼번에 보낼 수 있는 수 |
+| `key` | 클라이언트 주소 | 누구의 요청인지 정하는 함수. 빈 문자열이면 제한하지 않습니다. |
+| `max_keys` | 100,000 | 기억하는 클라이언트 수. 넘으면 가장 오래 오지 않은 것을 잊습니다. |
+
+- 기본 `key`는 `remote_address`이며 IPv6는 앞 64비트(`/64`)를 한 클라이언트로 봅니다. Unix 도메인 소켓은 주소가 없어 제한하지 않습니다.
+- **nginx 같은 프록시 뒤에서는 모든 요청의 주소가 프록시입니다.** `key`에서 프록시가 넣은 헤더를 읽으세요. 그러지 않으면 전체가 한 클라이언트로 제한됩니다.
+- 스레드가 여러 개여도 세는 값은 하나입니다. 서버가 여러 대면 각자 셉니다.
+- 다시 시작하면 처음부터 셉니다.
+- 아주 많은 주소에서 오는 공격(DDoS)은 막지 못합니다.
+
 ## 쿠키
 
 ```cpp
@@ -80,7 +103,50 @@ response.set_cookie({.name = "session", .value = token, .max_age = std::chrono::
 | `http_only` | `true` |
 | `same_site` | `"Lax"`. `"None"`은 `secure`가 필요합니다. |
 
-잘못된 값은 `std::invalid_argument`를 던집니다. itda는 세션을 저장하거나 쿠키를 서명하지 않습니다.
+잘못된 값은 `std::invalid_argument`를 던집니다. itda는 쿠키를 서명하거나 암호화하지 않습니다. 로그인 상태는 아래 세션을 사용하세요.
+
+## 세션
+
+`http::Sessions`는 로그인 정보를 서버 메모리에 두고, 클라이언트에게는 무작위 ID(256비트)만 쿠키로 보냅니다. 복사본은 같은 저장소를 쓰며 여러 스레드에서 사용할 수 있습니다.
+
+```cpp
+const http::Sessions sessions;
+
+sessions.start(response, Json{{"user", "kim"}});          // 로그인: 새 세션과 쿠키
+const std::optional<Json> session = sessions.get(request); // 누구인지. 없거나 끝났으면 nullopt
+sessions.set(request, Json{{"user", "kim"}, {"n", 2}});    // 내용 바꾸기
+sessions.end(request, response);                           // 로그아웃: 지우고 쿠키 삭제
+```
+
+| `SessionOptions` | 기본값 | 설명 |
+|---|---|---|
+| `cookie` | `"session"` | 쿠키 이름 |
+| `idle` | 30분 | 이 시간 동안 요청이 없으면 끝남 |
+| `lifetime` | 24시간 | 계속 사용해도 이 시간이 지나면 끝남 |
+| `max_sessions` | 100,000 | 넘으면 가장 오래 쓰지 않은 세션부터 끝남 |
+| `secure` | `true` | https에서만 쿠키를 보냄. 평문 http로 시험하면 `false` |
+| `same_site`, `path`, `domain` | `"Lax"`, `"/"`, 없음 | 쿠키 속성 |
+
+- 프로그램이 끝나면 세션도 사라집니다. 서버를 다시 시작하면 다시 로그인해야 합니다.
+- 서버 여러 대가 세션을 함께 쓸 수 없습니다. 그럴 때는 데이터베이스 같은 공용 저장소를 직접 사용하세요.
+- 비밀번호를 바꾼 사용자의 다른 세션을 모두 끝내는 기능은 없습니다. 세션에 비밀번호 변경 번호를 함께 저장해 확인하세요.
+- `SameSite=Lax`는 다른 사이트의 `POST`에 쿠키가 실리는 것을 막습니다. `"None"`으로 바꾸면 CSRF 대책을 따로 두세요.
+
+## 비밀번호
+
+`<ieum/itda/password.hpp>`는 비밀번호를 scrypt로 저장합니다. TLS 모듈(`ITDA_TLS=ON`, `ieum::itda_tls`)에 들어 있습니다.
+
+```cpp
+const std::string stored = co_await itda::hash_password(password);       // 가입: stored를 저장
+const bool ok = co_await itda::verify_password(password, stored);        // 로그인
+```
+
+- 저장하는 문자열은 `$scrypt$ln=14,r=8,p=5$<salt>$<hash>` 형식이며 salt는 매번 새로 만듭니다.
+- **일부러 느립니다.** 확인 한 번에 약 0.2초(i7-9750H)가 걸립니다. 전용 스레드에서 계산하므로 다른 요청은 계속 처리됩니다.
+- 동시에 4개까지 계산하며 하나가 16 MiB를 씁니다. 대기가 64개를 넘으면 `http::Error(503)`을 던집니다. 로그인 경로에는 [요청 수 제한](#요청-수-제한)을 함께 거세요.
+- 없는 사용자라면 `stored`에 빈 문자열을 넣어 호출하세요. 있는 사용자와 같은 시간이 걸려, 응답 시간으로 가입 여부를 알 수 없습니다.
+- 비밀번호는 1024바이트까지입니다. 평문 비밀번호를 기록(로그)에 남기지 마세요.
+
 
 ## 클라이언트 주소
 
