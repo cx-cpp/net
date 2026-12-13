@@ -26,6 +26,7 @@ struct Connection {
     virtual int fd() const noexcept = 0;
     virtual void park() noexcept = 0;                  // as TcpStream::park
     virtual void resume(EventLoop &loop) noexcept = 0;
+    virtual bool negotiated_http2() const noexcept { return false; } // by ALPN
 };
 
 // A connection to the server of url, with the TLS handshake done for https.

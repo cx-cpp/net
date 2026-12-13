@@ -1,6 +1,7 @@
 #pragma once
 #include "hpack.hpp"
 #include "coroutine_internal.hpp"
+#include "http2_frames_internal.hpp"
 #include "http_internal.hpp"
 #include <deque>
 #include <map>
@@ -31,8 +32,6 @@ struct H2Stream {
 
 class H2 {
 public:
-    static constexpr std::string_view preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-
     H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes);
     void process(std::string &buffer); // handles every complete frame in it
     void tick();                       // acts on the deadlines that have passed
@@ -115,10 +114,10 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     co_await Start{writer};
     try {
         const auto preface_deadline = Clock::now() + limits.header;
-        while (buffer.size() < H2::preface.size() && H2::preface.starts_with(buffer))
+        while (buffer.size() < h2::preface.size() && h2::preface.starts_with(buffer))
             if (!co_await fill(stream, buffer, preface_deadline)) break;
-        if (buffer.starts_with(H2::preface)) {
-            buffer.erase(0, H2::preface.size());
+        if (buffer.starts_with(h2::preface)) {
+            buffer.erase(0, h2::preface.size());
             std::array<char, 16384> chunk;
             while (true) {
                 h2->process(buffer);

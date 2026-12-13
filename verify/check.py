@@ -188,6 +188,41 @@ def main():
             server.wait()
         shutil.rmtree(work)
 
+def h2_checks(certs):
+    section("HTTP/2 클라이언트 (itda -> Node의 HTTP/2 서버)")
+    node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "h2_origin.js"), certs], stdout=subprocess.PIPE, text=True)
+    try:
+        plain, secure = node.stdout.readline().split()
+        h2c, h2 = f"http://127.0.0.1:{plain}", f"https://localhost:{secure}"
+        ca = f"{certs}/ca.pem"
+        got = ask("/get", url=h2 + "/hello", http2=1, ca=ca)
+        check("https: ALPN으로 HTTP/2", "get https://.../hello, http2", got, got == "status=200 bytes=13 start=hello GET abc")
+        got = ask("/get", url=h2c + "/hello", http2=1)
+        check("http: 처음부터 HTTP/2 (h2c)", "get http://.../hello, http2", got, got == "status=200 bytes=13 start=hello GET abc")
+        got = ask("/get", url=h2c + "/echo", http2=1, send=1000000)
+        check("1 MB 업로드 (서버 창 65535바이트)", "POST 1000000바이트", got, f"received 1000000 sum {1000000 * ord('u') % 65536}" in got)
+        got = ask("/get", url=h2c + "/big", http2=1, max=4 * 1024 * 1024)
+        check("3 MiB 내려받기", "get .../big, max 4 MiB", got[:40], got.startswith(f"status=200 bytes={3 * 1024 * 1024}"))
+        got = ask("/get", url=h2c + "/big", http2=1)
+        check("응답 크기 제한", "get .../big, max 1 MiB", got, "larger than max_response_body" in got)
+        got = ask("/get", url=h2c + "/gzip", http2=1)
+        check("HTTP/2 응답의 gzip 해제", "get .../gzip", got, got.startswith("status=200 bytes=1200"))
+        got = ask("/get", url=h2c + "/never", http2=1, timeout=300)
+        check("응답이 없으면 timeout", "get .../never, timeout 300 ms", got, got.startswith("error=") and "timed out" in got)
+        got = ask("/burst", url=h2 + "/slow", n=20)
+        ms = int(got.split("ms=")[1].split()[0])
+        check("동시 요청 20개가 연결 하나를 함께 씀", "각각 300 ms 걸리는 요청 20개", got, got.count("[") == 1 and ms < 1500)
+        ask("/burst", url=h2c + "/hello", n=0)  # leaves a connection to reuse
+        got = ask("/burst", url=h2c + "/refused-once", n=0)
+        check("거부된 요청(REFUSED_STREAM)은 다시 보냄", "쓰던 연결에서 서버가 첫 시도를 거부", got, "second time" in got and "error=" not in got)
+        got = ask("/burst", url=h2c + "/goaway", n=3)
+        check("GOAWAY 뒤에는 새 연결", "응답마다 GOAWAY를 보내는 서버에 4번", got, got.count("error=") == 0 and "requests=4" in got)
+        got = curl("/seen", "--http2-prior-knowledge", port=int(plain))[2].decode()
+        check("서버가 본 것", "Node 서버의 기록", got, "/never:8" in got and "/big:8" in got)
+    finally:
+        node.terminate()
+        node.wait()
+
 def checks(restart, certs, public, content):
     server = restart()
     def threads():
@@ -245,6 +280,11 @@ def checks(restart, certs, public, content):
     check("(대조) 폐기 목록 없이는 접속됨", "폐기된 서버 인증서, crl_file 없음", got, got.startswith("status=200"))
     got = ask("/get", url=f"https://localhost:{PORT + 2}/hello", ca=f"{certs}/ca.pem", crl=f"{certs}/ca.crl")
     check("클라이언트 crl_file은 폐기된 서버를 거부", "같은 요청에 crl_file 추가", got, got.startswith("error="))
+
+    if shutil.which("node"):
+        h2_checks(certs)
+    else:
+        check("HTTP/2 클라이언트", "node 명령이 없음", "건너뜀", None)
 
     section("TCP: 쓰기만 닫기 (itda -> 파이썬 서버)")
     half = start(socketserver.ThreadingTCPServer(("127.0.0.1", 0), HalfPeer))

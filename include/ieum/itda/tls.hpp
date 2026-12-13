@@ -62,6 +62,7 @@ public:
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     int fd() const noexcept { return tcp_.fd(); }
     void offer_http2() noexcept;              // server side, before the handshake: accept "h2" by ALPN
+    void offer_protocols() noexcept; // a client's ALPN: h2, then http/1.1
     bool negotiated_http2() const noexcept;   // after the handshake
     std::string client_name() const;          // server side, after the handshake: CN of the verified client certificate, else empty
     void shutdown_send() noexcept;            // close_notify and no more writing; reading still works

@@ -562,6 +562,64 @@ void test_turned_off() {
     client.join();
 }
 
+// The client against this server, over plain HTTP/2.
+Task<> one_of_many(const http::Client &client, std::string url, int &answered) {
+    const auto reply = co_await client.get(url);
+    CHECK(reply.status == 200 && reply.body == "slow\n");
+    ++answered;
+}
+
+Task<Response> who(Request request) { co_return Response::text(std::to_string(request.major_version) + " " + request.header("x-a", "-")); }
+Task<Response> larger() { co_return Response::text(std::string(3 * 1024 * 1024, 'L')); }
+Task<Response> count(Request request) { co_return Response::text(std::to_string(request.body.size())); }
+Task<Response> give_up(Request request) { // the time limit cancels the request it makes
+    co_await http::get(request.query("url"), {.http2 = true});
+    co_return Response::text("late");
+}
+
+Task<> client_checks(EventLoop &loop, std::string base, std::string unlimited, State<Uploads> seen) {
+    http::ClientOptions options{.headers = {{"X-A", "b"}, {"Keep-Alive", "1"}}, .max_response_body = 4 * 1024 * 1024, .http2 = true};
+    const http::Client client(options);
+    for (int i = 0; i < 3; ++i) CHECK((co_await client.get(base + "/who")).body == "2 b");
+    CHECK((co_await client.get(base + "/larger")).body == std::string(3 * 1024 * 1024, 'L'));
+    CHECK((co_await client.post(base + "/count", std::string(900'000, 'p'))).body == "900000");
+    CHECK((co_await client.fetch("HEAD", base + "/who")).status == 200);
+    int answered = 0;
+    const auto start = Clock::now();
+    for (int i = 0; i < 150; ++i) EventLoop::current().spawn(one_of_many(client, base + "/slow", answered)); // more than one connection takes
+    while (answered < 150) co_await sleep_for(5ms);
+    CHECK(Clock::now() - start < 2s);
+    CHECK((co_await http::get(base + "/who", {.http2 = true})).body == "2 -");
+    CHECK((co_await http::get(base + "/who")).body == "1 -"); // off unless asked for
+    bool refused = false;
+    try { co_await http::get(base + "/larger", {.http2 = true}); } catch (const std::runtime_error &) { refused = true; }
+    CHECK(refused);
+    const auto late = co_await http::get(base + "/give-up?url=" + unlimited + "/forever");
+    CHECK(late.status == 503);
+    for (int i = 0; i < 200 && !seen->failed; ++i) co_await sleep_for(5ms);
+    CHECK(seen->failed == 1); // the server was told, and cancelled its handler too
+    loop.stop();
+}
+
+void test_client() {
+    State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/who", who).get("/slow", slow).get("/larger", larger).post("/count", count).get("/give-up", give_up);
+    http::Router endless;
+    endless.get("/forever", wait_long, seen); // no time limit, so only the reset can cancel it
+    TcpListener other(loop, "127.0.0.1", 0);
+    http::Timeouts none;
+    none.handler = 0ms;
+    loop.spawn(http::serve(loop, other, endless, none));
+    http::Timeouts timeouts;
+    timeouts.handler = 300ms;
+    loop.spawn(http::serve(loop, listener, router, timeouts));
+    loop.spawn(client_checks(loop, "http://127.0.0.1:" + std::to_string(listener.port()), "http://127.0.0.1:" + std::to_string(other.port()), seen));
+    loop.run();
+}
+
 int main() {
     test_hpack();
     test_requests();
@@ -574,5 +632,6 @@ int main() {
     test_streamed_body_rate();
     test_cancelled_streams();
     test_turned_off();
+    test_client();
     std::puts("all http2 tests passed");
 }

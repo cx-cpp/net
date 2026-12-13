@@ -350,6 +350,10 @@ Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path di
     CHECK(co_await fails_with(http::get(url, nobody), ""));
     CHECK(co_await fails_with(http::get(url, stranger), ""));
     CHECK((co_await http::get(url, known)).body == "[alice]"); // the server survived the refusals
+    http::ClientOptions over_h2 = known;
+    over_h2.http2 = true;
+    const http::Client shared(over_h2);
+    for (int i = 0; i < 3; ++i) CHECK((co_await shared.get(url)).body == "[alice]");
     http::WebSocket ws = co_await http::connect_websocket("wss" + url.substr(5) + "ws", known);
     CHECK(co_await ws.receive() == "[alice]");
     CHECK(!co_await ws.receive() && ws.close_code() == 1000);

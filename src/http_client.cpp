@@ -1,4 +1,6 @@
 #include "client_internal.hpp"
+#include "http2_client_internal.hpp"
+#include <thread>
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
@@ -122,6 +124,22 @@ struct Pool {
     const ClientOptions options;
     std::mutex mutex{};
     std::map<std::string, std::vector<Idle>> idle{};
+    // HTTP/2 connections stay here while they are used. They are kept per thread, so no thread touches another's.
+    std::map<std::pair<std::thread::id, std::string>, std::vector<std::shared_ptr<H2Client>>> shared{};
+
+    std::shared_ptr<H2Client> take_shared(const std::string &key) {
+        const std::lock_guard lock(mutex);
+        auto &kept = shared[{std::this_thread::get_id(), key}];
+        std::erase_if(kept, [](const auto &c) { return !c->alive(); });
+        for (const auto &c : kept)
+            if (c->usable(EventLoop::current())) return c;
+        return nullptr;
+    }
+    void keep_shared(const std::string &key, std::shared_ptr<H2Client> client) {
+        const std::lock_guard lock(mutex);
+        auto &kept = shared[{std::this_thread::get_id(), key}];
+        if (kept.size() < max_idle) kept.push_back(std::move(client));
+    }
 
     // The newest kept connection to key that the server has not closed or written to.
     std::unique_ptr<Connection> take(const std::string &key) {
@@ -175,10 +193,25 @@ Task<Response> send_one(std::string method, detail::Url target, const std::strin
     const std::string key = (target.tls ? "https://" : "http://") + target.host + ':' + std::to_string(target.port);
     const bool repeatable = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE";
     while (true) {
-        std::unique_ptr<detail::Connection> connection = pool ? pool->take(key) : nullptr;
-        const bool reused = connection != nullptr;
-        if (reused) connection->resume(EventLoop::current());
-        else connection = co_await detail::open_connection(target, options, deadline);
+        std::shared_ptr<detail::H2Client> h2 = options.http2 && pool ? pool->take_shared(key) : nullptr;
+        std::unique_ptr<detail::Connection> connection = pool && !h2 ? pool->take(key) : nullptr;
+        const bool reused = h2 || connection;
+        if (connection) connection->resume(EventLoop::current());
+        else if (!h2) {
+            connection = co_await detail::open_connection(target, options, deadline);
+            if (options.http2 && (!target.tls || connection->negotiated_http2())) {
+                h2 = std::make_shared<detail::H2Client>(std::move(connection));
+                if (pool) pool->keep_shared(key, h2);
+            }
+        }
+        if (h2) {
+            bool repeat = false;
+            try { co_return co_await h2->send(method, target, body, options, deadline, repeat); }
+            catch (const std::exception &) {
+                if (!reused || !repeat || Clock::now() >= deadline) throw;
+            }
+            continue;
+        }
         detail::Received received;
         try {
             co_await connection->write_all(std::as_bytes(std::span(request)), deadline);

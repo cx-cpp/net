@@ -231,6 +231,11 @@ TlsStream::~TlsStream() {
     ERR_clear_error();
 }
 
+void TlsStream::offer_protocols() noexcept {
+    static constexpr unsigned char offered[] = "\2h2\x08http/1.1";
+    SSL_set_alpn_protos(ssl_, offered, sizeof offered - 1);
+}
+
 void TlsStream::offer_http2() noexcept { SSL_set_ex_data(ssl_, http2_index(), this); }
 
 bool TlsStream::negotiated_http2() const noexcept {
@@ -347,6 +352,7 @@ struct TlsConnection : detail::Connection {
     int fd() const noexcept override { return stream.fd(); }
     void park() noexcept override { stream.park(); }
     void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
+    bool negotiated_http2() const noexcept override { return stream.negotiated_http2(); }
 };
 
 Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline) {
@@ -358,6 +364,7 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
         if (!options.crl_file.empty()) context->add_revocation_list(options.crl_file);
     }
     auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
+    if (options.http2) connection->stream.offer_protocols();
     co_await connection->stream.handshake(deadline);
     co_return connection;
 }

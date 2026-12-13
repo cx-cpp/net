@@ -51,6 +51,7 @@ int main() {
 
 | 문서 | 내용 |
 |---|---|
+| [서버 만들기 가이드](docs/guide/README.md) | 첫 서버, REST API, 채팅, 파일 업로드, HTTPS, TCP |
 | [사용법](docs/usage/README.md) | 설치, 서버, 클라이언트, TLS, JSON |
 | [API 레퍼런스](docs/usage/06-api-reference.md) | 공개 타입과 함수 |
 | [벤치마크](docs/benchmarks/README.md) | 비교 결과와 측정 방법 |
@@ -80,7 +81,7 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | kTLS, HTTP/2 클라이언트, HTTP/2 위의 WebSocket, io_uring |
+| 향후 지원 예정 | kTLS, HTTP/2 위의 WebSocket, io_uring |
 
 ## 제한 사항
 
@@ -88,7 +89,7 @@ int main() {
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 대신 조각마다의 시간 제한과 [최소 전송 속도](docs/usage/04-http-server.md#크기와-시간-제한)를 적용합니다.
 - 압축(gzip 응답 해제, permessage-deflate)은 `ITDA_ZLIB=ON`인 선택 모듈입니다. 서버는 HTTP 응답을 압축하지 않습니다.
-- HTTP 클라이언트는 HTTP/1.1만 지원하며, 응답 본문을 전부 메모리에 받습니다. 최대 크기는 `ClientOptions::max_response_body`(기본 1 MiB)입니다.
+- HTTP 클라이언트는 응답 본문을 전부 메모리에 받습니다. HTTP/2는 `ClientOptions::http2`를 켜야 사용합니다. 최대 크기는 `ClientOptions::max_response_body`(기본 1 MiB)입니다.
 - 파일의 내용은 페이지 캐시에 없으면 별도 스레드에서 읽습니다. 파일 열기와 경로 확인은 루프에서 합니다.
 - 오류 응답을 보낸 직후 연결을 닫는 경우, 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.
 - `co_await` 없이 오래 계산하는 코드는 다른 작업에 실행 기회를 넘기지 않습니다. 한 연결의 읽기와 쓰기는 32번마다 다른 작업에 차례를 넘깁니다.

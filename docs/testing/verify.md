@@ -22,6 +22,7 @@ python3 libs/itda/verify/check.py build/itda_verify_server
 | `shutdown_send` | 파이썬 TCP 서버 |
 | WebSocket 서버의 하위 프로토콜, 압축 | 파이썬으로 따로 작성한 클라이언트 |
 | WebSocket 클라이언트 | 파이썬 서버, itda의 `wss` 서버 |
+| HTTP/2 클라이언트(ALPN, h2c, 업로드·다운로드, 동시 요청, 거부·GOAWAY) | Node의 `http2` 서버 (`node`가 없으면 건너뜀) |
 | 이름 조회와 디스크 읽기를 다른 스레드에서 함 | 서버 프로세스의 스레드 수 |
 
 ## 확인하지 않는 것
