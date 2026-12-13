@@ -162,7 +162,9 @@ def main():
             servers[-1].terminate()
             servers[-1].wait()
         servers.append(subprocess.Popen([binary, str(PORT), certs, public], stdout=subprocess.PIPE, text=True))
-        if "listening" not in servers[-1].stdout.readline(): sys.exit("the server did not start (ports 9300-9302 in use?)")
+        global ktls_built
+        ktls_built = servers[-1].stdout.readline().strip() == "ktls yes"
+        if "listening" not in servers[-1].stdout.readline(): sys.exit("the server did not start (ports 9300-9303 in use?)")
         return servers[-1]
     try:
         checks(restart, certs, public, content)
@@ -223,6 +225,53 @@ def h2_checks(certs):
         node.terminate()
         node.wait()
 
+def kernel_sends():
+    """How many connections have had the kernel encrypt their output, since boot; None without the tls module."""
+    try:
+        return sum(int(l.split()[1]) for l in open("/proc/net/tls_stat") if l.split()[0] in ("TlsTxSw", "TlsTxDevice"))
+    except FileNotFoundError: return None
+
+def ktls_checks(certs, public, content):
+    section("kTLS: 커널 암호화와 TLS 위의 sendfile (상대: curl, 파이썬 TLS)")
+    if not ktls_built or kernel_sends() is None:
+        return check("kTLS", "OpenSSL 또는 커널이 지원하지 않음", "건너뜀 (커널은 modprobe tls)", None)
+    url = dict(port=PORT + 3, scheme="https", host="localhost")
+    for version, option in (("TLS 1.3", ["--tlsv1.3"]), ("TLS 1.2", ["--tls-max", "1.2"])):
+        before = kernel_sends()
+        status, _, body = curl("/static/data.txt", "--cacert", f"{certs}/ca.pem", "--http1.1", *option, **url)
+        check(f"{version}: 커널이 암호화해서 파일 전송", "GET /static/data.txt", f"{status}, 원본과 {'같음' if body == content else '다름'}, /proc/net/tls_stat의 송신 {before} -> {kernel_sends()}",
+              status == 200 and body == content and kernel_sends() > before)
+    status, _, body = curl("/static/data.txt", "--cacert", f"{certs}/ca.pem", "--http1.1", "-H", "Range: bytes=100000-300007", **url)
+    check("sendfile로 범위 요청", "Range: bytes=100000-300007", f"{status}, {len(body)}바이트", status == 206 and body == content[100000:300008])
+    status, _, body = curl("/static/data.txt", "--cacert", f"{certs}/ca.pem", "--http2", **url)
+    check("kTLS 연결의 HTTP/2", "GET (HTTP/2)", f"{status}, {len(body)}바이트", status == 200 and body == content)
+    context = ssl.create_default_context(cafile=f"{certs}/ca.pem")
+    with context.wrap_socket(socket.create_connection(("127.0.0.1", PORT + 3), timeout=5), server_hostname="localhost") as s:
+        for _ in range(3):  # several requests on the connection
+            s.sendall(b"GET /static/data.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+        got = b""
+        while got.count(content[-64:]) < 3:
+            piece = s.recv(65536)
+            if not piece: break
+            got += piece
+    check("한 연결에서 파일 3번", "GET 3개를 이어 보냄", f"{len(got)}바이트", got.count(content) == 3)
+    with open(f"{public}/huge.bin", "wb") as f:
+        f.truncate(32 * 1024 * 1024)  # more than the socket buffers take
+    try:
+        for _ in range(3):
+            # FIN first, then a close with data unread: the server's next write gets EPIPE, which would raise SIGPIPE.
+            s = context.wrap_socket(socket.create_connection(("127.0.0.1", PORT + 3), timeout=5), server_hostname="localhost")
+            s.sendall(b"GET /static/huge.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+            s.recv(100)
+            s.shutdown(socket.SHUT_WR)
+            time.sleep(0.1)
+            s.close()
+    except OSError:
+        pass  # the server is gone; the next request says so
+    time.sleep(0.3)
+    status = curl("/hello", "--cacert", f"{certs}/ca.pem", **url)[0]
+    check("전송 중에 끊겨도 서버가 살아 있음", "파일을 받다가 3번 강제 종료", f"다음 요청 {status or '실패 (서버가 죽었습니다)'}", status == 200)
+
 def checks(restart, certs, public, content):
     server = restart()
     def threads():
@@ -258,6 +307,8 @@ def checks(restart, certs, public, content):
     for name, why, alert in (("bob", "폐기된 인증서", "certificate revoked"), ("mallory", "다른 곳에서 발급한 인증서", "unknown ca")):
         status, _, body = tls(*who(name))
         check(f"{why}는 거부", f"{name}의 인증서", body, status is None and alert in body)
+
+    ktls_checks(certs, public, content)
 
     section("HTTP 클라이언트 (itda -> 파이썬 서버)")
     origin = start(ThreadingHTTPServer(("127.0.0.1", 0), Origin))

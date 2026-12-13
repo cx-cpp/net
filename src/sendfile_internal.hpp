@@ -7,23 +7,38 @@
 
 namespace ieum::itda::http::detail {
 
-// sendfile(2) has no MSG_NOSIGNAL, so SIGPIPE is held back for the call, and one that the call raised is taken off the thread.
-inline ssize_t sendfile_quietly(int socket, int file, std::size_t count) noexcept {
-    sigset_t pipe, old, pending;
-    ::sigemptyset(&pipe);
-    ::sigaddset(&pipe, SIGPIPE);
-    ::pthread_sigmask(SIG_BLOCK, &pipe, &old);
-    ::sigpending(&pending);
-    const bool was_pending = ::sigismember(&pending, SIGPIPE) == 1; // then it is the program's own, and stays
-    const ssize_t n = ::sendfile(socket, file, nullptr, count);
-    const int error = errno;
-    if (n < 0 && error == EPIPE && !was_pending) {
-        const timespec now{};
-        ::sigtimedwait(&pipe, nullptr, &now);
+// Holds SIGPIPE back for calls that cannot pass MSG_NOSIGNAL; one that they raised is taken off the thread. errno is kept.
+class QuietPipe {
+public:
+    QuietPipe() noexcept {
+        ::sigemptyset(&pipe_);
+        ::sigaddset(&pipe_, SIGPIPE);
+        ::pthread_sigmask(SIG_BLOCK, &pipe_, &old_);
+        sigset_t pending;
+        ::sigpending(&pending);
+        was_pending_ = ::sigismember(&pending, SIGPIPE) == 1; // then it is the program's own, and stays
     }
-    ::pthread_sigmask(SIG_SETMASK, &old, nullptr);
-    errno = error;
-    return n;
+    QuietPipe(const QuietPipe &) = delete;
+    ~QuietPipe() {
+        const int error = errno;
+        sigset_t pending;
+        ::sigpending(&pending);
+        if (!was_pending_ && ::sigismember(&pending, SIGPIPE) == 1) {
+            const timespec now{};
+            ::sigtimedwait(&pipe_, nullptr, &now);
+        }
+        ::pthread_sigmask(SIG_SETMASK, &old_, nullptr);
+        errno = error;
+    }
+
+private:
+    sigset_t pipe_, old_;
+    bool was_pending_;
+};
+
+inline ssize_t sendfile_quietly(int socket, int file, std::size_t count) noexcept {
+    const QuietPipe quiet;
+    return ::sendfile(socket, file, nullptr, count);
 }
 
 // Sends the next count bytes of file without copying them through user space; false when the file ends first.

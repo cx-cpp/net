@@ -2,6 +2,7 @@
 #include "accept_internal.hpp"
 #include "client_internal.hpp"
 #include "http1_internal.hpp"
+#include <unistd.h>
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
@@ -203,10 +204,14 @@ int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
 }
 
 TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(SSL_new(context.native())) {
-    BIO *bio = ssl_ ? BIO_new(bio_method()) : nullptr;
+    kernel_ = context.ktls_;
+    BIO *bio = !ssl_ ? nullptr : kernel_ ? BIO_new_socket(tcp_.fd(), BIO_NOCLOSE) : BIO_new(bio_method());
     if (!bio) { SSL_free(ssl_); throw std::bad_alloc(); }
     socket_ = {tcp_.fd(), false};
-    BIO_set_data(bio, &socket_);
+    if (!kernel_) BIO_set_data(bio, &socket_);
+#ifdef SSL_OP_ENABLE_KTLS
+    if (kernel_) SSL_set_options(ssl_, SSL_OP_ENABLE_KTLS);
+#endif
     SSL_set_bio(ssl_, bio, bio); // one BIO for both directions, owned by the SSL
     SSL_set_accept_state(ssl_);
 }
@@ -219,9 +224,44 @@ TlsStream::TlsStream(TcpStream tcp, TlsContext &context, const std::string &serv
     else if (SSL_set_tlsext_host_name(ssl_, server_name.c_str()) != 1 || SSL_set1_host(ssl_, server_name.c_str()) != 1) fail_with_queue("setting the expected host name");
 }
 
+bool TlsContext::enable_ktls() noexcept {
+#if defined(SSL_OP_ENABLE_KTLS) && !defined(OPENSSL_NO_KTLS)
+    return ktls_ = true;
+#else
+    return false;
+#endif
+}
+
+// OpenSSL's socket BIO writes without MSG_NOSIGNAL, so SIGPIPE is held back around the calls that may write.
+void TlsStream::shut() noexcept {
+    std::optional<http::detail::QuietPipe> quiet;
+    if (kernel_) quiet.emplace();
+    ERR_clear_error();
+    SSL_shutdown(ssl_);
+}
+
+bool TlsStream::sends_files() const noexcept { return kernel_ && BIO_get_ktls_send(SSL_get_wbio(ssl_)); }
+
+Task<bool> TlsStream::send_file(int file, std::size_t count, Deadline deadline) {
+    off_t at = ::lseek(file, 0, SEEK_CUR);
+    while (count) {
+        co_await tcp_.turn();
+        ERR_clear_error();
+        ossl_ssize_t n;
+        { const http::detail::QuietPipe quiet; n = SSL_sendfile(ssl_, file, at, count, 0); }
+        if (n > 0) at += n, count -= static_cast<std::size_t>(n);
+        else if (n == 0) break;
+        else if (!co_await next(static_cast<int>(n), "tls sendfile", deadline)) throw_errc(std::errc::broken_pipe, "tls sendfile");
+    }
+    ::lseek(file, at, SEEK_SET);
+    co_return count == 0;
+}
+
 void TlsStream::close() noexcept {
-    if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); } // one best-effort attempt, the socket is still open here
+    if (established_ && !broken_) shut(); // one best-effort attempt, the socket is still open here
     established_ = false;
+    std::optional<http::detail::QuietPipe> quiet; // closing a kTLS socket sends what the kernel still holds
+    if (kernel_) quiet.emplace();
     tcp_.close();
 }
 
@@ -262,8 +302,10 @@ std::string TlsStream::client_name() const {
 }
 
 void TlsStream::shutdown_send() noexcept {
-    if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); }
+    if (established_ && !broken_) shut();
     established_ = false;
+    std::optional<http::detail::QuietPipe> quiet;
+    if (kernel_) quiet.emplace();
     ::shutdown(tcp_.fd(), SHUT_WR);
 }
 
@@ -296,7 +338,12 @@ Task<bool> TlsStream::next(int result, const char *what, Deadline deadline) {
 Task<> TlsStream::handshake(Deadline deadline) {
     while (true) {
         ERR_clear_error();
-        const int result = SSL_is_server(ssl_) ? SSL_accept(ssl_) : SSL_connect(ssl_);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet;
+            if (kernel_) quiet.emplace();
+            result = SSL_is_server(ssl_) ? SSL_accept(ssl_) : SSL_connect(ssl_);
+        }
         if (result == 1) { established_ = true; co_return; }
         if (!co_await next(result, "tls handshake", deadline)) throw_errc(std::errc::connection_reset, "tls handshake");
     }
@@ -307,7 +354,12 @@ Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline dea
         ERR_clear_error();
         std::size_t n = 0;
         co_await tcp_.turn();
-        const int result = SSL_read_ex(ssl_, buffer.data(), buffer.size(), &n);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet; // reading may answer with an alert or a key update
+            if (kernel_) quiet.emplace();
+            result = SSL_read_ex(ssl_, buffer.data(), buffer.size(), &n);
+        }
         if (result == 1) co_return n;
         if (!co_await next(result, "tls read", deadline)) co_return 0;
     }
@@ -319,7 +371,12 @@ Task<> TlsStream::write_all(std::span<const std::byte> data, Deadline deadline) 
         std::size_t n = 0;
         co_await tcp_.turn();
         socket_.more = hold_ || data.size() > SSL3_RT_MAX_PLAIN_LENGTH; // one record per call
-        const int result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet;
+            if (kernel_) quiet.emplace();
+            result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
+        }
         if (result == 1) data = data.subspan(n);
         else if (!co_await next(result, "tls write", deadline)) throw_errc(std::errc::broken_pipe, "tls write");
     }
@@ -371,7 +428,11 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
 } // namespace
 
 namespace {
-std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key) { return std::make_shared<TlsContext>(certificate, private_key); }
+std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key, bool ktls) {
+    auto context = std::make_shared<TlsContext>(certificate, private_key);
+    if (ktls) context->enable_ktls(); // without support the server runs as usual
+    return context;
+}
 Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits) {
     return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits);
 }

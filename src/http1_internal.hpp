@@ -21,13 +21,18 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     stream.hold(!head_only && !bodiless && source.length.value_or(0) > 0);
     co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
     if (head_only || bodiless) co_return true;
-    if constexpr (std::is_same_v<Stream, TcpStream>) { // TLS has to see the bytes
-        if (source.file >= 0 && *source.length >= file_piece) { // a smaller one is cheaper to copy
+    if constexpr (std::is_same_v<Stream, TcpStream> || requires { stream.sends_files(); }) { // TLS only when the kernel encrypts
+        bool direct = source.file >= 0 && *source.length >= file_piece; // a smaller one is cheaper to copy
+        if constexpr (requires { stream.sends_files(); }) direct = direct && stream.sends_files();
+        if (direct) {
             stream.hold(false); // the held head leaves with the start of the file
             for (std::uint64_t left = *source.length; left;) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(left, file_piece));
                 co_await ieum::itda::detail::warm_file(source.file, ::lseek(source.file, 0, SEEK_CUR), n);
-                if (!co_await send_file(stream, source.file, n, Clock::now() + limit)) co_return false; // it shrank
+                bool whole;
+                if constexpr (std::is_same_v<Stream, TcpStream>) whole = co_await send_file(stream, source.file, n, Clock::now() + limit);
+                else whole = co_await stream.send_file(source.file, n, Clock::now() + limit);
+                if (!whole) co_return false; // it shrank
                 left -= n;
                 co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block
             }

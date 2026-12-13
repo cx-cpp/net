@@ -1,6 +1,6 @@
 // A server with the features to check switched on; check.py starts it and talks to it with other programs.
 // It listens on 127.0.0.1 only. usage: itda_verify_server <port> <certificate dir> <public dir>
-// port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked.
+// port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS.
 #include <ieum/itda.hpp>
 #include <ieum/itda/compress.hpp>
 #include <ieum/itda/tls.hpp>
@@ -103,12 +103,15 @@ int main(int argc, char **argv) {
     asking.request_client_certificate(certs + "ca.pem");
     asking.add_revocation_list(certs + "ca.crl");
     TlsContext revoked(certs + "revoked.pem", certs + "revoked.key");
+    TlsContext kernel(certs + "server.pem", certs + "server.key");
+    std::printf("ktls %s\n", kernel.enable_ktls() ? "yes" : "no");
 
     EventLoop loop;
-    TcpListener plain(loop, "127.0.0.1", port), tls(loop, "127.0.0.1", port + 1), bad(loop, "127.0.0.1", port + 2);
+    TcpListener plain(loop, "127.0.0.1", port), tls(loop, "127.0.0.1", port + 1), bad(loop, "127.0.0.1", port + 2), ktls(loop, "127.0.0.1", port + 3);
     loop.spawn(http::serve(loop, plain, router));
     loop.spawn(http::serve_tls(loop, tls, asking, router));
     loop.spawn(http::serve_tls(loop, bad, revoked, router));
+    loop.spawn(http::serve_tls(loop, ktls, kernel, router));
     std::printf("listening on 127.0.0.1:%d (http), :%d and :%d (https)\n", port, port + 1, port + 2);
     std::fflush(stdout);
     loop.run();

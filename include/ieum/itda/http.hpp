@@ -239,13 +239,14 @@ struct Options {
     Timeouts timeouts{};
     Limits limits{};
     std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
+    bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
 };
 
 class Router;
 
 namespace detail {
 void run_impl(const Options &options, Handler handler);
-using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key);
+using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls);
 using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
 void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
 

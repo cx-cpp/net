@@ -49,7 +49,7 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::shared_ptr<void> tls; // one context for all threads
     if (!options.certificate.empty() || !options.private_key.empty()) {
         if (!g_make_tls) throw std::logic_error("itda: HTTPS needs the TLS module: link ieum::itda_tls and include <ieum/itda/tls.hpp>");
-        tls = g_make_tls(options.certificate, options.private_key);
+        tls = g_make_tls(options.certificate, options.private_key, options.ktls);
     }
     const std::size_t count = std::max<std::size_t>(options.threads, 1);
     Limits limits = options.limits;

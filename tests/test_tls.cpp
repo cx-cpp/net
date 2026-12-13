@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <netinet/in.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -515,6 +516,56 @@ void test_client_certificate(const std::filesystem::path &dir) {
     raw.join();
 }
 
+// With enable_ktls (which changes nothing without support): files arrive whole, and a client that leaves in the middle of one does not
+// raise SIGPIPE, neither while sending nor when the socket is closed with records still queued in the kernel.
+void test_ktls(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    std::filesystem::create_directories(dir / "files");
+    std::ofstream(dir / "files" / "small.bin") << std::string(300'000, 'k');
+    std::ofstream(dir / "files" / "huge.bin") << "";
+    std::filesystem::resize_file(dir / "files" / "huge.bin", 32 * 1024 * 1024); // more than the socket buffers take
+    TlsContext context(path("cert.pem"), path("key.pem"));
+    context.enable_ktls();
+    http::Router router;
+    router.files("/f", path("files"));
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve_tls(loop, listener, context, router));
+    std::thread client([&, port = listener.port()] {
+        SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+        const auto ask = [&](const std::string &target, bool leave) {
+            SSL *ssl = SSL_new(ctx);
+            const int fd = open_to(port);
+            SSL_set_fd(ssl, fd);
+            const std::string request = "GET " + target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+            CHECK(SSL_connect(ssl) == 1 && SSL_write(ssl, request.data(), static_cast<int>(request.size())) > 0);
+            std::string out;
+            std::array<char, 16384> buffer;
+            for (int n; (n = SSL_read(ssl, buffer.data(), buffer.size())) > 0;) {
+                out.append(buffer.data(), static_cast<std::size_t>(n));
+                if (leave) break;
+            }
+            if (leave) { // FIN first, then a close with data unread: the server's next send meets EPIPE
+                ::shutdown(fd, SHUT_WR);
+                std::this_thread::sleep_for(100ms);
+            }
+            SSL_free(ssl);
+            ERR_clear_error();
+            ::close(fd);
+            return out;
+        };
+        const auto whole = ask("/f/small.bin", false);
+        CHECK(whole.ends_with("\r\n\r\n" + std::string(300'000, 'k')));
+        for (int i = 0; i < 3; ++i) ask("/f/huge.bin", true);
+        std::this_thread::sleep_for(200ms);
+        CHECK(ask("/f/small.bin", false) == whole);
+        SSL_CTX_free(ctx);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 int main() {
     char pattern[] = "/tmp/itda-tls-XXXXXX";
     CHECK(::mkdtemp(pattern));
@@ -566,6 +617,7 @@ int main() {
     test_sni(dir);
     test_client_certificate(dir);
     test_optional_certificate_and_revocation(dir);
+    test_ktls(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");
