@@ -30,13 +30,21 @@ public:
     void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem); // throws std::runtime_error
     // Server side, before serving: the handshake fails unless the client has a certificate signed by a CA in ca_file (PEM).
     void require_client_certificate(const std::string &ca_file); // throws std::runtime_error
+    // Like require_client_certificate, but a client without a certificate is let in too, with an empty client_name. A bad one still fails.
+    void request_client_certificate(const std::string &ca_file); // throws std::runtime_error
+    // Server or client, before use: certificates named in this list of revoked ones (a PEM CRL) are refused. On a server it applies to client
+    // certificates. Once a list is added, a peer whose issuer has none, or only an expired one, is refused as well. There is no OCSP.
+    void add_revocation_list(const std::string &crl_file); // throws std::runtime_error
     ssl_ctx_st *native() const noexcept { return ctx_; }
 
 private:
+    void verify_with(const std::string &ca_file, bool required);
     static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
     ssl_ctx_st *ctx_;
     bool client_side_ = false;
     std::string client_ca_; // empty: no client certificate is asked for
+    bool client_required_ = true;
+    std::vector<std::string> revocation_lists_;
     std::vector<std::pair<std::string, ssl_ctx_st *>> names_;
 };
 

@@ -9,6 +9,7 @@
 #include <optional>
 #include <openssl/bio.h>
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <stdexcept>
 #include <arpa/inet.h>
@@ -90,7 +91,7 @@ void use_certificate(SSL_CTX *ctx, const std::string &certificate_chain_pem, con
 }
 
 // SNI moves a connection to another context, which then verifies the client, so every server context gets this.
-bool verify_clients(SSL_CTX *ctx, const std::string &ca_file) {
+bool verify_clients(SSL_CTX *ctx, const std::string &ca_file, bool required) {
     static constexpr unsigned char session[] = "itda"; // without it OpenSSL fails a resumed handshake that verifies the client
     STACK_OF(X509_NAME) *names = SSL_load_client_CA_file(ca_file.c_str());
     if (!names || SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) != 1 || SSL_CTX_set_session_id_context(ctx, session, sizeof session - 1) != 1) {
@@ -98,8 +99,25 @@ bool verify_clients(SSL_CTX *ctx, const std::string &ca_file) {
         return false;
     }
     SSL_CTX_set_client_CA_list(ctx, names); // takes ownership
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    SSL_CTX_set_verify(ctx, required ? SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT : SSL_VERIFY_PEER, nullptr);
     return true;
+}
+
+// Adds every CRL of the file to the store that the context verifies with, and turns the check on.
+bool revoke_with(SSL_CTX *ctx, const std::string &crl_file) {
+    BIO *file = BIO_new_file(crl_file.c_str(), "r");
+    if (!file) return false;
+    X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+    int added = 0;
+    while (X509_CRL *crl = PEM_read_bio_X509_CRL(file, nullptr, nullptr, nullptr)) {
+        const bool stored = X509_STORE_add_crl(store, crl) == 1;
+        X509_CRL_free(crl);
+        if (!stored) break;
+        ++added;
+    }
+    BIO_free(file);
+    if (added) ERR_clear_error(); // reading past the last one leaves an error behind
+    return added && X509_STORE_set_flags(store, X509_V_FLAG_CRL_CHECK) == 1;
 }
 
 SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std::string &private_key_pem) {
@@ -125,12 +143,25 @@ TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string 
     if (!certificate_chain_pem.empty() || !private_key_pem.empty()) use_certificate(ctx_, certificate_chain_pem, private_key_pem);
 }
 
-void TlsContext::require_client_certificate(const std::string &ca_file) {
-    if (client_side_) throw std::runtime_error("itda: require_client_certificate is for server contexts");
-    if (!verify_clients(ctx_, ca_file)) fail_with_queue("loading the client CA certificates");
+void TlsContext::verify_with(const std::string &ca_file, bool required) {
+    if (client_side_) throw std::runtime_error("itda: client certificates are asked for by server contexts");
+    if (!verify_clients(ctx_, ca_file, required)) fail_with_queue("loading the client CA certificates");
     for (const auto &[name, ctx] : names_)
-        if (!verify_clients(ctx, ca_file)) fail_with_queue("loading the client CA certificates");
+        if (!verify_clients(ctx, ca_file, required)) fail_with_queue("loading the client CA certificates");
     client_ca_ = ca_file;
+    client_required_ = required;
+}
+
+void TlsContext::require_client_certificate(const std::string &ca_file) { verify_with(ca_file, true); }
+void TlsContext::request_client_certificate(const std::string &ca_file) { verify_with(ca_file, false); }
+
+void TlsContext::add_revocation_list(const std::string &crl_file) {
+    revocation_lists_.reserve(revocation_lists_.size() + 1);
+    std::string stored = crl_file;
+    if (!revoke_with(ctx_, crl_file)) fail_with_queue("loading the revocation list");
+    for (const auto &[name, ctx] : names_)
+        if (!revoke_with(ctx, crl_file)) fail_with_queue("loading the revocation list");
+    revocation_lists_.push_back(std::move(stored));
 }
 
 TlsContext::~TlsContext() {
@@ -144,10 +175,12 @@ void TlsContext::add_certificate(const std::string &name, const std::string &cer
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
     std::string stored = name;
     SSL_CTX *ctx = new_server_context(certificate_chain_pem, private_key_pem);
-    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_)) {
+    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_, client_required_)) {
         SSL_CTX_free(ctx);
         fail_with_queue("loading the client CA certificates");
     }
+    for (const auto &list : revocation_lists_)
+        if (!revoke_with(ctx, list)) { SSL_CTX_free(ctx); fail_with_queue("loading the revocation list"); }
     for (auto &[existing, old] : names_)
         if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
     names_.emplace_back(std::move(stored), ctx);
@@ -320,7 +353,10 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
     TcpStream tcp = co_await connect(host, port, deadline);
     static const auto shared = std::make_shared<TlsContext>(TlsContext::client); // the system trust store, built on first use
     auto context = shared;
-    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty()) context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
+    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty() || !options.crl_file.empty()) {
+        context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
+        if (!options.crl_file.empty()) context->add_revocation_list(options.crl_file);
+    }
     auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
     co_await connection->stream.handshake(deadline);
     co_return connection;

@@ -3,6 +3,8 @@
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include "sendfile_internal.hpp"
+#include "worker_internal.hpp"
+#include <unistd.h>
 #include "websocket_internal.hpp"
 #include <memory>
 #include <system_error>
@@ -24,6 +26,7 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
             stream.hold(false); // the held head leaves with the start of the file
             for (std::uint64_t left = *source.length; left;) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(left, file_piece));
+                co_await ieum::itda::detail::warm_file(source.file, ::lseek(source.file, 0, SEEK_CUR), n);
                 if (!co_await send_file(stream, source.file, n, Clock::now() + limit)) co_return false; // it shrank
                 left -= n;
                 co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block

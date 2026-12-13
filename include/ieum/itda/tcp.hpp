@@ -56,7 +56,7 @@ private:
     EventLoop::Budget budget_;
 };
 
-// Connects to host:port over IPv4 or IPv6, trying each address of the name. The name lookup blocks the loop, so prefer an address or localhost for latency-sensitive code.
+// Connects to host:port over IPv4 or IPv6, trying each address of the name. A name is looked up on a background thread, within the deadline.
 // Throws std::system_error on failure or timeout (std::errc::timed_out) and std::runtime_error when the name cannot be resolved.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline = no_deadline);
 inline Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline deadline = no_deadline) { return connect(EventLoop::current(), std::move(host), port, deadline); } // on the loop running this thread

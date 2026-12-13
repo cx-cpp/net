@@ -1,4 +1,7 @@
 #include "http_internal.hpp"
+#include "worker_internal.hpp"
+#include <cerrno>
+#include <sys/uio.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -22,6 +25,29 @@ struct File {
     File &operator=(const File &) = delete;
     ~File() { if (fd >= 0) ::close(fd); }
 };
+
+} // namespace
+
+namespace detail {
+namespace {
+
+// pread into piece from offset head on. What is in the page cache is read at once; the rest is read on another thread,
+// so that waiting for the disk does not stop the loop.
+Task<ssize_t> read_at(std::shared_ptr<File> file, std::string &piece, std::size_t head, off_t at) {
+    const iovec into{piece.data() + head, piece.size() - head};
+    const ssize_t now = ::preadv2(file->fd, &into, 1, at, RWF_NOWAIT);
+    if (now > 0 || (now < 0 && errno != EAGAIN && errno != EOPNOTSUPP)) co_return now;
+    struct Read { std::string data; ssize_t n = -1; };
+    const auto read = std::make_shared<Read>(Read{std::string(piece.size() - head, '\0')});
+    co_await ieum::itda::detail::run_aside([file, read, at] { read->n = ::pread(file->fd, read->data.data(), read->data.size(), at); });
+    if (read->n > 0) piece.replace(head, static_cast<std::size_t>(read->n), read->data, 0, static_cast<std::size_t>(read->n));
+    co_return read->n;
+}
+
+} // namespace
+} // namespace detail
+
+namespace {
 
 std::string content_type(const std::string &path) {
     static constexpr std::pair<std::string_view, std::string_view> types[] = {
@@ -50,14 +76,16 @@ std::shared_ptr<File> open_file(const std::string &path, struct stat &info) {
 // Streams file->left bytes from where the file stands.
 Response body_of(std::shared_ptr<File> file, const std::string &path) {
     const auto length = file->left;
-    auto response = Response::stream(content_type(path), [file]() -> std::optional<std::string> {
-        if (file->left == 0) return std::nullopt;
+    auto response = Response::stream(content_type(path), [file]() -> Task<std::optional<std::string>> {
+        if (file->left == 0) co_return std::nullopt;
         std::string piece(std::min<std::uint64_t>(file->left, detail::file_piece), '\0');
-        const auto n = ::read(file->fd, piece.data(), piece.size());
-        if (n <= 0) return std::nullopt; // shrunk or unreadable: the short body closes the connection
+        const auto at = ::lseek(file->fd, 0, SEEK_CUR);
+        const auto n = co_await detail::read_at(file, piece, 0, at);
+        if (n <= 0) co_return std::nullopt; // shrunk or unreadable: the short body closes the connection
+        ::lseek(file->fd, at + n, SEEK_SET); // sendfile and the next piece go on from here
         piece.resize(static_cast<std::size_t>(n));
         file->left -= piece.size();
-        return piece;
+        co_return std::move(piece);
     });
     response.body_stream->length = length;
     response.body_stream->file = file->fd; // stays open as long as next() holds file
@@ -160,22 +188,22 @@ Response parts_of(std::shared_ptr<File> file, const std::string &path, const std
         parts->push_back({std::move(head), slice});
     }
     auto response = Response::stream(std::string("multipart/byteranges; boundary=") + boundary,
-                                     [file, parts, end, at = std::size_t{0}, done = std::uint64_t{0}, ended = false]() mutable -> std::optional<std::string> {
+                                     [file, parts, end, at = std::size_t{0}, done = std::uint64_t{0}, ended = false]() mutable -> Task<std::optional<std::string>> {
         if (at == parts->size()) {
-            if (std::exchange(ended, true)) return std::nullopt;
-            return end;
+            if (std::exchange(ended, true)) co_return std::nullopt;
+            co_return end;
         }
         const Part &part = (*parts)[at];
         std::string piece = done ? std::string() : part.head;
         const auto want = std::min<std::uint64_t>(part.slice.count - done, detail::file_piece);
         const std::size_t head = piece.size();
         piece.resize(head + static_cast<std::size_t>(want));
-        const auto n = ::pread(file->fd, piece.data() + head, static_cast<std::size_t>(want), static_cast<off_t>(part.slice.first + done));
-        if (n <= 0) { ended = true, at = parts->size(); return std::nullopt; } // shrunk: the short body closes the connection
+        const auto n = co_await detail::read_at(file, piece, head, static_cast<off_t>(part.slice.first + done));
+        if (n <= 0) { ended = true, at = parts->size(); co_return std::nullopt; } // shrunk: the short body closes the connection
         piece.resize(head + static_cast<std::size_t>(n));
         done += static_cast<std::uint64_t>(n);
         if (done == part.slice.count) ++at, done = 0;
-        return piece;
+        co_return std::move(piece);
     });
     response.body_stream->length = length;
     return response;

@@ -79,7 +79,7 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 | `connect(host, port, deadline)` | 현재 루프에서 접속합니다. |
 | `connect(loop, host, port, deadline)` | 지정한 루프에서 접속합니다. |
 
-`host`는 IPv4 주소, IPv6 주소 또는 이름입니다. 이름에 주소가 여러 개면 차례로 연결을 시도합니다. 이름 조회(`getaddrinfo`)는 루프를 블로킹합니다.
+`host`는 IPv4 주소, IPv6 주소 또는 이름입니다. 이름에 주소가 여러 개면 차례로 연결을 시도합니다. 이름 조회(`getaddrinfo`)는 별도 스레드에서 하므로 루프를 멈추지 않고, 마감도 적용합니다. 숫자 주소는 스레드를 거치지 않습니다.
 
 ## 오류
 

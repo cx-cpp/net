@@ -192,6 +192,7 @@ struct ClientOptions {
     std::vector<Header> headers{};             // Host, Content-Length, Transfer-Encoding and Connection are set by the client
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
     std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
+    std::string crl_file{};                            // https only: PEM file of revoked certificates, see TlsContext::add_revocation_list
     // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
     int max_redirects = 0;

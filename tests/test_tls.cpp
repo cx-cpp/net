@@ -353,6 +353,83 @@ Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path di
     loop.stop();
 }
 
+// A CRL signed by dir/prefix key.pem, the self-signed certificate being its own issuer; it names that certificate when revoked.
+std::string make_crl(const std::filesystem::path &dir, const std::string &prefix, bool revoked) {
+    FILE *c = std::fopen((dir / (prefix + "cert.pem")).c_str(), "r"), *k = std::fopen((dir / (prefix + "key.pem")).c_str(), "r");
+    CHECK(c && k);
+    X509 *cert = PEM_read_X509(c, nullptr, nullptr, nullptr);
+    EVP_PKEY *key = PEM_read_PrivateKey(k, nullptr, nullptr, nullptr);
+    std::fclose(c);
+    std::fclose(k);
+    X509_CRL *crl = X509_CRL_new();
+    ASN1_TIME *when = ASN1_TIME_new();
+    CHECK(cert && key && crl && when);
+    X509_CRL_set_version(crl, 1);
+    X509_CRL_set_issuer_name(crl, X509_get_subject_name(cert));
+    X509_gmtime_adj(when, 0);
+    X509_CRL_set1_lastUpdate(crl, when);
+    if (revoked) {
+        X509_REVOKED *entry = X509_REVOKED_new();
+        X509_REVOKED_set_serialNumber(entry, X509_get_serialNumber(cert));
+        X509_REVOKED_set_revocationDate(entry, when);
+        X509_CRL_add0_revoked(crl, entry);
+    }
+    X509_gmtime_adj(when, 3600);
+    X509_CRL_set1_nextUpdate(crl, when);
+    CHECK(X509_CRL_sign(crl, key, EVP_sha256()) > 0);
+    const std::string out = (dir / (prefix + (revoked ? "revoked.pem" : "crl.pem"))).string();
+    FILE *file = std::fopen(out.c_str(), "w");
+    CHECK(file && PEM_write_X509_CRL(file, crl) == 1);
+    std::fclose(file);
+    ASN1_TIME_free(when);
+    X509_CRL_free(crl);
+    EVP_PKEY_free(key);
+    X509_free(cert);
+    return out;
+}
+
+Task<> optional_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path dir, bool alice_revoked, std::string server_crl) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    const std::string url = "https://localhost:" + std::to_string(port) + "/";
+    http::ClientOptions nobody;
+    nobody.ca_file = path("cert.pem");
+    http::ClientOptions alice = nobody, stranger = nobody;
+    alice.certificate = path("alice-cert.pem");
+    alice.private_key = path("alice-key.pem");
+    stranger.certificate = path("mallory-cert.pem");
+    stranger.private_key = path("mallory-key.pem");
+    CHECK((co_await http::get(url, nobody)).body == "[]"); // no certificate is fine
+    CHECK(co_await fails_with(http::get(url, stranger), ""));
+    if (alice_revoked) CHECK(co_await fails_with(http::get(url, alice), ""));
+    else CHECK((co_await http::get(url, alice)).body == "[alice]");
+    nobody.crl_file = server_crl; // the client's own check of the server certificate
+    CHECK(co_await fails_with(http::get(url, nobody), "verification failed"));
+    loop.stop();
+}
+
+void test_optional_certificate_and_revocation(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    make_certificate(dir, "alice", "alice-");
+    make_certificate(dir, "mallory", "mallory-");
+    const std::string server_revoked = make_crl(dir, "", true);
+    for (const bool revoked : {false, true}) {
+        TlsContext context(path("cert.pem"), path("key.pem"));
+        context.request_client_certificate(path("alice-cert.pem"));
+        context.add_revocation_list(make_crl(dir, "alice-", revoked));
+        int refused = 0;
+        try { context.add_revocation_list(path("missing.pem")); } catch (const std::runtime_error &) { ++refused; }
+        try { context.add_revocation_list(path("cert.pem")); } catch (const std::runtime_error &) { ++refused; } // holds no CRL
+        CHECK(refused == 2);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Router router;
+        router.get("/", whoami);
+        loop.spawn(http::serve_tls(loop, listener, context, router));
+        loop.spawn(optional_checks(loop, listener.port(), dir, revoked, server_revoked));
+        loop.run();
+    }
+}
+
 // A client with this certificate ("" for none) sends input and returns what comes back until the close; resumes session when given.
 std::string as_client(std::uint16_t port, const std::filesystem::path &dir, const std::string &who, const std::string &server_name, const std::string &offer,
                       const std::string &input, SSL_SESSION **session = nullptr, bool *resumed = nullptr) {
@@ -481,6 +558,7 @@ int main() {
     test_https_client(context, dir);
     test_sni(dir);
     test_client_certificate(dir);
+    test_optional_certificate_and_revocation(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");

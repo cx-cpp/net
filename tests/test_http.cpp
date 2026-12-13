@@ -1,5 +1,6 @@
 #include "ieum/itda/http.hpp"
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -706,6 +707,17 @@ void test_streaming_and_files() {
             CHECK(body(reply) == one(0, 3) + one(100, 100004) + one(n - 4, 4) + mark + "--\r\n");
             CHECK(field(reply, "Content-Length") == std::to_string(body(reply).size()));
         }
+        const auto forget = [&] { // out of the page cache, so that the reads go to another thread
+            const int fd = ::open((base / "public" / "huge.bin").c_str(), O_RDONLY);
+            CHECK(fd >= 0 && ::fsync(fd) == 0 && ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0);
+            ::close(fd);
+        };
+        forget();
+        CHECK(body(ask("GET /static/huge.bin HTTP/1.1")) == huge); // sendfile
+        forget();
+        CHECK(body(part("bytes=100-200099")) == huge.substr(100, 200000));
+        forget();
+        CHECK(body(part("bytes=0-99999,500000-599999")).find(huge.substr(500000, 100000)) != std::string::npos);
         CHECK(field(file, "Cache-Control").empty());
         const auto cached = ask("GET /cached/big.bin HTTP/1.1");
         CHECK(field(cached, "Cache-Control") == "max-age=60" && field(ask("GET /cached/big.bin HTTP/1.1\r\nIf-None-Match: *"), "Cache-Control") == "max-age=60");
@@ -937,6 +949,9 @@ Task<> client_checks(EventLoop &loop, std::string base, std::vector<std::string>
     CHECK(co_await throws<std::runtime_error>(http::get(urls[4])));
     CHECK(co_await throws<std::system_error>(http::get(urls[5], quick)));
     CHECK(co_await throws<std::system_error>(http::get(refused)));
+    CHECK(co_await throws<std::runtime_error>(http::get("http://no-such-host.invalid/")));
+    const auto by_name = co_await http::get("http://localhost:" + base.substr(base.rfind(':') + 1) + "/n");
+    CHECK(by_name.body == "GET /n []");
     CHECK(co_await throws<std::invalid_argument>(http::get("https://example.com/")));
     CHECK(co_await throws<std::invalid_argument>(http::get("ftp://x/")));
     CHECK(co_await throws<std::invalid_argument>(http::get("http://h:99999/")));

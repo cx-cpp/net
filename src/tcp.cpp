@@ -1,4 +1,5 @@
 #include "ieum/itda/tcp.hpp"
+#include "worker_internal.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
 #include <netdb.h>
@@ -65,10 +66,22 @@ Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, D
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
-    addrinfo *found = nullptr;
-    const int code = ::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found);
-    if (code != 0 || !found) throw std::runtime_error("itda: cannot resolve " + host + ": " + ::gai_strerror(code));
-    const std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> addresses(found, &::freeaddrinfo);
+    struct Lookup {
+        addrinfo *found = nullptr;
+        int code = 0;
+        ~Lookup() { if (found) ::freeaddrinfo(found); }
+    };
+    const auto lookup = std::make_shared<Lookup>();
+    const std::string service = std::to_string(port);
+    hints.ai_flags = AI_NUMERICHOST; // an address needs no lookup, so no other thread either
+    lookup->code = ::getaddrinfo(host.c_str(), service.c_str(), &hints, &lookup->found);
+    if (lookup->code == EAI_NONAME) {
+        hints.ai_flags = 0;
+        const auto resolve = [lookup, hints, host, service] { lookup->code = ::getaddrinfo(host.c_str(), service.c_str(), &hints, &lookup->found); };
+        if (!co_await detail::run_aside(resolve, deadline)) throw std::system_error(std::make_error_code(std::errc::timed_out), "itda: resolving " + host);
+    }
+    addrinfo *const found = lookup->found;
+    if (lookup->code != 0 || !found) throw std::runtime_error("itda: cannot resolve " + host + ": " + ::gai_strerror(lookup->code));
     int left = 0;
     for (const addrinfo *a = found; a; a = a->ai_next) ++left;
     std::error_code failure;

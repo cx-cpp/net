@@ -106,7 +106,7 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `max_redirects`, `max_response_body` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `max_redirects`, `max_response_body` |
 | `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
@@ -125,6 +125,8 @@
 | `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |
+| `request_client_certificate(ca_file)` | 인증서가 없어도 받고, 있으면 검증합니다. |
+| `add_revocation_list(crl_file)` | 폐기 목록(CRL)을 추가합니다. [7장](07-tls.md#인증서-폐기-목록-crl) |
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
 | `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |
