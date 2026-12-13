@@ -1,0 +1,551 @@
+{
+ "date": "2026-12-13",
+ "kernel": "6.8.0-155-generic",
+ "cpus": 6,
+ "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+ "commit": "d22d74e",
+ "seconds": 8,
+ "rounds": 3,
+ "runs": [
+  {
+   "build": "epoll",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 29383.592747034418,
+   "cpu_us_per_request": 18.824320349594522,
+   "server_cpu_pct": 55.3126162892198,
+   "p50_us": 30,
+   "p99_us": 45,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 28423.259926775347,
+   "cpu_us_per_request": 20.155247531633748,
+   "server_cpu_pct": 57.28778394801231,
+   "p50_us": 31,
+   "p99_us": 47,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 82119.08804337612,
+   "cpu_us_per_request": 12.178638067415527,
+   "server_cpu_pct": 100.00986517065077,
+   "p50_us": 190,
+   "p99_us": 253,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 101736.87772911206,
+   "cpu_us_per_request": 9.842328566296759,
+   "server_cpu_pct": 100.13277779190803,
+   "p50_us": 149,
+   "p99_us": 228,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 93550.44102883211,
+   "cpu_us_per_request": 10.686251910400708,
+   "server_cpu_pct": 99.97035791631858,
+   "p50_us": 1345,
+   "p99_us": 1638,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 120203.14217619287,
+   "cpu_us_per_request": 8.324156348829895,
+   "server_cpu_pct": 100.05897490952584,
+   "p50_us": 1009,
+   "p99_us": 1505,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 95920.27765830226,
+   "cpu_us_per_request": 10.406636401455113,
+   "server_cpu_pct": 99.820745311657,
+   "p50_us": 5245,
+   "p99_us": 6189,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 116135.50675045107,
+   "cpu_us_per_request": 8.592952279114519,
+   "server_cpu_pct": 99.7946867417408,
+   "p50_us": 4341,
+   "p99_us": 5246,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 82207.1265474836,
+   "cpu_us_per_request": 12.179900751897831,
+   "server_cpu_pct": 100.12746424470555,
+   "p50_us": 23608,
+   "p99_us": 29846,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 78493.67262455595,
+   "cpu_us_per_request": 12.707805817140363,
+   "server_cpu_pct": 99.74823495870434,
+   "p50_us": 25216,
+   "p99_us": 27656,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 140316.9504437645,
+   "cpu_us_per_request": 7.1195038007675215,
+   "server_cpu_pct": 99.89870619964894,
+   "p50_us": 8106,
+   "p99_us": 14785,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 174899.26833787584,
+   "cpu_us_per_request": 5.710574401084795,
+   "server_cpu_pct": 99.87752845387342,
+   "p50_us": 0,
+   "p99_us": 0,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 85447.76409618107,
+   "cpu_us_per_request": 11.688589393869341,
+   "server_cpu_pct": 99.87638291444716,
+   "p50_us": 732,
+   "p99_us": 889,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 105287.38822234406,
+   "cpu_us_per_request": 9.509660337446368,
+   "server_cpu_pct": 100.12472998113432,
+   "p50_us": 583,
+   "p99_us": 849,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 84908.76896409532,
+   "cpu_us_per_request": 11.749211469691575,
+   "server_cpu_pct": 99.76110821903409,
+   "p50_us": 5943,
+   "p99_us": 6808,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 94293.57989721787,
+   "cpu_us_per_request": 10.571367260883703,
+   "server_cpu_pct": 99.68120634369706,
+   "p50_us": 5341,
+   "p99_us": 6797,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 32628.089123824637,
+   "cpu_us_per_request": 30.64937648990025,
+   "server_cpu_pct": 100.00305877021206,
+   "p50_us": 1946,
+   "p99_us": 2090,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 32341.54169270591,
+   "cpu_us_per_request": 30.843815013456,
+   "server_cpu_pct": 99.75365292197955,
+   "p50_us": 1948,
+   "p99_us": 3808,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 28417.752931619016,
+   "cpu_us_per_request": 19.159501766062917,
+   "server_cpu_pct": 54.44699874808942,
+   "p50_us": 31,
+   "p99_us": 47,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 28382.32080487031,
+   "cpu_us_per_request": 20.6622355233853,
+   "server_cpu_pct": 58.644219717050895,
+   "p50_us": 32,
+   "p99_us": 48,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 81669.03431624845,
+   "cpu_us_per_request": 12.244305642055108,
+   "server_cpu_pct": 99.99806176596331,
+   "p50_us": 189,
+   "p99_us": 244,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 100459.69926936064,
+   "cpu_us_per_request": 9.942923440718545,
+   "server_cpu_pct": 99.88630987128617,
+   "p50_us": 150,
+   "p99_us": 238,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 96179.79130849405,
+   "cpu_us_per_request": 10.397355286186556,
+   "server_cpu_pct": 100.00154615856904,
+   "p50_us": 1308,
+   "p99_us": 1461,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 117875.98108808367,
+   "cpu_us_per_request": 8.47434315905739,
+   "server_cpu_pct": 99.89215139509801,
+   "p50_us": 1034,
+   "p99_us": 1494,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 93700.74824747985,
+   "cpu_us_per_request": 10.640259717860644,
+   "server_cpu_pct": 99.70002971110613,
+   "p50_us": 5399,
+   "p99_us": 6104,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 108619.86432067199,
+   "cpu_us_per_request": 9.187575465278526,
+   "server_cpu_pct": 99.79532004744883,
+   "p50_us": 4645,
+   "p99_us": 5889,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 80725.27660269862,
+   "cpu_us_per_request": 12.391573729863692,
+   "server_cpu_pct": 100.03132168859804,
+   "p50_us": 23866,
+   "p99_us": 31190,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 70531.85902455401,
+   "cpu_us_per_request": 14.097182672769586,
+   "server_cpu_pct": 99.430050091917,
+   "p50_us": 28062,
+   "p99_us": 31535,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 135240.14012516922,
+   "cpu_us_per_request": 7.394025112061376,
+   "server_cpu_pct": 99.99689922442006,
+   "p50_us": 8059,
+   "p99_us": 15601,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 179299.32825322787,
+   "cpu_us_per_request": 5.566911003788419,
+   "server_cpu_pct": 99.81434034247658,
+   "p50_us": 7976,
+   "p99_us": 0,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 89000.13703686786,
+   "cpu_us_per_request": 11.235923884245015,
+   "server_cpu_pct": 99.9998765433623,
+   "p50_us": 700,
+   "p99_us": 838,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 104086.35455040298,
+   "cpu_us_per_request": 9.607515211899084,
+   "server_cpu_pct": 100.00112346941181,
+   "p50_us": 589,
+   "p99_us": 860,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 85560.27244173034,
+   "cpu_us_per_request": 11.65599411677504,
+   "server_cpu_pct": 99.72900322104785,
+   "p50_us": 5885,
+   "p99_us": 6818,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 97387.47990873602,
+   "cpu_us_per_request": 10.237727173506498,
+   "server_cpu_pct": 99.70264494209849,
+   "p50_us": 5183,
+   "p99_us": 6400,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 32113.149928371673,
+   "cpu_us_per_request": 31.16208949192583,
+   "server_cpu_pct": 100.07128519355497,
+   "p50_us": 1976,
+   "p99_us": 2122,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 31214.752341019008,
+   "cpu_us_per_request": 32.085647073885,
+   "server_cpu_pct": 100.15455271126616,
+   "p50_us": 2039,
+   "p99_us": 3966,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 26977.96893652521,
+   "cpu_us_per_request": 21.234628920283193,
+   "server_cpu_pct": 57.28671593900398,
+   "p50_us": 32,
+   "p99_us": 84,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 1 connection",
+   "requests_per_s": 27186.39274134018,
+   "cpu_us_per_request": 21.52578780296184,
+   "server_cpu_pct": 58.520852127807075,
+   "p50_us": 32,
+   "p99_us": 81,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 77062.55487266825,
+   "cpu_us_per_request": 12.977379306367087,
+   "server_cpu_pct": 100.00700049003432,
+   "p50_us": 195,
+   "p99_us": 295,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 16 connections",
+   "requests_per_s": 94783.54812947546,
+   "cpu_us_per_request": 10.550144445804818,
+   "server_cpu_pct": 99.99801238518593,
+   "p50_us": 159,
+   "p99_us": 276,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 96807.56372537458,
+   "cpu_us_per_request": 10.324972382954643,
+   "server_cpu_pct": 99.95354219256143,
+   "p50_us": 1296,
+   "p99_us": 1473,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections",
+   "requests_per_s": 116656.96385388238,
+   "cpu_us_per_request": 8.566945707382652,
+   "server_cpu_pct": 99.9393875724311,
+   "p50_us": 1043,
+   "p99_us": 1512,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 94225.0688306331,
+   "cpu_us_per_request": 10.588367318647805,
+   "server_cpu_pct": 99.76896394036154,
+   "p50_us": 5372,
+   "p99_us": 6020,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 512 connections",
+   "requests_per_s": 112688.26403815675,
+   "cpu_us_per_request": 8.872311546143743,
+   "server_cpu_pct": 99.98053861406329,
+   "p50_us": 4458,
+   "p99_us": 5598,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 78185.81385459774,
+   "cpu_us_per_request": 12.823096809619859,
+   "server_cpu_pct": 100.25842601964244,
+   "p50_us": 24293,
+   "p99_us": 32192,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 2000 connections",
+   "requests_per_s": 74365.58564531754,
+   "cpu_us_per_request": 13.447026889048681,
+   "server_cpu_pct": 99.99960297924376,
+   "p50_us": 26642,
+   "p99_us": 29756,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 133100.87812488902,
+   "cpu_us_per_request": 7.508899262779641,
+   "server_cpu_pct": 99.9441085627302,
+   "p50_us": 8326,
+   "p99_us": 15902,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "13 B, 128 connections, pipeline 16",
+   "requests_per_s": 159626.51342860798,
+   "cpu_us_per_request": 6.261750554059389,
+   "server_cpu_pct": 99.95414089041546,
+   "p50_us": 0,
+   "p99_us": 0,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 86603.07839091653,
+   "cpu_us_per_request": 11.561451753391811,
+   "server_cpu_pct": 100.12573125117903,
+   "p50_us": 713,
+   "p99_us": 924,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 64 connections",
+   "requests_per_s": 100626.79871924277,
+   "cpu_us_per_request": 9.937455373464296,
+   "server_cpu_pct": 99.9974321647049,
+   "p50_us": 607,
+   "p99_us": 951,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 81449.16140665472,
+   "cpu_us_per_request": 12.258311043179212,
+   "server_cpu_pct": 99.84291547288818,
+   "p50_us": 6189,
+   "p99_us": 7457,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "2 KiB, 512 connections",
+   "requests_per_s": 88665.1927362152,
+   "cpu_us_per_request": 11.22896849291803,
+   "server_cpu_pct": 99.56186556534651,
+   "p50_us": 5688,
+   "p99_us": 7245,
+   "errors": 0
+  },
+  {
+   "build": "epoll",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 31473.076237696416,
+   "cpu_us_per_request": 31.798897743943538,
+   "server_cpu_pct": 100.08091329698476,
+   "p50_us": 1996,
+   "p99_us": 2861,
+   "errors": 0
+  },
+  {
+   "build": "io_uring",
+   "case": "64 KiB, 64 connections",
+   "requests_per_s": 31701.761145851608,
+   "cpu_us_per_request": 31.46650258391392,
+   "server_cpu_pct": 99.75435490105615,
+   "p50_us": 1994,
+   "p99_us": 3836,
+   "errors": 0
+  }
+ ]
+}

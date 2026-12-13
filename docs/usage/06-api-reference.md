@@ -97,7 +97,7 @@
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
 | `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key` |
 | `Timeouts` | `idle`, `header`, `body`, `body_rate_window`, `write`, `handshake`, `handler`, `ping` |
-| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2`, `min_compress_size` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
@@ -141,7 +141,7 @@
 
 ## `<ieum/itda/compress.hpp>` (`ITDA_ZLIB=ON`)
 
-함수는 없습니다. 포함하면 [HTTP 클라이언트](08-http-client.md)의 gzip·deflate 해제와 [WebSocket](10-websocket.md#압축)의 permessage-deflate가 켜집니다.
+함수는 없습니다. 포함하면 [HTTP 서버의 응답 압축](04-http-server.md#응답-압축), [HTTP 클라이언트](08-http-client.md)의 gzip·deflate 해제, [WebSocket](10-websocket.md#압축)의 permessage-deflate가 켜집니다.
 
 ## `<ieum/itda/json.hpp>`
 

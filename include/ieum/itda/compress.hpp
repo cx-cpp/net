@@ -3,6 +3,7 @@
 
 // Compression with zlib: link ieum::itda_zlib (configure with -DITDA_ZLIB=ON) and include this header in one of your files.
 // http::get and Client then accept gzip and deflate bodies, and WebSockets use permessage-deflate when the peer does.
+// Servers send text, JSON and similar responses gzipped to clients that accept it: see Limits::min_compress_size.
 namespace ieum::itda::http {
 
 namespace detail {

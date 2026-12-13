@@ -1,6 +1,9 @@
 #include "ieum/itda/compress.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 #include <random>
 #include <string>
 #include <zlib.h>
@@ -132,9 +135,96 @@ Task<> body_checks(std::string base) {
     CHECK((co_await client.get(base + "/gzip")).body == text);
 }
 
-Task<> checks(EventLoop &loop, std::uint16_t port) {
+std::string unpack(const std::string &data) {
+    z_stream z{};
+    CHECK(inflateInit2(&z, 16 + 15) == Z_OK);
+    std::string out;
+    char chunk[4096];
+    z.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(data.data()));
+    z.avail_in = static_cast<uInt>(data.size());
+    int result;
+    do {
+        z.next_out = reinterpret_cast<Bytef *>(chunk);
+        z.avail_out = sizeof chunk;
+        result = inflate(&z, Z_NO_FLUSH);
+        CHECK(result == Z_OK || result == Z_STREAM_END);
+        out.append(chunk, sizeof chunk - z.avail_out);
+    } while (result != Z_STREAM_END);
+    CHECK(z.avail_in == 0);
+    inflateEnd(&z);
+    return out;
+}
+
+http::Response typed(std::string type, std::string body) { return {.headers = {{"Content-Type", std::move(type)}}, .body = std::move(body)}; }
+
+http::Response counting(std::string type) {
+    return http::Response::stream(std::move(type), [n = 0]() mutable -> std::optional<std::string> {
+        if (n == 3) return std::nullopt;
+        return std::string(2000, static_cast<char>('a' + n++));
+    });
+}
+const std::string counted = std::string(2000, 'a') + std::string(2000, 'b') + std::string(2000, 'c');
+
+// What the server sends: asked for by hand, the client leaves the body as it came.
+Task<> response_checks(std::string base, bool http2) {
+    http::ClientOptions asking;
+    asking.http2 = http2;
+    asking.max_response_body = 4 * 1024 * 1024;
+    asking.headers = {{"Accept-Encoding", "br, gzip;q=0.5"}};
+    const auto get = [&](std::string path) { return http::get(base + path, asking); };
+    for (const char *path : {"/text", "/json"}) {
+        const auto got = co_await get(path);
+        CHECK(got.header("content-encoding") == "gzip" && got.header("vary") == "Accept-Encoding" && got.body.size() < 1000);
+        CHECK(unpack(got.body) == text);
+    }
+    auto got = co_await get("/stream");
+    CHECK(got.header("content-encoding") == "gzip" && unpack(got.body) == counted);
+    got = co_await get("/files/big.html");
+    CHECK(got.header("content-encoding") == "gzip" && unpack(got.body) == text);
+    const std::string tag = got.header("etag");
+    CHECK(tag.starts_with("W/\""));
+    auto conditional = asking;
+    conditional.headers.push_back({"If-None-Match", tag});
+    CHECK((co_await http::get(base + "/files/big.html", conditional)).status == 304);
+    auto ranged = asking;
+    ranged.headers.push_back({"Range", "bytes=0-1999"});
+    got = co_await http::get(base + "/files/big.html", ranged);
+    CHECK(got.status == 206 && got.header("content-encoding").empty() && got.body == text.substr(0, 2000));
+    got = co_await get("/small");
+    CHECK(got.header("content-encoding").empty() && got.header("vary").empty() && got.body == "short");
+    got = co_await get("/image"); // not a type that shrinks
+    CHECK(got.header("content-encoding").empty() && got.body == text);
+    got = co_await get("/kept"); // Cache-Control: no-transform
+    CHECK(got.header("content-encoding").empty() && got.body == text);
+    got = co_await get("/noise");
+    CHECK(got.header("content-encoding").empty() && got.body == noise(5000));
+    got = co_await get("/gzip"); // already encoded by the handler: not twice
+    CHECK(got.header("content-encoding") == "gzip" && unpack(got.body) == text);
+    for (const char *accept : {"", "br", "gzip;q=0", "*;q=0", "identity"}) {
+        auto options = asking;
+        options.headers = {{"Accept-Encoding", accept}};
+        got = co_await http::get(base + "/text", options);
+        CHECK(got.header("content-encoding").empty() && got.header("vary") == "Accept-Encoding" && got.body == text);
+    }
+    auto star = asking;
+    star.headers = {{"Accept-Encoding", "*"}};
+    CHECK((co_await http::get(base + "/text", star)).header("content-encoding") == "gzip");
+    CHECK((co_await http::fetch("HEAD", base + "/text", {}, asking)).header("content-encoding") == "gzip");
+    CHECK((co_await get("/text")).body.size() < 1000); // the reused compressor starts clean
+    http::ClientOptions plain;
+    plain.http2 = http2;
+    CHECK((co_await http::get(base + "/text", plain)).body == text); // and the client unpacks by itself
+}
+
+Task<> checks(EventLoop &loop, std::uint16_t port, std::uint16_t off) {
     co_await websocket_checks(port);
-    co_await body_checks("http://127.0.0.1:" + std::to_string(port));
+    const std::string base = "http://127.0.0.1:" + std::to_string(port);
+    co_await body_checks(base);
+    co_await response_checks(base, false);
+    co_await response_checks(base, true);
+    http::ClientOptions asking;
+    asking.headers = {{"Accept-Encoding", "gzip"}};
+    CHECK((co_await http::get("http://127.0.0.1:" + std::to_string(off) + "/text", asking)).body == text);
     loop.stop();
 }
 
@@ -151,8 +241,26 @@ int main() {
     router.get("/cut", [] { return encoded(pack(text, 31).substr(0, 50), "gzip"); });
     router.get("/broken", [] { return encoded("not gzip at all", "gzip"); });
     router.get("/asked", [](http::Request r) { return http::Response::text(r.header("accept-encoding")); });
+    router.get("/text", [] { return http::Response::text(text); });
+    router.get("/json", [] { return http::Response::json(text); });
+    router.get("/small", [] { return http::Response::text("short"); });
+    router.get("/image", [] { return typed("image/png", text); });
+    router.get("/noise", [] { return http::Response::text(noise(5000)); });
+    router.get("/stream", [] { return counting("text/plain"); });
+    router.get("/kept", [] {
+        auto r = http::Response::text(text);
+        r.headers.push_back({"Cache-Control", "no-transform"});
+        return r;
+    });
+    const auto root = std::filesystem::temp_directory_path() / ("itda_compress_" + std::to_string(::getpid()));
+    std::filesystem::create_directory(root);
+    std::ofstream(root / "big.html") << text;
+    router.files("/files", root.string());
+    TcpListener silent(loop, "127.0.0.1", 0);
     loop.spawn(http::serve(loop, listener, router));
-    loop.spawn(checks(loop, listener.port()));
+    loop.spawn(http::serve(loop, silent, router, {}, {.min_compress_size = 0}));
+    loop.spawn(checks(loop, listener.port(), silent.port()));
     loop.run();
+    std::filesystem::remove_all(root);
     std::puts("all compression tests passed");
 }

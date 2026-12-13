@@ -19,6 +19,11 @@ using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 inline constexpr Deadline no_deadline = Deadline::max();
 
+namespace detail {
+class Ring;    // io_uring, in a library built with ITDA_IOURING
+struct RingOp; // one recv or send of it
+} // namespace detail
+
 // Single-threaded epoll loop; only stop() may be called from another thread.
 class EventLoop {
 public:
@@ -150,6 +155,8 @@ public:
     void run();              // returns on stop() or when nothing is waiting
     void stop() noexcept;
     void forget(int fd) noexcept; // call before closing a watched fd
+    // Whether TCP reads and writes go through io_uring: the library was built with ITDA_IOURING and the kernel allows it.
+    bool uses_io_uring() const noexcept { return ring_ != nullptr; }
 
 private:
     struct Inbox { // outlives the loop, so a late completion from another thread is dropped safely
@@ -167,6 +174,7 @@ private:
     };
     struct Watch {
         Slot reader, writer;
+        detail::RingOp *receiving = nullptr, *sending = nullptr; // io_uring operations in flight
         bool registered = false;
         bool read_ready = false, write_ready = false; // edges seen and not yet consumed
         bool read_closed = false, write_closed = false; // peer shutdown or error: stays ready, no new edge will come
@@ -192,6 +200,11 @@ private:
     std::uint64_t polls_ = 0;
     std::shared_ptr<Inbox> inbox_;
     std::unordered_set<void *> roots_;
+
+    friend struct detail::RingOp;
+    void finish(detail::RingOp &op) noexcept; // takes a done operation out of the loop's books
+    std::unique_ptr<detail::Ring> ring_;      // null: epoll alone
+    std::multimap<Deadline, detail::RingOp *> ring_timers_;
 };
 
 // A copyable handle that outlives the loop.

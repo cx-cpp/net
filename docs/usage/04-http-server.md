@@ -154,6 +154,32 @@ Response count() {
 - 함수가 예외를 던지면 마지막 조각 없이 연결을 닫습니다.
 - `HEAD` 요청에는 함수를 호출하지 않습니다.
 
+## 응답 압축
+
+[압축 모듈](01-install.md)(`ITDA_ZLIB=ON`)을 링크하고 `<ieum/itda/compress.hpp>`를 포함하면, gzip을 받겠다고 한 클라이언트에게 응답을 압축해서 보냅니다. 핸들러 코드는 바꾸지 않습니다. HTTP/1.1과 HTTP/2에 적용합니다.
+
+```cpp
+#include <ieum/itda/compress.hpp>   // 파일 하나에서 포함하면 됩니다
+```
+
+다음을 모두 만족하는 응답을 압축합니다.
+
+| 조건 | 내용 |
+|---|---|
+| 요청 | `Accept-Encoding`에 `gzip`이나 `*`가 있고 `q=0`이 아님. HTTP/1.1 이상 |
+| 종류 | `text/*`, `application/json`, `application/javascript`, `application/xml`, `application/wasm`, `+json`, `+xml` |
+| 크기 | `Limits::min_compress_size`(기본 1 KiB) 이상. 길이를 모르는 스트리밍 응답은 항상 |
+| 상태 | 204, 206, 304가 아님 |
+| 헤더 | `Content-Encoding`, `Content-Range`, `Cache-Control: no-transform`이 없음 |
+
+- 압축 대상 응답에는 `Vary: Accept-Encoding`을 붙입니다.
+- 압축 수준은 1입니다. 시간이 가장 적게 들고, 크기는 수준 6보다 조금 큽니다.
+- `ETag`는 약한 태그(`W/"..."`)로 바꿉니다. `If-None-Match`에는 그대로 쓸 수 있습니다.
+- 스트리밍 응답은 조각마다 바로 내보냅니다. 파일은 chunked로 보내며 `sendfile`을 사용하지 않습니다.
+- `Range` 요청(206)은 압축하지 않습니다.
+- 압축은 루프 스레드에서 합니다. 큰 응답이 많으면 `threads`를 늘리거나 프록시에서 압축하세요.
+- 비밀 값(세션 토큰 등)과 요청에서 받은 내용이 한 응답에 함께 들어가면, 압축된 크기로 비밀이 드러날 수 있습니다(BREACH). 그런 응답에는 `Cache-Control: no-transform`을 붙이세요. 전부 끄려면 `min_compress_size`를 0으로 하세요.
+
 ## 스트리밍 요청 본문
 
 핸들러에 `http::Body` 인자가 있으면 서버는 헤더를 받은 직후 핸들러를 호출합니다. 핸들러는 본문을 도착하는 대로 조각 단위로 읽습니다. 큰 업로드를 메모리에 모두 담지 않을 때 사용합니다. 인자가 없는 핸들러는 본문을 전부 받은 뒤에 호출합니다.
@@ -344,6 +370,7 @@ itda::Async<Response> report(Request) {
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
 | `max_send_queue` | 4 MiB | WebSocket 전송 대기열의 최대 크기 |
 | `http2` | `true` | [HTTP/2](11-http2.md) 사용 |
+| `min_compress_size` | 1024 | [압축 모듈](#응답-압축)이 있을 때 압축할 응답의 최소 크기. 0은 압축하지 않음 |
 
 헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
 

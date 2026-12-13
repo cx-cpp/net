@@ -171,6 +171,9 @@ Task<> expect_timeout(EventLoop &loop, TcpListener &listener, bool &done) {
     bool timed_out = false;
     try { co_await stream.write_all(big, Clock::now() + 50ms); } catch (const std::system_error &e) { timed_out = e.code() == std::errc::timed_out; }
     CHECK(timed_out);
+    timed_out = false; // small writes take another path with io_uring; the send buffer is full by now or soon
+    try { while (true) co_await stream.write_all(std::span(big).first(1000), Clock::now() + 50ms); } catch (const std::system_error &e) { timed_out = e.code() == std::errc::timed_out; }
+    CHECK(timed_out);
     done = true;
     loop.stop();
 }
@@ -291,7 +294,58 @@ void test_busy_connection_yields() {
     CHECK(seen < flood_size); // another task ran while the flood was still being read
 }
 
+// A loop that is gone leaves nothing behind that breaks the program's own blocking calls on this thread.
+void test_blocking_call_after_loops() {
+    for (int i = 0; i < 20; ++i) {
+        block_on([]() -> Task<> { // uses the loop for a read and a write
+            TcpListener listener(EventLoop::current(), "127.0.0.1", 0);
+            TcpStream client = co_await connect("127.0.0.1", listener.port());
+            TcpStream server = co_await listener.accept();
+            co_await client.write_all(std::as_bytes(std::span("x", 1)));
+            std::array<std::byte, 1> got;
+            CHECK(co_await server.read_some(got) == 1);
+        }());
+        int pair[2];
+        CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        const timeval limit{.tv_sec = 0, .tv_usec = 5000};
+        ::setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        char byte;
+        CHECK(::recv(pair[0], &byte, 1, 0) == -1 && errno == EAGAIN); // not EINTR
+        ::close(pair[0]), ::close(pair[1]);
+    }
+}
+
+// A read that is pending when its socket is closed or its loop goes away must let go of its buffer (checked by the sanitizers).
+Task<> read_forever(TcpStream &stream) {
+    std::array<std::byte, 64> buffer;
+    co_await stream.read_some(buffer);
+    CHECK(false); // nothing is ever sent
+}
+
+void test_pending_read_left_behind() {
+    for (const bool close : {true, false}) {
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        const int fd = connect_to(listener.port());
+        bool done = false;
+        loop.spawn([](EventLoop &loop, TcpListener &listener, bool close, bool &done) -> Task<> {
+            TcpStream stream = co_await listener.accept();
+            Task<> reading = read_forever(stream);
+            reading.await_suspend(std::noop_coroutine()); // runs until it waits
+            co_await loop.sleep_for(std::chrono::milliseconds(5)); // the read is in the kernel by now
+            done = true;
+            if (close) stream.close();
+            loop.stop();
+            if (!close) co_await loop.sleep_for(std::chrono::seconds(60)); // still pending when the loop is destroyed
+        }(loop, listener, close, done));
+        loop.run();
+        CHECK(done);
+        ::close(fd);
+    }
+}
+
 int main() {
+    if (std::getenv("ITDA_EXPECT_IOURING")) CHECK(EventLoop().uses_io_uring());
     test_task();
     test_echo();
     test_eof_after_data();
@@ -299,9 +353,11 @@ int main() {
     test_stop_with_pending_task();
     test_bad_address();
     test_timeout();
+    test_pending_read_left_behind();
     test_sleep();
     test_busy_connection_yields();
     test_no_delay();
     test_ipv6();
+    test_blocking_call_after_loops();
     std::puts("all tests passed");
 }

@@ -187,6 +187,7 @@ struct Limits {
     std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
     std::size_t max_send_queue = 4 * 1024 * 1024; // WebSocket messages waiting to be written; more disconnects
     bool http2 = true; // accept HTTP/2: by ALPN over TLS, by its preface on plain connections
+    std::size_t min_compress_size = 1024; // with the compression module: smallest text or JSON response body sent gzipped; 0 means none
 };
 
 // Accepts connections until the loop stops.

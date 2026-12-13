@@ -69,7 +69,34 @@ http::run({.host = "0.0.0.0", .port = 8443, .certificate = "cert.pem", .private_
 인터넷에 공개할 때는 다음을 지키세요.
 
 - 인증 기관이 발급한 인증서를 사용하세요.
-- itda를 직접 노출하지 말고 리버스 프록시(nginx 등) 뒤에서 실행하세요. 프록시 뒤에서는 itda를 `127.0.0.1`의 평문 HTTP로 두고 프록시가 HTTPS를 처리하면 됩니다.
+- itda를 직접 노출하지 말고 리버스 프록시(nginx 등) 뒤에서 실행하세요. 프록시가 HTTPS를 처리하고 itda는 평문 HTTP로 받으면 됩니다.
+
+## nginx 뒤에서 실행하기
+
+같은 컴퓨터의 nginx와는 TCP 대신 Unix 도메인 소켓(파일로 만드는 연결 통로)으로 연결할 수 있습니다. `.host`를 `"unix:경로"`로 쓰면 포트는 사용하지 않습니다.
+
+```cpp
+http::run({.host = "unix:/tmp/myserver.sock"}, router);
+```
+
+nginx 설정의 `server` 블록 안에 다음을 넣으세요.
+
+```nginx
+location / {
+    proxy_pass http://unix:/tmp/myserver.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;       # WebSocket
+    proxy_set_header Connection $http_connection;  # WebSocket
+}
+```
+
+`502 Bad Gateway`가 나오면 nginx에 소켓 파일의 쓰기 권한이 있는지 확인하세요. nginx를 다른 사용자(`www-data`)로 실행한다면, 그 사용자를 서버의 그룹에 넣고 서버를 `umask 0007`로 실행하세요.
+
+```sh
+sudo usermod -aG "$(id -gn)" www-data && sudo systemctl restart nginx
+(umask 0007 && ./build/myserver)
+```
 
 자세한 내용은 [TLS 사용법](../usage/07-tls.md)에 있습니다.
 
@@ -77,4 +104,4 @@ http::run({.host = "0.0.0.0", .port = 8443, .certificate = "cert.pem", .private_
 
 - 이전: [4. 파일 업로드](04-file-upload.md)
 - 목차: [서버 만들기 가이드](README.md)
-- 다음: [6. TCP 서버](06-tcp-server.md)
+- 다음: [6. TCP와 UDP 서버](06-tcp-server.md)
