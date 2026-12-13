@@ -37,6 +37,7 @@ struct WsState {
     int window_bits = 15;                 // of what we compress
     std::string protocol{};
     Signal incoming{}, outgoing{}, sent{}, closing{};
+    std::function<void()> interrupt{}; // ends a read or write that has no fd of its own (an HTTP/2 stream)
     struct Paused { EventLoop::Sleepers::iterator timer; std::coroutine_handle<> handle; };
     std::optional<Paused> paused{}; // the reader, while the inbox is full
 
@@ -72,8 +73,8 @@ struct Frame {
 // std::nullopt: more bytes are needed. From a client every frame is masked, from a server none.
 std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message, bool from_server = false, bool deflate = false);
 
-// Picks the subprotocol and extension of a handshake, sets them on state and returns the header lines for the 101 reply.
-std::string negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state);
+// Picks the subprotocol and extension of a handshake, sets them on state and returns the headers that say so.
+std::vector<Header> negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state);
 
 // Reassembles messages and answers control frames; false once nothing more should be read.
 class MessageReader {

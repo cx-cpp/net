@@ -65,7 +65,8 @@ template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handle
     if (reply.empty()) co_return false;
     if (!origin_allowed(head.request, socket.origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
     const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
-    reply.insert(reply.size() - 2, negotiate(head.request, socket.protocols.get(), *state));
+    for (const auto &h : negotiate(head.request, socket.protocols.get(), *state))
+        reply.insert(reply.size() - 2, (h.name == "sec-websocket-protocol" ? "Sec-WebSocket-Protocol: " : "Sec-WebSocket-Extensions: ") + h.value + "\r\n");
     co_await send(stream, reply, limits.write);
     buffer.erase(0, head_size);
     head.request.upgrade = state;

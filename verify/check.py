@@ -4,7 +4,7 @@
 usage: check.py [path to itda_verify_server] [--serve]
 --serve leaves the server running afterwards, so that requests can be sent by hand.
 """
-import base64, gzip, hashlib, os, shutil, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time, urllib.parse, zlib
+import base64, gzip, hashlib, json, os, shutil, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -283,6 +283,12 @@ def checks(restart, certs, public, content):
 
     if shutil.which("node"):
         h2_checks(certs)
+        here = os.path.dirname(os.path.abspath(__file__))
+        for label, origin, extra in (("h2c", f"http://127.0.0.1:{PORT}", []), ("HTTPS", f"https://localhost:{PORT + 1}", [f"{certs}/ca.pem"])):
+            section(f"HTTP/2 위의 WebSocket, {label} (상대: Node의 HTTP/2 클라이언트)")
+            lines = run("node", f"{here}/h2_websocket.js", origin, *extra, timeout=30).decode().splitlines()
+            for line in lines:
+                check(*json.loads(line))
     else:
         check("HTTP/2 클라이언트", "node 명령이 없음", "건너뜀", None)
 

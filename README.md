@@ -81,7 +81,7 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | kTLS, HTTP/2 위의 WebSocket, io_uring |
+| 향후 지원 예정 | kTLS, io_uring |
 
 ## 제한 사항
 

@@ -153,8 +153,11 @@ std::string agreed = ws.protocol();                      // 합의하지 않았�
 - `Group::post`는 연결마다 따로 압축합니다.
 - 비밀 값과 상대가 넣은 내용을 한 메시지에 섞으면 압축된 크기로 비밀이 드러날 수 있습니다(CRIME 계열). 그런 서비스에는 모듈을 사용하지 마세요.
 
-## 지원하지 않는 것
+## HTTP/2
 
-- HTTP/2 위의 WebSocket
+서버는 HTTP/2 연결에서도 WebSocket을 받습니다(RFC 8441). 브라우저는 HTTPS에서 이미 열린 HTTP/2 연결로 WebSocket을 열며, 핸들러는 HTTP/1.1과 같습니다. `Limits::http2`를 끄면 HTTP/1.1만 사용합니다.
+
+- 연결 하나의 동시 스트림 100개에 WebSocket도 포함됩니다.
+- `connect_websocket`은 HTTP/1.1로만 연결합니다.
 
 예제: [websocket_chat.cpp](../../examples/websocket_chat.cpp)

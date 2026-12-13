@@ -154,6 +154,7 @@ void WsState::fail() noexcept {
     if (!code) code = 1006;
     ended = code;
     if (fd >= 0) ::shutdown(fd, SHUT_RDWR); // wakes a pending read or write
+    else if (interrupt) interrupt();
     notify_all();
 }
 
@@ -288,8 +289,8 @@ Task<Response> holding(Task<> work, std::unique_ptr<WebSocket>) {
 }
 } // namespace
 
-std::string negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state) {
-    std::string lines;
+std::vector<Header> negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state) {
+    std::vector<Header> lines;
     std::size_t best = protocols ? protocols->size() : 0;
     each_item(request, "sec-websocket-protocol", ',', [&](std::string_view offered) {
         for (std::size_t i = 0; i < best; ++i)
@@ -297,7 +298,7 @@ std::string negotiate(const Request &request, const std::vector<std::string> *pr
     });
     if (protocols && best < protocols->size()) {
         state.protocol = (*protocols)[best];
-        lines += "Sec-WebSocket-Protocol: " + state.protocol + "\r\n";
+        lines.push_back({"sec-websocket-protocol", state.protocol});
     }
     if (codec())
         each_item(request, "sec-websocket-extensions", ',', [&](std::string_view offer) {
@@ -305,7 +306,7 @@ std::string negotiate(const Request &request, const std::vector<std::string> *pr
             const std::string reply = accept_deflate(offer, state.window_bits);
             if (reply.empty()) return;
             state.deflate = true;
-            lines += "Sec-WebSocket-Extensions: " + reply + "\r\n";
+            lines.push_back({"sec-websocket-extensions", reply});
         });
     return lines;
 }

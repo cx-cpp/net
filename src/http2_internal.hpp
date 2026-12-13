@@ -28,7 +28,13 @@ struct H2Stream {
     bool running = false;  // the handler has not returned
     itda::detail::CancelState cancel{}; // of the handler
     Signal arrived{};                       // data, the end of the body, or a read that finished
+    // A WebSocket (RFC 8441): DATA frames both ways carry what a TCP connection would.
+    bool tunnel = false, timed = false, ended = false; // timed: the deadline of the read passed; ended: END_STREAM was sent
+    Deadline tunnel_deadline = no_deadline;
 };
+
+struct WsState;
+struct H2Tunnel;
 
 class H2 {
 public:
@@ -49,6 +55,11 @@ public:
     std::map<std::uint32_t, Task<>> tasks{}; // last member: destroyed first
 
 private:
+    friend struct H2Tunnel;
+    void start_tunnel(std::uint32_t id, const WebSocketHandler &socket);
+    Task<> serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state);
+    Task<std::size_t> tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<std::byte> buffer, Deadline deadline);
+    Task<> tunnel_write(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<const std::byte> data);
     void frame(int type, int flags, std::uint32_t stream, std::string_view payload);
     void handle(int type, int flags, std::uint32_t id, std::string_view payload);
     void data(int flags, std::uint32_t id, std::string_view payload);
@@ -74,7 +85,7 @@ private:
 
     const Handler &handler_;
     Timeouts timeouts_;
-    std::size_t max_streamed_body_, min_body_rate_;
+    std::size_t max_streamed_body_, min_body_rate_, max_message_, max_queue_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them

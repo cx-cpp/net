@@ -64,4 +64,4 @@ hello
 
 ## 지원하지 않는 것
 
-서버 푸시, 우선순위, HTTP/2 위의 WebSocket은 지원하지 않습니다. WebSocket은 브라우저가 HTTP/1.1 연결을 따로 열어 사용합니다.
+서버 푸시와 우선순위는 지원하지 않습니다. [WebSocket](10-websocket.md#http2)은 서버가 HTTP/2에서도 받으며, 클라이언트(`connect_websocket`)는 HTTP/1.1로 연결합니다.
