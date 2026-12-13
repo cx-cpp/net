@@ -87,8 +87,9 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `files` |
-| `WebSocket` | `receive`, `binary`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files` |
+| `WebSocket` | `receive`, `binary`, `protocol`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
+| `connect_websocket(url, options)` | `ws://`, `wss://`에 연결해 `WebSocket`을 돌려줍니다. [10장](10-websocket.md#클라이언트) |
 | `Group` | `add`, `remove`, `post`, `post_binary`, `members`, `size`. 모든 함수는 스레드에 안전합니다. |
 | `run(port, handler, args...)` | 서버 실행. SIGINT, SIGTERM에서 반환합니다. |
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
@@ -106,7 +107,7 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `max_redirects`, `max_response_body` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `max_redirects`, `max_response_body`, `protocols` |
 | `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
@@ -136,6 +137,10 @@
 | `Async<> http::serve_tls(loop, listener, context, handler, timeouts, limits)` | HTTPS 서버 |
 
 이 헤더를 포함하면 HTTP 클라이언트가 `https://`를 지원합니다.
+
+## `<ieum/itda/compress.hpp>` (`ITDA_ZLIB=ON`)
+
+함수는 없습니다. 포함하면 [HTTP 클라이언트](08-http-client.md)의 gzip·deflate 해제와 [WebSocket](10-websocket.md#압축)의 permessage-deflate가 켜집니다.
 
 ## `<ieum/itda/json.hpp>`
 

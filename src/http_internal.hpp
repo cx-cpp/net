@@ -17,6 +17,16 @@ Head failed(int status);
 const Handler *special_handler(const Handler &handler, const Request &request); // the handler for this request if it takes http::Body or a WebSocket
 std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one
 std::string websocket_accept(std::string_view key);
+
+enum class Inflated { ok, too_large, bad };
+// What the compression module provides; see <ieum/itda/compress.hpp>.
+struct Codec {
+    std::string (*deflate_message)(std::string_view data, int window_bits);                  // permessage-deflate, no context takeover
+    Inflated (*inflate_message)(std::string_view data, std::string &out, std::size_t max);
+    Inflated (*inflate_body)(std::string_view encoding, std::string_view data, std::string &out, std::size_t max); // gzip or deflate
+};
+void set_codec(const Codec *codec) noexcept;
+const Codec *codec() noexcept; // null without the module
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
 
 inline constexpr std::size_t file_piece = 64 * 1024; // what a file is sent in, each within Timeouts::write

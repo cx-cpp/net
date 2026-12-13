@@ -36,7 +36,8 @@ int main() {
 | HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
 | HTTP 클라이언트 | `http://`, `https://`, 연결 재사용, 리다이렉트 |
-| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS) (선택, OpenSSL 3) |
+| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS), CRL (선택, OpenSSL 3) |
+| 압축 | gzip·deflate 응답 해제, WebSocket permessage-deflate (선택, zlib) |
 | JSON | 외부 의존성이 없는 `Json` 타입 |
 
 ## 요구 사항
@@ -44,6 +45,7 @@ int main() {
 - Linux
 - C++20 컴파일러 (GCC 13.3, clang 18.1.3에서 확인)
 - OpenSSL 3 (TLS 모듈을 사용할 때)
+- zlib (압축 모듈을 사용할 때)
 
 ## 문서
 
@@ -78,14 +80,14 @@ int main() {
 | 상태 | 항목 |
 |---|---|
 | 지원합니다 | 위 [기능](#기능) 표의 항목 |
-| 향후 지원 예정 | kTLS, HTTP/2 클라이언트, io_uring |
+| 향후 지원 예정 | kTLS, HTTP/2 클라이언트, HTTP/2 위의 WebSocket, io_uring |
 
 ## 제한 사항
 
 - [작업 취소](docs/usage/04-http-server.md#작업-취소)는 `co_await`에서 기다리는 핸들러에만 적용합니다. `co_await` 없이 계산하는 코드는 시간 제한으로도 멈추지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 사용하세요.
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 대신 조각마다의 시간 제한과 [최소 전송 속도](docs/usage/04-http-server.md#크기와-시간-제한)를 적용합니다.
-- WebSocket 클라이언트, 압축, 하위 프로토콜은 지원하지 않습니다.
+- 압축(gzip 응답 해제, permessage-deflate)은 `ITDA_ZLIB=ON`인 선택 모듈입니다. 서버는 HTTP 응답을 압축하지 않습니다.
 - HTTP 클라이언트는 HTTP/1.1만 지원하며, 응답 본문을 전부 메모리에 받습니다. 최대 크기는 `ClientOptions::max_response_body`(기본 1 MiB)입니다.
 - 파일의 내용은 페이지 캐시에 없으면 별도 스레드에서 읽습니다. 파일 열기와 경로 확인은 루프에서 합니다.
 - 오류 응답을 보낸 직후 연결을 닫는 경우, 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.

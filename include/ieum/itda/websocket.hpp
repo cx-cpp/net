@@ -22,6 +22,7 @@ public:
     // The next message, or std::nullopt however the connection ended (close_code() tells how). One receive() at a time.
     Task<std::optional<std::string>> receive();
     bool binary() const noexcept; // whether the last received message was binary
+    std::string protocol() const;  // the subprotocol agreed in the handshake, empty when none
 
     // Waits until the message is written; false when the connection has ended.
     Task<bool> send(std::string text);

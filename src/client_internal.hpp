@@ -28,6 +28,9 @@ struct Connection {
     virtual void resume(EventLoop &loop) noexcept = 0;
 };
 
+// A connection to the server of url, with the TLS handshake done for https.
+Task<std::unique_ptr<Connection>> open_connection(const Url &url, const ClientOptions &options, Deadline deadline);
+
 // What the response said about the connection it came on.
 struct Received {
     bool started = false;  // at least one byte of a response arrived

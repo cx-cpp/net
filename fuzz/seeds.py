@@ -56,6 +56,13 @@ write("files", b"big.bin\nbytes=0-1,5-9,-3", b"a.txt\nbytes=1-3", b"big.bin\nbyt
 write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
 write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
 
+import zlib
+def packed(data, bits):
+    c = zlib.compressobj(wbits=bits)
+    return c.compress(data) + c.flush()
+write("compress", b"\0\xcb\x48\xcd\xc9\xc9\x07\x00", b"\x01" + packed(b"a" * 500, -15), b"\x05" + packed(b"a" * 500, 31), b"\x01" + packed(b"hi" * 90, 15), b"\x02" + b"hello " * 50,
+      b"\x03permessage-deflate; server_max_window_bits=\"10\"; client_max_window_bits, x, chat, v2")
+
 get = request(b"GET /", b"Connection: close\r\n")
 write("tls", *(bytes([client, name, damage]) + get for client in (0, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85) for name in (0, 1, 2) for damage in (0,)),
       *(bytes([0x80, name, 0]) + preface + frame(1, 5, 1, get[:0] + b"\x82\x87\x84\x41\x01x") for name in (0x81, 0x85)),

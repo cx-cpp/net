@@ -90,7 +90,7 @@ auto response = co_await itda::http::get("http://example.com/", {.max_redirects 
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.
 - 본문은 최대 `max_response_body`(기본 1 MiB)입니다. 넘으면 `std::runtime_error`를 던집니다. 본문은 전부 메모리에 담습니다.
 - `HEAD` 응답과 204, 304 응답은 본문을 읽지 않습니다.
-- 압축을 요청하거나 해제하지 않습니다.
+- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<ieum/itda/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
 
 ## https
 

@@ -1,6 +1,6 @@
 # 10. WebSocket
 
-WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. itda는 HTTP 서버의 라우터에서 WebSocket 서버(RFC 6455)를 지원합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
+WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. itda는 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
 
 ## 최소 예제
 
@@ -115,10 +115,46 @@ router.allow_origin("*");                         // 모두 허용
   - `receive()`를 한 번도 호출하지 않은 핸들러(보내기 전용)는 받은 메시지를 버립니다.
   - 호출한 적이 있는 핸들러는 1008로 연결을 닫습니다. 메시지를 몰래 버리지 않습니다.
 
+## 클라이언트
+
+`connect_websocket`은 서버와 같은 `WebSocket`을 돌려줍니다. 실행 중인 루프의 코루틴에서 호출하세요.
+
+```cpp
+auto ws = co_await http::connect_websocket("ws://example.com/echo");
+co_await ws.send("hello");
+if (auto reply = co_await ws.receive()) std::puts(reply->c_str());
+ws.close();
+```
+
+- `ws://`와 `wss://`를 받습니다. `wss://`는 TLS 모듈이 필요합니다.
+- `ClientOptions`에서 `headers`, TLS 파일, `timeout`(연결 절차), `protocols`, `max_response_body`(받는 메시지의 최대 크기)를 사용합니다.
+- 서버가 거절하면 `std::runtime_error`를 던집니다. 리다이렉트는 따라가지 않습니다.
+- `WebSocket`의 마지막 복사본이 사라지면 연결을 닫습니다.
+- 서버가 연결을 닫아도, 그 전에 받은 메시지는 `receive()`로 읽을 수 있습니다.
+
+## 하위 프로토콜
+
+```cpp
+router.subprotocol("chat.v2").subprotocol("chat.v1");   // 서버가 아는 것, 선호하는 순서
+// 클라이언트
+auto ws = co_await http::connect_websocket(url, {.protocols = {"chat.v2"}});
+std::string agreed = ws.protocol();                      // 합의하지 않았으면 빈 문자열
+```
+
+클라이언트가 제안한 것 중 라우터에 먼저 등록한 것을 고릅니다. 맞는 것이 없으면 하위 프로토콜 없이 연결합니다. 설정은 라우터의 모든 WebSocket 경로에 적용합니다.
+
+## 압축
+
+[압축 모듈](01-install.md)(`ITDA_ZLIB=ON`)을 링크하고 `<ieum/itda/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
+
+- 메시지마다 따로 압축합니다. 연결마다 압축 상태를 보관하지 않으므로 메모리가 늘지 않지만, 비슷한 짧은 메시지를 반복하면 압축률이 낮습니다.
+- 64바이트보다 짧거나 압축해도 줄지 않는 메시지는 그대로 보냅니다.
+- `max_message_size`는 푼 뒤의 크기에 적용합니다. 넘으면 1009로 닫습니다.
+- `Group::post`는 연결마다 따로 압축합니다.
+- 비밀 값과 상대가 넣은 내용을 한 메시지에 섞으면 압축된 크기로 비밀이 드러날 수 있습니다(CRIME 계열). 그런 서비스에는 모듈을 사용하지 마세요.
+
 ## 지원하지 않는 것
 
-- WebSocket 클라이언트
-- 메시지 압축(permessage-deflate), 하위 프로토콜
 - HTTP/2 위의 WebSocket
 
 예제: [websocket_chat.cpp](../../examples/websocket_chat.cpp)

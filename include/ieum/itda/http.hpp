@@ -197,6 +197,7 @@ struct ClientOptions {
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
     int max_redirects = 0;
     std::size_t max_response_body = max_body_size; // a larger response body throws std::runtime_error; it is kept in memory whole
+    std::vector<std::string> protocols{};           // connect_websocket only: subprotocols offered, the preferred one first
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
 inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
@@ -208,6 +209,11 @@ struct Pool;
 using HttpsOpen = Task<std::unique_ptr<Connection>> (*)(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline);
 void set_https_open(HttpsOpen open) noexcept; // called by the TLS module
 } // namespace detail
+
+// Opens a WebSocket to a ws:// or wss:// URL (wss needs the TLS module); call on a running loop. It takes headers, the TLS files, timeout
+// for the handshake, protocols, and max_response_body as the largest message. Throws when the server refuses; redirects are not followed.
+// The connection is closed when the last copy of the WebSocket is gone.
+Task<WebSocket> connect_websocket(std::string url, ClientOptions options = {});
 
 // A client that keeps connections open and uses them again, up to 8 idle ones per server for 30 seconds. Copies share them,
 // and any thread that runs a loop may use it. A GET, HEAD, PUT, DELETE or OPTIONS is sent again when a kept connection turns out to be closed.
@@ -250,6 +256,7 @@ struct StreamingHandler {
 struct WebSocketHandler {
     std::function<Task<>(Request &&, WebSocket &&)> call;
     std::shared_ptr<const std::vector<std::string>> origins{}; // Router::allow_origin()
+    std::shared_ptr<const std::vector<std::string>> protocols{}; // Router::subprotocol()
     Task<Response> operator()(Request &&request) const;
 };
 
@@ -325,11 +332,14 @@ public:
     template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) {
         auto upgrade = detail::websocket(std::move(handler), std::move(args)...);
         upgrade.origins = origins_;
+        upgrade.protocols = protocols_;
         return add("GET", std::move(pattern), std::move(upgrade));
     }
     // A browser page may open a WebSocket only on its own host (Origin matching Host), otherwise 403. Allows one more origin,
     // such as "https://app.example.com", or "*" for any. Clients that send no Origin are not browsers and are not affected.
     Router &allow_origin(std::string origin) { origins_->push_back(std::move(origin)); return *this; }
+    // A subprotocol that the WebSocket routes speak. Of those the client offers, the one added first is agreed; see WebSocket::protocol().
+    Router &subprotocol(std::string name); // throws std::invalid_argument
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
     // cache_control, such as "public, max-age=3600", is sent as Cache-Control with the file and with 304; empty sends none.
     Router &files(std::string prefix, const std::string &directory, std::string cache_control = {});
@@ -345,6 +355,7 @@ private:
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;
     std::shared_ptr<std::vector<std::string>> origins_ = std::make_shared<std::vector<std::string>>(); // shared with the WebSocket routes
+    std::shared_ptr<std::vector<std::string>> protocols_ = std::make_shared<std::vector<std::string>>(); // the same
 };
 
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }

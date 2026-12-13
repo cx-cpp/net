@@ -61,12 +61,13 @@ template <class Stream> Task<> answer_late(Stream &stream, Response late, bool h
 
 // Answers a WebSocket handshake and runs the connection until it ends; false when it is not a valid handshake, which then gets a normal answer.
 template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes) {
-    const std::string reply = upgrade_reply(head);
+    std::string reply = upgrade_reply(head);
     if (reply.empty()) co_return false;
     if (!origin_allowed(head.request, socket.origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
+    const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
+    reply.insert(reply.size() - 2, negotiate(head.request, socket.protocols.get(), *state));
     co_await send(stream, reply, limits.write);
     buffer.erase(0, head_size);
-    const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
     head.request.upgrade = state;
     Task<Response> work = handler(std::move(head.request));
     co_await ws_session(stream, state, std::move(buffer), limits, std::move(work)); // ws_session owns the handler until it ends

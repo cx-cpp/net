@@ -43,6 +43,12 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     return *this;
 }
 
+Router &Router::subprotocol(std::string name) {
+    if (!detail::is_token(name)) throw std::invalid_argument("bad subprotocol name");
+    protocols_->push_back(std::move(name));
+    return *this;
+}
+
 Router &Router::files(std::string prefix, const std::string &directory, std::string cache_control) {
     if (std::ranges::any_of(cache_control, [](unsigned char c) { return c < 0x20 && c != '\t'; })) throw std::invalid_argument("bad Cache-Control value");
     if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("file prefix must start with '/'");

@@ -39,7 +39,7 @@ Result frames(std::string_view input, std::size_t piece) {
         const std::size_t n = std::min(piece, input.size());
         buffer.append(input.substr(0, n));
         input.remove_prefix(n);
-        while (auto frame = detail::parse_frame(buffer, 4096)) {
+        while (auto frame = detail::parse_frame(buffer, 4096, false, true)) {
             if (frame->status) { r.status = frame->status; return r; }
             r.body += std::to_string(frame->opcode) + (frame->fin ? "." : "+") + std::to_string(frame->payload.size()) + ':' + frame->payload;
         }

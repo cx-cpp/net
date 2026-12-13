@@ -54,7 +54,7 @@ TLS 없이 사용할 때의 명령입니다.
 S=vendor/ieum/libs/itda/src
 g++ -std=c++20 -O2 -pthread -I vendor/ieum/libs/itda/include main.cpp \
     $S/event_loop.cpp $S/tcp.cpp $S/http_message.cpp $S/http_router.cpp $S/http_server.cpp $S/http_client.cpp \
-    $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
+    $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/websocket_client.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
 ```
 
 TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합니다.
@@ -65,6 +65,7 @@ TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합�
 |---|---|
 | `ieum::itda` | TCP, HTTP, JSON |
 | `ieum::itda_tls` | TLS 모듈. `ITDA_TLS=ON`일 때 생성합니다. |
+| `ieum::itda_zlib` | 압축 모듈. `ITDA_ZLIB=ON`일 때 생성합니다. |
 | `ieum::dure` | 스레드 풀. [`itda::offload`](04-http-server.md#블로킹-작업-넘기기-itdaoffload)에 필요합니다. |
 | `ieum::all` | 빌드한 모든 라이브러리 |
 
@@ -73,6 +74,7 @@ TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합�
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
 | `ITDA_TLS` | `OFF` | TLS 모듈을 빌드합니다. OpenSSL 3이 필요합니다. |
+| `ITDA_ZLIB` | `OFF` | 압축 모듈을 빌드합니다. zlib이 필요합니다. |
 | `IEUM_BUILD_ITDA`, `IEUM_BUILD_DURE` | `ON` | 해당 라이브러리를 빌드합니다. |
 | `IEUM_BUILD_TESTS` | 최상위 프로젝트일 때 `ON` | 테스트를 빌드합니다. |
 | `IEUM_BUILD_EXAMPLES` | 최상위 프로젝트일 때 `ON` | 예제를 빌드합니다. |
