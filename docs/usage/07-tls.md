@@ -158,7 +158,7 @@ http::run({.port = 8443, .certificate = "cert.pem", .private_key = "key.pem", .k
 - 커널의 `tls` 모듈이 필요합니다(`sudo modprobe tls`). OpenSSL이 kTLS 없이 빌드됐으면 `enable_ktls`가 `false`를 돌려주고 평소처럼 동작합니다.
 - 커널이나 암호 방식이 지원하지 않는 연결은 평소처럼 암호화합니다. 걸렸는지는 `/proc/net/tls_stat`의 `TlsTxSw`로 확인합니다.
 - `sendfile`은 HTTP/1.1 연결에만 사용합니다. HTTP/2 연결도 커널이 암호화하지만 파일은 읽어서 보냅니다.
-- 성능 이득은 아직 측정하지 않았습니다.
+- **켜기 전에 직접 재 보세요.** 커널 6.8, OpenSSL 3.0.13에서 잰 결과는 켰을 때 처리량이 9~22% 낮았습니다. [측정 기록](../benchmarks/ktls.md)
 
 ## `http::serve_tls`
 

@@ -1,0 +1,299 @@
+{
+ "date": "2026-12-13",
+ "kernel": "6.8.0-155-generic",
+ "openssl": "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)",
+ "commit": "b4da8bc",
+ "connections": 32,
+ "seconds": 8,
+ "rounds": 3,
+ "runs": [
+  {
+   "mode": "https",
+   "size": "16 KiB",
+   "mib_per_s": 211.3865734126143,
+   "cpu_s_per_gib": 4.84414210018331,
+   "server_cpu_pct": 99.9986913751499,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "16 KiB",
+   "mib_per_s": 160.8703555628995,
+   "cpu_s_per_gib": 6.373277468159075,
+   "server_cpu_pct": 100.1241613675553,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "16 KiB",
+   "mib_per_s": 257.098391848934,
+   "cpu_s_per_gib": 3.986439022711006,
+   "server_cpu_pct": 100.08858026785505,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "64 KiB",
+   "mib_per_s": 517.9062625789339,
+   "cpu_s_per_gib": 1.977238393764652,
+   "server_cpu_pct": 100.00235808029547,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "64 KiB",
+   "mib_per_s": 421.44637025719885,
+   "cpu_s_per_gib": 2.4311416551335108,
+   "server_cpu_pct": 100.05818614620087,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "64 KiB",
+   "mib_per_s": 1007.5541618995422,
+   "cpu_s_per_gib": 1.0169349812641508,
+   "server_cpu_pct": 100.06026101112579,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "1 MiB",
+   "mib_per_s": 765.7024165801552,
+   "cpu_s_per_gib": 1.337377420878883,
+   "server_cpu_pct": 100.0032346725289,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "1 MiB",
+   "mib_per_s": 691.7634230402468,
+   "cpu_s_per_gib": 1.482063380979081,
+   "server_cpu_pct": 100.12082398327058,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "1 MiB",
+   "mib_per_s": 2468.618432457027,
+   "cpu_s_per_gib": 0.4148213584358386,
+   "server_cpu_pct": 100.00348160269284,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "10 MiB",
+   "mib_per_s": 793.3000495211865,
+   "cpu_s_per_gib": 1.2908171508059552,
+   "server_cpu_pct": 100.00051852120714,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "10 MiB",
+   "mib_per_s": 737.7889263059238,
+   "cpu_s_per_gib": 1.3879162697125562,
+   "server_cpu_pct": 99.99895062829587,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "10 MiB",
+   "mib_per_s": 2804.804216349839,
+   "cpu_s_per_gib": 0.36508814146454427,
+   "server_cpu_pct": 100.00007407412893,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "16 KiB",
+   "mib_per_s": 196.1321671347373,
+   "cpu_s_per_gib": 5.221303086488082,
+   "server_cpu_pct": 100.0063954707227,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "16 KiB",
+   "mib_per_s": 153.62728799123562,
+   "cpu_s_per_gib": 6.674406125802443,
+   "server_cpu_pct": 100.13387813077337,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "16 KiB",
+   "mib_per_s": 250.31569077096174,
+   "cpu_s_per_gib": 4.090900912065986,
+   "server_cpu_pct": 100.00162965618698,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "64 KiB",
+   "mib_per_s": 498.4759726670803,
+   "cpu_s_per_gib": 2.0541991145661322,
+   "server_cpu_pct": 99.9969630551961,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "64 KiB",
+   "mib_per_s": 414.7601913202562,
+   "cpu_s_per_gib": 2.470625975095678,
+   "server_cpu_pct": 100.07004903432403,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "64 KiB",
+   "mib_per_s": 930.8523837306516,
+   "cpu_s_per_gib": 1.1010319609468773,
+   "server_cpu_pct": 100.08771732529631,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "1 MiB",
+   "mib_per_s": 774.4076510163615,
+   "cpu_s_per_gib": 1.3206445477428606,
+   "server_cpu_pct": 99.87473066846812,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "1 MiB",
+   "mib_per_s": 699.5926239897492,
+   "cpu_s_per_gib": 1.4637431253218327,
+   "server_cpu_pct": 100.00233338777903,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "1 MiB",
+   "mib_per_s": 2417.249487869857,
+   "cpu_s_per_gib": 0.4236193068906415,
+   "server_cpu_pct": 99.99937037433467,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "10 MiB",
+   "mib_per_s": 774.1639880535503,
+   "cpu_s_per_gib": 1.3228042145661447,
+   "server_cpu_pct": 100.00658067993857,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "10 MiB",
+   "mib_per_s": 715.5054636795262,
+   "cpu_s_per_gib": 1.4312697055983432,
+   "server_cpu_pct": 100.00793890181654,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "10 MiB",
+   "mib_per_s": 2763.325986763105,
+   "cpu_s_per_gib": 0.37056047636072653,
+   "server_cpu_pct": 99.99798769481552,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "16 KiB",
+   "mib_per_s": 194.4112041643112,
+   "cpu_s_per_gib": 5.267572428464876,
+   "server_cpu_pct": 100.00733387115055,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "16 KiB",
+   "mib_per_s": 149.83491781008604,
+   "cpu_s_per_gib": 6.8424918164923465,
+   "server_cpu_pct": 100.12150380276533,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "16 KiB",
+   "mib_per_s": 258.22181207884154,
+   "cpu_s_per_gib": 3.970658087024105,
+   "server_cpu_pct": 100.12798109149129,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "64 KiB",
+   "mib_per_s": 494.4156563839221,
+   "cpu_s_per_gib": 2.0738342008453947,
+   "server_cpu_pct": 100.13047828539088,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "64 KiB",
+   "mib_per_s": 405.10343571742936,
+   "cpu_s_per_gib": 2.5266617546301733,
+   "server_cpu_pct": 99.95696852504996,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "64 KiB",
+   "mib_per_s": 977.6066582580173,
+   "cpu_s_per_gib": 1.0487809190798882,
+   "server_cpu_pct": 100.12648530727164,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "1 MiB",
+   "mib_per_s": 753.2677971438945,
+   "cpu_s_per_gib": 1.3594000597605873,
+   "server_cpu_pct": 99.99924691925159,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "1 MiB",
+   "mib_per_s": 687.3055765535745,
+   "cpu_s_per_gib": 1.4917235192762892,
+   "server_cpu_pct": 100.12401303464034,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "1 MiB",
+   "mib_per_s": 2418.0876567900464,
+   "cpu_s_per_gib": 0.42350169663491166,
+   "server_cpu_pct": 100.00627199829323,
+   "errors": 0
+  },
+  {
+   "mode": "https",
+   "size": "10 MiB",
+   "mib_per_s": 786.9708123864174,
+   "cpu_s_per_gib": 1.3012405168024381,
+   "server_cpu_pct": 100.00374088067738,
+   "errors": 0
+  },
+  {
+   "mode": "ktls",
+   "size": "10 MiB",
+   "mib_per_s": 716.7493032360455,
+   "cpu_s_per_gib": 1.4304171945405952,
+   "server_cpu_pct": 100.12212182849909,
+   "errors": 0
+  },
+  {
+   "mode": "http",
+   "size": "10 MiB",
+   "mib_per_s": 2768.128562960119,
+   "cpu_s_per_gib": 0.3703664405859603,
+   "server_cpu_pct": 100.11932841287779,
+   "errors": 0
+  }
+ ]
+}
