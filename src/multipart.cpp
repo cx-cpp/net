@@ -99,7 +99,7 @@ MultipartDecoder::Event MultipartDecoder::next(Part &part, std::string &piece) {
             if (buffer_.starts_with("--")) { state_ = State::done; buffer_.clear(); return Event::done; }
             const auto end = buffer_.find("\r\n");
             const auto padding = std::string_view(buffer_).substr(0, end);
-            if (end == std::string::npos) return padding.size() > max_padding ? Event::error : Event::need_more;
+            if (end == std::string::npos) return padding.size() > max_padding + 1 ? Event::error : Event::need_more; // +1: the "\r" of a cut line break
             if (padding.size() > max_padding || padding.find_first_not_of(" \t") != std::string_view::npos) return Event::error;
             buffer_.erase(0, end); // the line break stays, so that a part without headers ends in "\r\n\r\n" too
             state_ = State::header;
@@ -107,7 +107,7 @@ MultipartDecoder::Event MultipartDecoder::next(Part &part, std::string &piece) {
         }
         case State::header: {
             const auto end = buffer_.find("\r\n\r\n");
-            if (end == std::string::npos) return buffer_.size() > max_part_header ? Event::error : Event::need_more;
+            if (end == std::string::npos) return buffer_.size() > max_part_header + 3 ? Event::error : Event::need_more; // +3: a cut "\r\n\r\n"
             if (end > max_part_header || end < 2 || !part_header(std::string_view(buffer_).substr(2, end - 2), part)) return Event::error;
             buffer_.erase(0, end + 4);
             state_ = State::data;

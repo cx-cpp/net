@@ -1,5 +1,6 @@
 // What a service needs around its routes: wildcards, cookies, middleware, CORS, uploads, body limits and shutdown.
 #include "ieum/itda/http.hpp"
+#include "../src/multipart_internal.hpp"
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -91,6 +92,31 @@ void test_multipart() {
     CHECK(bad("--XyZ\r\n\r\nx\r\n--XyZ--")); // a part without a name
     CHECK(bad("--XyZ\r\nX: " + std::string(10000, 'a') + "\r\n\r\n\r\n--XyZ--"));
     CHECK(!bad("--XyZ--"));
+}
+
+// Whether the decoder reaches the end of a body that arrives one byte at a time.
+bool decodes_bytewise(const std::string &body) {
+    using Event = http::detail::MultipartDecoder::Event;
+    http::detail::MultipartDecoder decoder("XyZ");
+    http::Part part;
+    std::string piece;
+    for (std::size_t at = 0;;) {
+        const auto event = decoder.next(part, piece);
+        if (event == Event::done || event == Event::error) return event == Event::done;
+        if (event != Event::need_more) continue;
+        if (at == body.size()) return false;
+        decoder.feed(std::string_view(body).substr(at++, 1));
+    }
+}
+
+// Where the body is cut must not change what is too long.
+void test_multipart_cut_limits() {
+    const std::string name = "Content-Disposition: form-data; name=\"a\"", rest = "\r\n\r\nx\r\n--XyZ--";
+    const auto padded = [&](std::size_t spaces) { return "--XyZ" + std::string(spaces, ' ') + "\r\n" + name + rest; };
+    CHECK(decodes_bytewise(padded(128)) && !decodes_bytewise(padded(129)));
+    // the header lines with the line break before them: 8192 bytes at most
+    const auto headed = [&](std::size_t size) { return "--XyZ\r\n" + name + "\r\nX: " + std::string(size - name.size() - 7, 'a') + rest; };
+    CHECK(decodes_bytewise(headed(8192)) && !decodes_bytewise(headed(8193)));
 }
 
 int status_of(const std::optional<http::Response> &answer) { return answer ? answer->status : 200; }
@@ -549,6 +575,7 @@ int main() {
     test_wildcard();
     test_cookies();
     test_multipart();
+    test_multipart_cut_limits();
     test_rate_limit();
     test_sessions();
     test_service();
