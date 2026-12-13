@@ -1,5 +1,6 @@
 option(ITDA_TLS "Build the TLS module of itda (needs OpenSSL 3)" OFF)
 option(ITDA_ZLIB "Build the compression module of itda (needs zlib)" OFF)
+option(ITDA_TRACE "Count where the event loop spends its time and print it at exit (for measuring)" OFF)
 option(ITDA_IOURING "TCP reads and writes through io_uring, where the kernel allows it (Linux 5.19 or newer)" OFF)
 
 find_package(Threads REQUIRED)
@@ -13,6 +14,9 @@ target_compile_options(ieum_itda PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(ieum_itda PUBLIC Threads::Threads)
 if(ITDA_IOURING)
   target_compile_definitions(ieum_itda PRIVATE ITDA_IOURING=1)
+endif()
+if(ITDA_TRACE)
+  target_compile_definitions(ieum_itda PRIVATE ITDA_TRACE=1)
 endif()
 ieum_register(TARGET ieum_itda COMPONENT itda DEPENDENCIES Threads)
 
