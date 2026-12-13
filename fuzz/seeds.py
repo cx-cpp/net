@@ -52,7 +52,7 @@ for piece in (0, 7, 0x80):
         (out / "server" / f"more{piece}-{i}").write_bytes(bytes([piece]) + data)
 write("socket", *(bytes([how]) + data for how in (0, 5, 0x40, 0x80) for data in [
     request(b"GET /static/big.bin") * 3, request(b"POST /", b"Content-Length: 3\r\n", b"abc") + request(b"GET /static/a.txt")]))
-write("files", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
+write("files", b"a.txt\nbytes=1-3", b"big.bin\nbytes=-70000\nSun, 06 Nov 1994 08:49:37 GMT", b"a.txt\n\n\n*\nSun, 06 Nov 2094 08:49:37 GMT", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
 write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
 write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
 

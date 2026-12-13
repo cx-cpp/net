@@ -213,6 +213,21 @@ router.files("/static", "public");   // GET /static/app.css -> public/app.css
 - 폴더가 없으면 등록할 때 `std::invalid_argument`를 던집니다.
 - `Response::file`은 경로를 검사하지 않습니다. 요청에서 받은 값을 전달하면 안 됩니다.
 
+### 캐시 검증과 부분 요청
+
+`router.files`는 파일의 크기와 수정 시각으로 `ETag`를 만들고 `Last-Modified`, `Accept-Ranges`와 함께 보냅니다. 핸들러에서 `Response::file`로 보내는 응답에는 적용하지 않습니다.
+
+| 요청 | 응답 |
+|---|---|
+| `If-None-Match`에 현재 `ETag`나 `*` | 304, 본문 없음 |
+| `If-Modified-Since`가 수정 시각 이후 (`If-None-Match`가 없을 때) | 304, 본문 없음 |
+| `Range: bytes=0-99`, `bytes=100-`, `bytes=-100` | 206과 `Content-Range` |
+| 파일 크기를 벗어난 범위 | 416 |
+| 범위 여러 개, 잘못된 형식 | 200, 전체 파일 |
+
+- `Range`는 `GET`에만 적용합니다. `If-Range`가 현재 `ETag`나 `Last-Modified`와 다르면 전체를 보냅니다.
+- `Cache-Control`은 보내지 않습니다.
+
 예제: [http_files.cpp](../../examples/http_files.cpp)
 
 ## 블로킹 작업 넘기기: `itda::offload`
@@ -363,5 +378,5 @@ int main() {
 - [핸들러 실행 시간 제한](#핸들러-실행-시간-제한)은 핸들러를 중단하지 않습니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 실행하세요.
 - 응답을 보내는 동안에는 요청 본문을 읽을 수 없습니다.
 - 파일 읽기는 이벤트 루프를 블로킹합니다. 평문 HTTP/1.1에서 64KB 이상 파일은 `sendfile`로 보내 읽기 복사는 없지만, 디스크를 기다리는 시간은 루프에서 발생합니다.
-- 파일 서빙은 `Range` 요청과 캐시 헤더를 지원하지 않습니다.
+- 파일 서빙은 범위를 하나만 처리하며 `Cache-Control`을 설정하지 않습니다.
 - `http::run`으로 HTTPS를 실행하려면 인증서와 키를 지정하고 TLS 모듈을 포함하세요. 루프를 직접 다루려면 [`serve_tls`](07-tls.md)를 사용합니다.

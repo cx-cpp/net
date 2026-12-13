@@ -16,6 +16,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 
 namespace itda = ieum::itda;
@@ -604,6 +605,39 @@ void test_streaming_and_files() {
         const auto index = ask("GET /static/sub HTTP/1.1");
         CHECK(index.find("text/html") != std::string::npos && index.ends_with("<p>sub</p>"));
         CHECK(ask("GET /static/empty.txt HTTP/1.1").find("Content-Length: 0\r\n") != std::string::npos);
+
+        // Range and the validators.
+        const auto field = [](const std::string &reply, const std::string &name) {
+            const auto at = reply.find("\r\n" + name + ": ");
+            return at == std::string::npos ? std::string() : reply.substr(at + name.size() + 4, reply.find("\r\n", at + 2) - at - name.size() - 4);
+        };
+        const auto body = [](const std::string &reply) { return reply.substr(reply.find("\r\n\r\n") + 4); };
+        const std::string tag = field(file, "ETag"), when = field(file, "Last-Modified");
+        CHECK(!tag.empty() && when.ends_with(" GMT") && field(file, "Accept-Ranges") == "bytes");
+        for (const auto &header : {"If-None-Match: " + tag, "If-None-Match: \"no\", W/" + tag, std::string("If-None-Match: *"), "If-Modified-Since: " + when}) {
+            const auto reply = ask("GET /static/big.bin HTTP/1.1\r\n" + header);
+            CHECK(reply.starts_with("HTTP/1.1 304") && body(reply).empty() && reply.find("Content-Length") == std::string::npos && field(reply, "ETag") == tag);
+        }
+        for (const auto &header : {std::string("If-None-Match: \"no\""), std::string("If-Modified-Since: Sun, 06 Nov 1994 08:49:37 GMT"), std::string("If-Modified-Since: junk")})
+            CHECK(ask("GET /static/big.bin HTTP/1.1\r\n" + header).starts_with("HTTP/1.1 200"));
+        const auto part = [&](const std::string &range) { return ask("GET /static/huge.bin HTTP/1.1\r\nRange: " + range); };
+        const std::size_t n = huge.size();
+        const std::string total = std::to_string(n);
+        for (const auto &[range, first, size] : {std::tuple<std::string, std::size_t, std::size_t>{"bytes=0-9", 0, 10}, {"bytes=5-5", 5, 1}, {"bytes=100-300000", 100, 299901},
+                                                 {"bytes=-7", n - 7, 7}, {"bytes=" + std::to_string(n - 3) + "-", n - 3, 3}, {"bytes=8000000-99999999", 8000000, n - 8000000}}) {
+            const auto reply = part(range);
+            CHECK(reply.starts_with("HTTP/1.1 206") && body(reply) == huge.substr(first, size));
+            CHECK(field(reply, "Content-Range") == "bytes " + std::to_string(first) + "-" + std::to_string(first + size - 1) + "/" + total);
+        }
+        for (const auto &range : {"bytes=" + total + "-", std::string("bytes=-0")}) {
+            const auto reply = part(range);
+            CHECK(reply.starts_with("HTTP/1.1 416") && field(reply, "Content-Range") == "bytes */" + total);
+        }
+        for (const char *range : {"bytes=0-1,3-4", "bytes=9-1", "bytes=a-", "bytes=", "bytes=-", "items=0-1", "bytes=99999999999999999999999-"})
+            CHECK(part(range).starts_with("HTTP/1.1 200"));
+        CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: " + tag).starts_with("HTTP/1.1 206"));
+        CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: \"old\"").starts_with("HTTP/1.1 200"));
+        CHECK(ask("HEAD /static/big.bin HTTP/1.1\r\nRange: bytes=0-1").starts_with("HTTP/1.1 200"));
         for (const char *path : {"/static/none", "/static/../secret.txt", "/static/%2e%2e/secret.txt", "/static/..%2fsecret.txt",
                                  "/static/link.txt", "/static//etc/passwd", "/static/%2fetc%2fpasswd", "/static/sub%00", "/static"}) {
             const auto reply = ask("GET " + std::string(path) + " HTTP/1.1");

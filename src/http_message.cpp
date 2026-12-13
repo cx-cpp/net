@@ -27,6 +27,8 @@ std::string_view reason(int status) noexcept {
     case 204: return "No Content";
     case 301: return "Moved Permanently";
     case 302: return "Found";
+    case 206: return "Partial Content";
+    case 416: return "Range Not Satisfiable";
     case 304: return "Not Modified";
     case 400: return "Bad Request";
     case 401: return "Unauthorized";
