@@ -31,14 +31,14 @@ int main() {
 | 영역 | 내용 |
 |---|---|
 | 코루틴 | `Async<T>`, epoll 이벤트 루프 |
-| TCP | `TcpListener`, `TcpStream`, `connect`, 마감 시각 |
+| TCP, UDP | `TcpListener`, `TcpStream`, `connect`, `UdpSocket`, Unix 도메인 소켓, 마감 시각 |
 | HTTP 서버 | HTTP/1.1, 라우터, 스트리밍 요청 본문과 응답, 파일 서빙, 타임아웃, 요청 크기와 연결 수 제한, 멀티스레드 |
 | HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
-| HTTP 클라이언트 | `http://`, `https://`, 연결 재사용, 리다이렉트 |
-| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS), CRL, kTLS (선택, OpenSSL 3) |
+| HTTP 클라이언트 | `http://`, `https://`, HTTP/2 (선택), 연결 재사용, 리다이렉트, WebSocket |
+| TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS), CRL, OCSP stapling, kTLS (선택, OpenSSL 3) |
 | 압축 | gzip·deflate 응답 해제, WebSocket permessage-deflate (선택, zlib) |
-| JSON | 외부 의존성이 없는 `Json` 타입 |
+| JSON | 외부 의존성이 없는 `Json` 타입, 구조체 변환(`ITDA_JSON`) |
 
 ## 요구 사항
 
