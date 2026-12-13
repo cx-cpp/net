@@ -6,7 +6,7 @@ out = pathlib.Path(sys.argv[1])
 
 def write(target, *inputs):
     (out / target).mkdir(parents=True, exist_ok=True)
-    for i, data in enumerate(inputs):
+    for i, data in enumerate(inputs, len(list((out / target).iterdir()))):
         (out / target / f"seed{i}").write_bytes(data)
 
 def request(line, headers=b"", body=b""):
@@ -70,3 +70,11 @@ write("tls", *(bytes([client, name, damage]) + get for client in (0, 0x80, 0x81,
 answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 write("fetch", *(bytes([how]) + b"GET\x01a?b\x01v\x01\x01" + reply for how in (0, 1, 2, 3, 4, 5, 16, 17, 49, 64, 65, 73) for reply in (answer, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")))
 write("threads", bytes([3]) + bytes(range(64)), bytes([0x87]) + bytes(range(64, 128)), bytes([5]) + bytes([0x12, 0x25, 0x38, 0x4b] * 16))
+# HTTP/2 answers (SETTINGS, HEADERS with :status 200, DATA; then the same with trailers and GOAWAY) and WebSocket frames.
+def h2(kind, flags, stream, payload=b""):
+    return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+ok = h2(4, 0, 0) + h2(1, 4, 1, b"\x88") + h2(0, 1, 1, b"ok")
+more = h2(4, 0, 0) + h2(8, 0, 0, b"\0\1\0\0") + h2(1, 4, 1, b"\x88") + h2(0, 0, 1, b"ok") + h2(6, 0, 0, b"12345678") + h2(1, 5, 1, b"\x40\x01x\x01y") + h2(7, 0, 0, b"\0\0\0\1\0\0\0\0")
+frames = b"\x81\x02hi\x89\x01p\x01\x01a\x80\x01b\x82\x00\x88\x02\x03\xe8"
+write("fetch", *(bytes([how]) + b"POST\x01a\x01v\x01body\x01" + reply for how in (128, 129, 192) for reply in (ok, more)))
+write("fetch", *(bytes([how]) + b"WS\x01a\x01v\x01\x01" + frames for how in (0, 1, 64)))
