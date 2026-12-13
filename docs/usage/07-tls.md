@@ -92,7 +92,7 @@ context.require_client_certificate("client-ca.pem");
 - `add_certificate`로 추가한 이름에도 똑같이 적용합니다.
 - 인증서에 CN이 없거나 CN에 NUL 문자가 있으면 `client_name`은 빈 문자열입니다.
 - 서버를 시작하기 전에 호출하세요.
-- 인증서 폐기 확인(CRL, OCSP)을 하지 않습니다.
+- 인증서가 없는 클라이언트도 받으려면 `request_client_certificate`를 사용하세요. 이때 `client_name`은 빈 문자열이며, 인증서를 냈는데 검증에 실패하면 끊습니다.
 
 클라이언트는 `ClientOptions`에 인증서와 키를 지정합니다.
 
@@ -102,6 +102,34 @@ options.certificate = "client.pem";
 options.private_key = "client.key";
 auto response = co_await itda::http::get("https://example.com/", options);
 ```
+
+## 인증서 폐기 목록 (CRL)
+
+`add_revocation_list`에 PEM 형식의 CRL 파일을 지정하면 목록에 있는 인증서를 거부합니다.
+
+```cpp
+context.require_client_certificate("client-ca.pem");
+context.add_revocation_list("client-ca.crl");
+```
+
+- 서버에서는 클라이언트 인증서를, 클라이언트 설정에서는 서버 인증서를 확인합니다. `http::get`에는 `ClientOptions::crl_file`을 지정합니다.
+- 목록을 하나라도 추가하면, 상대 인증서를 발급한 곳의 CRL이 없거나 만료된 경우에도 거부합니다. 만료 전에 새 CRL로 서버를 다시 시작하세요.
+- 상대 인증서만 확인하고 중간 인증서는 확인하지 않습니다.
+- OCSP는 지원하지 않습니다.
+
+## kTLS
+
+Linux 커널이 암호화하게 해서, 64 KiB 이상의 파일을 HTTPS에서도 `sendfile`로 보냅니다. 기본은 꺼짐입니다.
+
+```cpp
+context.enable_ktls();                                  // serve_tls를 쓸 때
+http::run({.port = 8443, .certificate = "cert.pem", .private_key = "key.pem", .ktls = true}, router);
+```
+
+- 커널의 `tls` 모듈이 필요합니다(`sudo modprobe tls`). OpenSSL이 kTLS 없이 빌드됐으면 `enable_ktls`가 `false`를 돌려주고 평소처럼 동작합니다.
+- 커널이나 암호 방식이 지원하지 않는 연결은 평소처럼 암호화합니다. 걸렸는지는 `/proc/net/tls_stat`의 `TlsTxSw`로 확인합니다.
+- `sendfile`은 HTTP/1.1 연결에만 사용합니다. HTTP/2 연결도 커널이 암호화하지만 파일은 읽어서 보냅니다.
+- 성능 이득은 아직 측정하지 않았습니다.
 
 ## `http::serve_tls`
 
@@ -168,6 +196,6 @@ HTTP 요청은 [`http::get`](08-http-client.md#https)을 사용합니다.
 - 포트 하나에서 평문과 TLS를 함께 받을 수 없습니다.
 - `max_connections`를 초과한 연결에는 503 없이 연결을 닫습니다.
 - `http::run`에 인증서와 키를 지정하면 HTTPS를 실행합니다. [HTTP/2](11-http2.md#https) 문서를 확인하세요.
-- 클라이언트 인증서를 선택 사항으로 받는 설정, kTLS를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
+- OCSP를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
 - 인증서 재적재, 핸드셰이크 속도 제한, 암호 목록 설정을 지원하지 않습니다.
 - 핸드셰이크는 비용이 큽니다. 클라이언트는 keep-alive를 사용하는 것이 좋습니다.

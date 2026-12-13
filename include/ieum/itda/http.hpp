@@ -192,9 +192,15 @@ struct ClientOptions {
     std::vector<Header> headers{};             // Host, Content-Length, Transfer-Encoding and Connection are set by the client
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
     std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
+    std::string crl_file{};                            // https only: PEM file of revoked certificates, see TlsContext::add_revocation_list
     // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
     int max_redirects = 0;
+    std::size_t max_response_body = max_body_size; // a larger response body throws std::runtime_error; it is kept in memory whole
+    std::vector<std::string> protocols{};           // connect_websocket only: subprotocols offered, the preferred one first
+    // HTTP/2. https: used when the server offers it, else HTTP/1.1. http: spoken from the start, so the server has to speak it.
+    // Requests of one Client on one thread then share a connection.
+    bool http2 = false;
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
 inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
@@ -206,6 +212,11 @@ struct Pool;
 using HttpsOpen = Task<std::unique_ptr<Connection>> (*)(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline);
 void set_https_open(HttpsOpen open) noexcept; // called by the TLS module
 } // namespace detail
+
+// Opens a WebSocket to a ws:// or wss:// URL (wss needs the TLS module); call on a running loop. It takes headers, the TLS files, timeout
+// for the handshake, protocols, and max_response_body as the largest message. Throws when the server refuses; redirects are not followed.
+// The connection is closed when the last copy of the WebSocket is gone.
+Task<WebSocket> connect_websocket(std::string url, ClientOptions options = {});
 
 // A client that keeps connections open and uses them again, up to 8 idle ones per server for 30 seconds. Copies share them,
 // and any thread that runs a loop may use it. A GET, HEAD, PUT, DELETE or OPTIONS is sent again when a kept connection turns out to be closed.
@@ -228,13 +239,14 @@ struct Options {
     Timeouts timeouts{};
     Limits limits{};
     std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
+    bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
 };
 
 class Router;
 
 namespace detail {
 void run_impl(const Options &options, Handler handler);
-using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key);
+using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls);
 using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
 void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
 
@@ -248,6 +260,7 @@ struct StreamingHandler {
 struct WebSocketHandler {
     std::function<Task<>(Request &&, WebSocket &&)> call;
     std::shared_ptr<const std::vector<std::string>> origins{}; // Router::allow_origin()
+    std::shared_ptr<const std::vector<std::string>> protocols{}; // Router::subprotocol()
     Task<Response> operator()(Request &&request) const;
 };
 
@@ -323,13 +336,17 @@ public:
     template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) {
         auto upgrade = detail::websocket(std::move(handler), std::move(args)...);
         upgrade.origins = origins_;
+        upgrade.protocols = protocols_;
         return add("GET", std::move(pattern), std::move(upgrade));
     }
     // A browser page may open a WebSocket only on its own host (Origin matching Host), otherwise 403. Allows one more origin,
     // such as "https://app.example.com", or "*" for any. Clients that send no Origin are not browsers and are not affected.
     Router &allow_origin(std::string origin) { origins_->push_back(std::move(origin)); return *this; }
+    // A subprotocol that the WebSocket routes speak. Of those the client offers, the one added first is agreed; see WebSocket::protocol().
+    Router &subprotocol(std::string name); // throws std::invalid_argument
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
-    Router &files(std::string prefix, const std::string &directory);
+    // cache_control, such as "public, max-age=3600", is sent as Cache-Control with the file and with 304; empty sends none.
+    Router &files(std::string prefix, const std::string &directory, std::string cache_control = {});
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
     const Handler *special_handler(const Request &request) const; // the matching handler if it takes http::Body or a WebSocket
 
@@ -338,10 +355,11 @@ private:
     Router &add(std::string method, std::string pattern, Handler handler);
     const Route *find(const Request &request, std::vector<Header> &params, std::string *allowed) const;
     bool special_ = false; // some route takes http::Body or a WebSocket; without one, requests are not matched twice
-    struct Mount { std::string prefix, root; };
+    struct Mount { std::string prefix, root, cache_control; };
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;
     std::shared_ptr<std::vector<std::string>> origins_ = std::make_shared<std::vector<std::string>>(); // shared with the WebSocket routes
+    std::shared_ptr<std::vector<std::string>> protocols_ = std::make_shared<std::vector<std::string>>(); // the same
 };
 
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }

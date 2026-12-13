@@ -63,6 +63,7 @@
 | `send_now(span<const std::byte>)` | 대기 없이 한 번 전송 |
 | `hold(bool)` | `true`면 곧 더 보낼 것이므로 덜 찬 패킷을 잠시 붙잡아 합칩니다. 응답을 여러 번에 나눠 쓸 때 사용합니다. |
 | `loop()`, `fd()` | 소속 루프, 소켓 번호. TLS처럼 직접 입출력하는 계층용 |
+| `shutdown_send()` | 쓰기만 닫습니다. 상대는 끝을 읽고, 읽기는 계속할 수 있습니다. |
 | `close()` | 닫기 |
 | `park()`, `resume(loop)` | 유휴 연결을 루프에서 떼었다가 다시 붙입니다. 루프가 끝난 뒤에도 보관할 때 씁니다. |
 | `Async<TcpStream> connect(host, port, Deadline)` | 접속. `EventLoop &`를 첫 인자로 받는 형태도 있습니다. |
@@ -86,8 +87,9 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `files` |
-| `WebSocket` | `receive`, `binary`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files` |
+| `WebSocket` | `receive`, `binary`, `protocol`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
+| `connect_websocket(url, options)` | `ws://`, `wss://`에 연결해 `WebSocket`을 돌려줍니다. [10장](10-websocket.md#클라이언트) |
 | `Group` | `add`, `remove`, `post`, `post_binary`, `members`, `size`. 모든 함수는 스레드에 안전합니다. |
 | `run(port, handler, args...)` | 서버 실행. SIGINT, SIGTERM에서 반환합니다. |
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
@@ -105,7 +107,7 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `max_redirects` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `crl_file`, `max_redirects`, `max_response_body`, `protocols`, `http2` |
 | `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
@@ -124,6 +126,8 @@
 | `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |
+| `request_client_certificate(ca_file)` | 인증서가 없어도 받고, 있으면 검증합니다. |
+| `add_revocation_list(crl_file)` | 폐기 목록(CRL)을 추가합니다. [7장](07-tls.md#인증서-폐기-목록-crl) |
 | `native()` | OpenSSL `SSL_CTX` |
 | `TlsStream(TcpStream, TlsContext &)` | 서버 쪽 연결 |
 | `offer_http2()`, `negotiated_http2()`, `shutdown_send()` | ALPN으로 `h2` 협상, 쓰기 종료 |
@@ -133,6 +137,10 @@
 | `Async<> http::serve_tls(loop, listener, context, handler, timeouts, limits)` | HTTPS 서버 |
 
 이 헤더를 포함하면 HTTP 클라이언트가 `https://`를 지원합니다.
+
+## `<ieum/itda/compress.hpp>` (`ITDA_ZLIB=ON`)
+
+함수는 없습니다. 포함하면 [HTTP 클라이언트](08-http-client.md)의 gzip·deflate 해제와 [WebSocket](10-websocket.md#압축)의 permessage-deflate가 켜집니다.
 
 ## `<ieum/itda/json.hpp>`
 

@@ -1,4 +1,6 @@
 #include "client_internal.hpp"
+#include "http2_client_internal.hpp"
+#include <thread>
 #include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
@@ -78,7 +80,7 @@ Response parse_response_head(std::string_view text) {
     return response;
 }
 
-std::size_t content_length(const Response &response) {
+std::size_t content_length(const Response &response, std::size_t max_body) {
     std::optional<std::size_t> found;
     for (const auto &h : response.headers) {
         if (!iequals(h.name, "content-length")) continue;
@@ -87,7 +89,7 @@ std::size_t content_length(const Response &response) {
         if (h.value.empty() || error != std::errc{} || end != h.value.data() + h.value.size() || (found && *found != n)) malformed("bad Content-Length");
         found = n;
     }
-    if (found && *found > max_body_size) throw std::runtime_error("itda: response body is larger than max_body_size");
+    if (found && *found > max_body) throw std::runtime_error("itda: response body is larger than max_response_body");
     return found.value_or(no_length);
 }
 
@@ -122,6 +124,22 @@ struct Pool {
     const ClientOptions options;
     std::mutex mutex{};
     std::map<std::string, std::vector<Idle>> idle{};
+    // HTTP/2 connections stay here while they are used. They are kept per thread, so no thread touches another's.
+    std::map<std::pair<std::thread::id, std::string>, std::vector<std::shared_ptr<H2Client>>> shared{};
+
+    std::shared_ptr<H2Client> take_shared(const std::string &key) {
+        const std::lock_guard lock(mutex);
+        auto &kept = shared[{std::this_thread::get_id(), key}];
+        std::erase_if(kept, [](const auto &c) { return !c->alive(keep); });
+        for (const auto &c : kept)
+            if (c->usable(EventLoop::current())) return c;
+        return nullptr;
+    }
+    void keep_shared(const std::string &key, std::shared_ptr<H2Client> client) {
+        const std::lock_guard lock(mutex);
+        auto &kept = shared[{std::this_thread::get_id(), key}];
+        if (kept.size() < max_idle) kept.push_back(std::move(client));
+    }
 
     // The newest kept connection to key that the server has not closed or written to.
     std::unique_ptr<Connection> take(const std::string &key) {
@@ -158,25 +176,46 @@ struct PlainConnection : detail::Connection {
     void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
 };
 
+} // namespace
+
+Task<std::unique_ptr<detail::Connection>> detail::open_connection(const Url &url, const ClientOptions &options, Deadline deadline) {
+    if (!url.tls) co_return std::make_unique<PlainConnection>(co_await connect(url.host, url.port, deadline));
+    const auto https = g_https.load();
+    if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
+    co_return co_await https(url.host, url.port, options, deadline);
+}
+
+namespace {
+
 // One request and its response, on a kept connection when there is one.
 Task<Response> send_one(std::string method, detail::Url target, const std::string &body, const ClientOptions &options, std::shared_ptr<detail::Pool> pool, Deadline deadline) {
     const std::string request = detail::build_request(method, target, body, options, pool != nullptr);
     const std::string key = (target.tls ? "https://" : "http://") + target.host + ':' + std::to_string(target.port);
     const bool repeatable = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE";
     while (true) {
-        std::unique_ptr<detail::Connection> connection = pool ? pool->take(key) : nullptr;
-        const bool reused = connection != nullptr;
-        if (reused) connection->resume(EventLoop::current());
-        else if (!target.tls) connection = std::make_unique<PlainConnection>(co_await connect(target.host, target.port, deadline));
-        else {
-            const auto https = g_https.load();
-            if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
-            connection = co_await https(target.host, target.port, options, deadline);
+        std::shared_ptr<detail::H2Client> h2 = options.http2 && pool ? pool->take_shared(key) : nullptr;
+        std::unique_ptr<detail::Connection> connection = pool && !h2 ? pool->take(key) : nullptr;
+        const bool reused = h2 || connection;
+        if (connection) connection->resume(EventLoop::current());
+        else if (!h2) {
+            connection = co_await detail::open_connection(target, options, deadline);
+            if (options.http2 && (!target.tls || connection->negotiated_http2())) {
+                h2 = std::make_shared<detail::H2Client>(std::move(connection));
+                if (pool) pool->keep_shared(key, h2);
+            }
+        }
+        if (h2) {
+            bool repeat = false;
+            try { co_return co_await h2->send(method, target, body, options, deadline, repeat); }
+            catch (const std::exception &) {
+                if (!reused || !repeat || Clock::now() >= deadline) throw;
+            }
+            continue;
         }
         detail::Received received;
         try {
             co_await connection->write_all(std::as_bytes(std::span(request)), deadline);
-            Response response = co_await detail::read_response(*connection, method == "HEAD", deadline, &received);
+            Response response = co_await detail::read_response(*connection, method == "HEAD", deadline, &received, options.max_response_body);
             if (pool && received.reusable) {
                 connection->park();
                 pool->put(key, std::move(connection));
@@ -201,15 +240,32 @@ std::string redirected(const detail::Url &base, const std::string &location) {
     return origin + path.substr(0, path.rfind('/') + 1) + location;
 }
 
+// Replaces a gzip or deflate body with its content; Content-Encoding and Content-Length then no longer describe it.
+void unpack(const detail::Codec &codec, Response &response, std::size_t max_body) {
+    const std::string encoding(detail::trim(response.header("content-encoding")));
+    if (response.body.empty() || !(detail::iequals(encoding, "gzip") || detail::iequals(encoding, "x-gzip") || detail::iequals(encoding, "deflate"))) return;
+    std::string plain;
+    const auto result = codec.inflate_body(encoding, response.body, plain, max_body);
+    if (result == detail::Inflated::too_large) throw std::runtime_error("itda: response body is larger than max_response_body");
+    if (result != detail::Inflated::ok) detail::malformed("bad compressed body");
+    response.body = std::move(plain);
+    std::erase_if(response.headers, [](const Header &h) { return detail::iequals(h.name, "content-encoding") || detail::iequals(h.name, "content-length"); });
+}
+
 Task<Response> request_following(std::string method, std::string url, std::string body, ClientOptions options, std::shared_ptr<detail::Pool> pool) {
     const Deadline deadline = Clock::now() + options.timeout;
     detail::Url target = detail::parse_url(url);
     detail::check_request(method, options);
+    // With the compression module, ask for a compressed body and unpack it; a caller who sets Accept-Encoding or Range gets it as sent.
+    const detail::Codec *codec = detail::codec();
+    if (std::ranges::any_of(options.headers, [](const Header &h) { return detail::iequals(h.name, "accept-encoding") || detail::iequals(h.name, "range"); })) codec = nullptr;
+    if (codec) options.headers.push_back({"Accept-Encoding", "gzip, deflate"});
     const auto drop = [&options](std::initializer_list<const char *> names) {
         std::erase_if(options.headers, [&](const Header &h) { return std::ranges::any_of(names, [&](const char *n) { return detail::iequals(h.name, n); }); });
     };
     for (int hops = 0;; ++hops) {
         Response response = co_await send_one(method, target, body, options, pool, deadline);
+        if (codec) unpack(*codec, response, options.max_response_body);
         const int status = response.status;
         if (hops >= options.max_redirects || (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)) co_return response;
         const std::string next = redirected(target, response.header("location"));

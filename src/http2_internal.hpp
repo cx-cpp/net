@@ -1,6 +1,7 @@
 #pragma once
 #include "hpack.hpp"
 #include "coroutine_internal.hpp"
+#include "http2_frames_internal.hpp"
 #include "http_internal.hpp"
 #include <deque>
 #include <map>
@@ -27,12 +28,16 @@ struct H2Stream {
     bool running = false;  // the handler has not returned
     itda::detail::CancelState cancel{}; // of the handler
     Signal arrived{};                       // data, the end of the body, or a read that finished
+    // A WebSocket (RFC 8441): DATA frames both ways carry what a TCP connection would.
+    bool tunnel = false, timed = false, ended = false; // timed: the deadline of the read passed; ended: END_STREAM was sent
+    Deadline tunnel_deadline = no_deadline;
 };
+
+struct WsState;
+struct H2Tunnel;
 
 class H2 {
 public:
-    static constexpr std::string_view preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-
     H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes);
     void process(std::string &buffer); // handles every complete frame in it
     void tick();                       // acts on the deadlines that have passed
@@ -50,6 +55,11 @@ public:
     std::map<std::uint32_t, Task<>> tasks{}; // last member: destroyed first
 
 private:
+    friend struct H2Tunnel;
+    void start_tunnel(std::uint32_t id, const WebSocketHandler &socket);
+    Task<> serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state);
+    Task<std::size_t> tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<std::byte> buffer, Deadline deadline);
+    Task<> tunnel_write(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<const std::byte> data);
     void frame(int type, int flags, std::uint32_t stream, std::string_view payload);
     void handle(int type, int flags, std::uint32_t id, std::string_view payload);
     void data(int flags, std::uint32_t id, std::string_view payload);
@@ -75,7 +85,7 @@ private:
 
     const Handler &handler_;
     Timeouts timeouts_;
-    std::size_t max_streamed_body_, min_body_rate_;
+    std::size_t max_streamed_body_, min_body_rate_, max_message_, max_queue_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them
@@ -92,9 +102,6 @@ private:
 
 inline std::string client_name(const TcpStream &) { return {}; }
 template <class Stream> std::string client_name(const Stream &stream) { return stream.client_name(); }
-
-inline void shutdown_send(TcpStream &stream) noexcept { ::shutdown(stream.fd(), SHUT_WR); }
-template <class Stream> void shutdown_send(Stream &stream) noexcept { stream.shutdown_send(); }
 
 template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::milliseconds limit) {
     try {
@@ -118,10 +125,10 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     co_await Start{writer};
     try {
         const auto preface_deadline = Clock::now() + limits.header;
-        while (buffer.size() < H2::preface.size() && H2::preface.starts_with(buffer))
+        while (buffer.size() < h2::preface.size() && h2::preface.starts_with(buffer))
             if (!co_await fill(stream, buffer, preface_deadline)) break;
-        if (buffer.starts_with(H2::preface)) {
-            buffer.erase(0, H2::preface.size());
+        if (buffer.starts_with(h2::preface)) {
+            buffer.erase(0, h2::preface.size());
             std::array<char, 16384> chunk;
             while (true) {
                 h2->process(buffer);
@@ -147,7 +154,7 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     co_await Joined{writer};
     if (!h2->dead) {
         // Reading to the end first: closing with unread data would reset the connection and lose the GOAWAY.
-        shutdown_send(stream);
+        stream.shutdown_send();
         const auto deadline = Clock::now() + std::chrono::seconds(1);
         try { for (std::string rest; co_await fill(stream, rest, deadline); rest.clear()) {} } catch (const std::system_error &) {}
     }

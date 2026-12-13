@@ -1,39 +1,21 @@
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
+#include "websocket_internal.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 
 namespace ieum::itda::http::detail {
 
+using namespace h2;
+
 namespace {
-enum Type { data_frame = 0, headers_frame = 1, priority_frame = 2, rst_frame = 3, settings_frame = 4, push_frame = 5, ping_frame = 6, goaway_frame = 7, window_frame = 8, continuation_frame = 9 };
-enum Flag { end_stream = 1, ack = 1, end_headers = 4, padded = 8, with_priority = 0x20 };
-enum Code { no_error = 0, protocol_error = 1, internal_error = 2, flow_control_error = 3, stream_closed = 5, frame_size_error = 6, refused_stream = 7, cancel = 8, compression_error = 9, enhance_your_calm = 11 };
-constexpr std::size_t max_frame = 16384, max_block = 64 * 1024, max_streams = 100, max_resets = 1000; // max_resets: cancels allowed beyond twice the completed requests
-constexpr std::int64_t max_window = 0x7fffffff;
+constexpr std::size_t max_block = 64 * 1024, max_streams = 100, max_resets = 1000; // max_resets: cancels allowed beyond twice the completed requests
 // Windows given out: what one streamed body may have waiting, and the whole connection.
-constexpr std::int64_t default_window = 65535, stream_window = 256 * 1024, connection_window = 4 * 1024 * 1024;
-
-std::uint32_t read_u32(std::string_view s, std::size_t at = 0) {
-    std::uint32_t v = 0;
-    for (std::size_t i = at; i < at + 4; ++i) v = v << 8 | static_cast<unsigned char>(s[i]);
-    return v;
-}
-std::string u32(std::uint32_t v) { return {static_cast<char>(v >> 24), static_cast<char>(v >> 16), static_cast<char>(v >> 8), static_cast<char>(v)}; }
-
-// Removes the padding of a DATA or HEADERS payload; false when it does not fit.
-bool unpad(int flags, std::string_view &payload) {
-    if (!(flags & padded)) return true;
-    if (payload.empty()) return false;
-    const std::size_t padding = static_cast<unsigned char>(payload.front());
-    payload.remove_prefix(1);
-    if (padding > payload.size()) return false;
-    payload.remove_suffix(padding);
-    return true;
-}
+constexpr std::int64_t stream_window = 256 * 1024, connection_window = 4 * 1024 * 1024;
 
 // Builds the Request from the header fields; false when they break the rules of RFC 9113 section 8.
-bool make_request(std::vector<Header> &fields, Request &request, std::optional<std::uint64_t> &length) {
+bool make_request(std::vector<Header> &fields, Request &request, std::optional<std::uint64_t> &length, std::string &protocol) {
     std::string authority, scheme, cookie;
     bool regular = false;
     request.major_version = 2;
@@ -41,7 +23,7 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
     for (auto &[name, value] : fields) {
         if (!is_value(value)) return false;
         if (name.starts_with(':')) {
-            std::string *target = name == ":method" ? &request.method : name == ":path" ? &request.target : name == ":scheme" ? &scheme : name == ":authority" ? &authority : nullptr;
+            std::string *target = name == ":method" ? &request.method : name == ":path" ? &request.target : name == ":scheme" ? &scheme : name == ":authority" ? &authority : name == ":protocol" ? &protocol : nullptr;
             if (!target || regular || !target->empty() || value.empty()) return false;
             *target = std::move(value);
             continue;
@@ -59,6 +41,10 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
         request.headers.push_back({std::move(name), std::move(value)});
     }
     if (!is_token(request.method) || !is_target(request.target) || scheme.empty()) return false;
+    if (!protocol.empty()) { // extended CONNECT (RFC 8441); routes see the GET that HTTP/1.1 would have sent
+        if (request.method != "CONNECT" || authority.empty()) return false;
+        request.method = "GET";
+    }
     if (!cookie.empty()) request.headers.push_back({"cookie", std::move(cookie)});
     if (!authority.empty()) {
         std::erase_if(request.headers, [](const Header &h) { return h.name == "host"; });
@@ -69,8 +55,8 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
 } // namespace
 
 H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes)
-    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate) {
-    const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size);
+    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate), max_message_(sizes.max_message_size), max_queue_(sizes.max_send_queue) {
+    const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size) + std::string("\0\10", 2) + u32(1); // 8: WebSockets
     frame(settings_frame, 0, 0, settings);
     frame(window_frame, 0, 0, u32(connection_window - default_window));
 }
@@ -78,11 +64,7 @@ H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const
 void H2::frame(int type, int flags, std::uint32_t stream, std::string_view payload) {
     if (dead) return;
     const auto before = out.size();
-    out += u32(static_cast<std::uint32_t>(payload.size())).substr(1);
-    out += static_cast<char>(type);
-    out += static_cast<char>(flags);
-    out += u32(stream);
-    out += payload;
+    append_frame(out, type, flags, stream, payload);
     queued += out.size() - before;
     outgoing.notify(loop);
     if (out.size() > 1024 * 1024) fail(); // response data is held back far below this: the peer floods and does not read
@@ -202,6 +184,16 @@ void H2::data(int flags, std::uint32_t id, std::string_view payload) {
     }
     H2Stream &stream = *it->second;
     if (stream.remote_closed) return reset(id, stream_closed);
+    if (stream.tunnel) {
+        if (size > stream.recv_window) return reset(id, flow_control_error);
+        // The window opens again as the data is read; padding is done with at once.
+        const auto padding = size - static_cast<std::uint32_t>(payload.size());
+        stream.recv_window -= static_cast<std::int64_t>(payload.size());
+        if (padding && !(flags & end_stream)) frame(window_frame, 0, id, u32(padding));
+        stream.inbox += payload;
+        if (flags & end_stream) stream.remote_closed = true;
+        return wake(stream);
+    }
     if (stream.streaming) {
         if (size > stream.recv_window) return reset(id, flow_control_error);
         stream.recv_window -= size;
@@ -251,6 +243,7 @@ void H2::header_block() {
     if (!decoder_.decode(std::exchange(block_, {}), fields, max_head_size, too_large)) return error(compression_error);
     if (const auto it = streams_.find(id); it != streams_.end()) { // trailers
         if (it->second->remote_closed) return reset(id, stream_closed);
+        if (it->second->tunnel) return reset(id, protocol_error);
         if (!(block_flags_ & end_stream) || std::ranges::any_of(fields, [](const Header &h) { return h.name.starts_with(':'); })) return reset(id, protocol_error);
         if (it->second->streaming || !tasks.contains(id)) end_request(id);
         return;
@@ -275,7 +268,18 @@ void H2::header_block() {
         stream->remote_closed = ended;
         return start(id, 431);
     }
-    if (!make_request(fields, stream->request, stream->expected)) return reset(id, protocol_error);
+    std::string protocol;
+    if (!make_request(fields, stream->request, stream->expected, protocol)) return reset(id, protocol_error);
+    if (!protocol.empty()) {
+        if (ended) return reset(id, protocol_error);
+        if (protocol != "websocket") return start(id, 501);
+        if (stream->request.header("sec-websocket-version") != "13") return start(id, 400);
+        const Handler *route = special_handler(handler_, stream->request);
+        const auto *socket = route ? route->target<WebSocketHandler>() : nullptr;
+        if (!socket) return start(id, 404); // a 2xx would tell the client that the tunnel is open
+        if (!origin_allowed(stream->request, socket->origins.get())) return start(id, 403);
+        return start_tunnel(id, *socket);
+    }
     const auto expect = stream->request.header_view("expect");
     stream->expect_continue = !ended && expect && iequals(*expect, "100-continue");
     const Handler *special = special_handler(handler_, stream->request);
@@ -318,6 +322,75 @@ void H2::start_streaming(std::uint32_t id, bool ended) {
     stream->pace = {min_body_rate_, timeouts_.body_rate_window, timeouts_.body_rate_window};
     stream->request.body_source->next = [this, id, stream] { return read_body(id, stream); };
     start(id, 0);
+}
+
+// The stream of one WebSocket, as ws_session reads and writes it.
+struct H2Tunnel {
+    H2 &h2;
+    std::uint32_t id;
+    std::shared_ptr<H2Stream> stream;
+    Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) { return h2.tunnel_read(id, stream, buffer, deadline); }
+    Task<> write_all(std::span<const std::byte> data, Deadline) { return h2.tunnel_write(id, stream, data); } // Timeouts::write is kept by the window wait
+    void close() {
+        if (!stream->reset && !h2.dead && !std::exchange(stream->ended, true)) h2.frame(data_frame, end_stream, id, {});
+    }
+};
+
+void H2::start_tunnel(std::uint32_t id, const WebSocketHandler &socket) {
+    const auto stream = streams_.at(id);
+    stream->tunnel = true;
+    stream->recv_window = stream_window;
+    stream->request.client_name = client_name;
+    const std::shared_ptr<WsState> state(new WsState{loop, -1, max_message_, max_queue_});
+    state->interrupt = [this, id, stream] { if (!stream->reset) reset(id, cancel); };
+    std::string block;
+    hpack_encode(block, ":status", "200");
+    for (const auto &h : negotiate(stream->request, socket.protocols.get(), *state)) hpack_encode(block, h.name, h.value);
+    frame(headers_frame, end_headers, id, block);
+    frame(window_frame, 0, id, u32(stream_window - default_window));
+    stream->request.upgrade = state;
+    auto [it, added] = tasks.emplace(id, serve_tunnel(id, stream, state));
+    if (added) it->second.await_suspend(std::noop_coroutine());
+}
+
+Task<> H2::serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state) {
+    H2Tunnel tunnel{*this, id, stream};
+    Task<Response> work = handler_(std::move(stream->request));
+    co_await ws_session(tunnel, state, {}, timeouts_, std::move(work));
+    if (stream->reset || dead) co_return;
+    tunnel.close();
+    ++completed_;
+    // The peer ends its side after the closing handshake; one that does not is told to stop.
+    stream->tunnel_deadline = Clock::now() + std::chrono::seconds(1);
+    stream->timed = false;
+    while (!stream->remote_closed && !stream->reset && !stream->timed) co_await stream->arrived.wait();
+    if (stream->reset || dead) co_return;
+    if (stream->remote_closed) close_stream(id, false);
+    else reset(id, no_error);
+}
+
+Task<std::size_t> H2::tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<std::byte> buffer, Deadline deadline) {
+    stream->tunnel_deadline = deadline;
+    stream->timed = false;
+    while (stream->inbox.empty() && !stream->remote_closed && !stream->reset && !stream->timed) co_await stream->arrived.wait();
+    stream->tunnel_deadline = no_deadline;
+    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the WebSocket stream was reset");
+    if (const auto n = std::min(buffer.size(), stream->inbox.size())) {
+        std::memcpy(buffer.data(), stream->inbox.data(), n);
+        stream->inbox.erase(0, n);
+        if (!stream->remote_closed) {
+            stream->recv_window += static_cast<std::int64_t>(n);
+            frame(window_frame, 0, id, u32(static_cast<std::uint32_t>(n)));
+        }
+        co_return n;
+    }
+    if (stream->remote_closed) co_return 0;
+    throw std::system_error(std::make_error_code(std::errc::timed_out), "itda: nothing from the WebSocket peer");
+}
+
+Task<> H2::tunnel_write(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<const std::byte> data) {
+    if (!co_await send_data(id, stream, {reinterpret_cast<const char *>(data.data()), data.size()}, false))
+        throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the WebSocket stream was reset");
 }
 
 Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr<H2Stream> stream) {
@@ -493,8 +566,10 @@ void H2::tick() {
     const auto now = Clock::now();
     if (now >= block_deadline_) return error(protocol_error);
     std::vector<std::uint32_t> late;
-    for (const auto &[id, stream] : streams_)
+    for (const auto &[id, stream] : streams_) {
         if ((now >= stream->body_deadline && !tasks.contains(id)) || now >= stream->stall_deadline || now >= stream->read_deadline) late.push_back(id);
+        else if (now >= stream->tunnel_deadline) stream->tunnel_deadline = no_deadline, stream->timed = true, wake(*stream);
+    }
     for (const auto id : late) reset(id, cancel);
     reap();
     if (streams_.empty() && tasks.empty() && now >= idle_since_ + timeouts_.idle) error(no_error);
@@ -504,7 +579,7 @@ Deadline H2::next_deadline() const {
     const auto now = Clock::now();
     if (streams_.empty() && tasks.empty()) return std::min(idle_since_ + timeouts_.idle, block_deadline_);
     // Deadlines are set while the reader waits, so look at them often enough.
-    return now + std::clamp(std::min({timeouts_.body, timeouts_.body_rate_window, timeouts_.write, timeouts_.header}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
+    return now + std::clamp(std::min({timeouts_.body, timeouts_.body_rate_window, timeouts_.write, timeouts_.header, timeouts_.ping.count() ? timeouts_.ping : timeouts_.body}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
 }
 
 } // namespace ieum::itda::http::detail

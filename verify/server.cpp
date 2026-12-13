@@ -1,0 +1,118 @@
+// A server with the features to check switched on; check.py starts it and talks to it with other programs.
+// It listens on 127.0.0.1 only. usage: itda_verify_server <port> <certificate dir> <public dir>
+// port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS.
+#include <ieum/itda.hpp>
+#include <ieum/itda/compress.hpp>
+#include <ieum/itda/tls.hpp>
+#include <cstdio>
+#include <set>
+
+using namespace ieum::itda;
+using http::Request, http::Response;
+
+Response hello() { return Response::text("hello\n"); }
+Response whoami(Request request) { return Response::text("client=[" + request.client_name + "]\n"); }
+
+Async<> echo(http::WebSocket socket) {
+    while (auto message = co_await socket.receive()) co_await socket.send(*message);
+}
+
+// Uses the HTTP client on ?url= and reports what it got: ?max= body limit, ?ca= and ?crl= for https, ?http2=1,
+// ?send= bytes to POST, ?timeout= in milliseconds.
+Async<Response> get(Request request) {
+    http::ClientOptions options;
+    options.max_response_body = static_cast<std::size_t>(request.query_int("max", 1024 * 1024));
+    options.ca_file = request.query("ca");
+    options.crl_file = request.query("crl");
+    options.http2 = request.query_int("http2") != 0;
+    options.timeout = std::chrono::milliseconds(request.query_int("timeout", 5000));
+    options.headers = {{"X-Token", "abc"}};
+    const std::string body(static_cast<std::size_t>(request.query_int("send")), 'u');
+    try {
+        const auto reply = body.empty() ? co_await http::get(request.query("url"), options) : co_await http::post(request.query("url"), body, options);
+        co_return Response::text("status=" + std::to_string(reply.status) + " bytes=" + std::to_string(reply.body.size()) + " start=" + reply.body.substr(0, 40));
+    } catch (const std::exception &error) { co_return Response::text(std::string("error=") + error.what()); }
+}
+
+struct Shared { std::optional<http::Client> client; }; // one Client for every /burst
+
+Async<> one(const http::Client &client, std::string url, std::vector<std::string> &answers) {
+    try {
+        const auto reply = co_await client.get(url);
+        answers.push_back(reply.header("x-session") + " " + reply.body);
+    } catch (const std::exception &error) { answers.push_back(std::string("error=") + error.what()); }
+}
+
+// Sends ?url= once, then ?n= more of it at the same time, all through one HTTP/2 Client, and reports the connections used.
+Async<Response> burst(Request request, State<Shared> shared) {
+    const http::Client &client = *shared->client;
+    const std::string url = request.query("url");
+    const auto count = static_cast<std::size_t>(request.query_int("n", 1));
+    std::vector<std::string> answers;
+    co_await one(client, url, answers);
+    const auto start = Clock::now();
+    for (std::size_t i = 0; i < count; ++i) EventLoop::current().spawn(one(client, url, answers));
+    while (answers.size() < count + 1) co_await sleep_for(std::chrono::milliseconds(5));
+    const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    std::set<std::string> different(answers.begin(), answers.end());
+    std::string out = "requests=" + std::to_string(answers.size()) + " ms=" + std::to_string(taken) + " answers:";
+    for (const auto &answer : different) out += " [" + answer + "]";
+    co_return Response::text(std::move(out));
+}
+
+// Uses the WebSocket client on ?url=, offering the subprotocol "chat": sends 5000 bytes and waits for them to come back.
+Async<Response> ws_client(Request request) {
+    http::ClientOptions options;
+    options.protocols = {"chat"};
+    options.ca_file = request.query("ca");
+    try {
+        auto socket = co_await http::connect_websocket(request.query("url"), options);
+        const std::string message(5000, 'z');
+        co_await socket.send(message);
+        const auto back = co_await socket.receive();
+        co_return Response::text("protocol=" + socket.protocol() + " echoed=" + (back == message ? "yes" : "no"));
+    } catch (const std::exception &error) { co_return Response::text(std::string("error=") + error.what()); }
+}
+
+// Sends a line to ?port=, closes only its sending side and reads the answer.
+Async<Response> half_close(Request request) {
+    TcpStream stream = co_await connect("127.0.0.1", static_cast<std::uint16_t>(request.query_int("port")));
+    const std::string line = "question\n";
+    co_await stream.write_all(std::as_bytes(std::span(line)));
+    stream.shutdown_send();
+    std::string answer;
+    char buffer[256];
+    while (const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(buffer)), Clock::now() + std::chrono::seconds(2))) answer.append(buffer, n);
+    co_return Response::text("answer=" + answer);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 4) return std::fputs("usage: itda_verify_server <port> <certificate dir> <public dir>\n", stderr), 2;
+    const auto port = static_cast<std::uint16_t>(std::stoi(argv[1]));
+    const std::string certs = std::string(argv[2]) + "/";
+
+    http::Router router;
+    const State<Shared> shared;
+    shared->client.emplace(http::ClientOptions{.ca_file = certs + "ca.pem", .http2 = true});
+    router.get("/burst", burst, shared);
+    router.get("/hello", hello).get("/whoami", whoami).get("/get", get).get("/ws-client", ws_client).get("/half", half_close);
+    router.subprotocol("chat").websocket("/ws", echo);
+    router.files("/static", argv[3], "max-age=60");
+
+    TlsContext asking(certs + "server.pem", certs + "server.key");
+    asking.request_client_certificate(certs + "ca.pem");
+    asking.add_revocation_list(certs + "ca.crl");
+    TlsContext revoked(certs + "revoked.pem", certs + "revoked.key");
+    TlsContext kernel(certs + "server.pem", certs + "server.key");
+    std::printf("ktls %s\n", kernel.enable_ktls() ? "yes" : "no");
+
+    EventLoop loop;
+    TcpListener plain(loop, "127.0.0.1", port), tls(loop, "127.0.0.1", port + 1), bad(loop, "127.0.0.1", port + 2), ktls(loop, "127.0.0.1", port + 3);
+    loop.spawn(http::serve(loop, plain, router));
+    loop.spawn(http::serve_tls(loop, tls, asking, router));
+    loop.spawn(http::serve_tls(loop, bad, revoked, router));
+    loop.spawn(http::serve_tls(loop, ktls, kernel, router));
+    std::printf("listening on 127.0.0.1:%d (http), :%d and :%d (https)\n", port, port + 1, port + 2);
+    std::fflush(stdout);
+    loop.run();
+}

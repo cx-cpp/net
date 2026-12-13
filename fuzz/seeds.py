@@ -52,9 +52,16 @@ for piece in (0, 7, 0x80):
         (out / "server" / f"more{piece}-{i}").write_bytes(bytes([piece]) + data)
 write("socket", *(bytes([how]) + data for how in (0, 5, 0x40, 0x80) for data in [
     request(b"GET /static/big.bin") * 3, request(b"POST /", b"Content-Length: 3\r\n", b"abc") + request(b"GET /static/a.txt")]))
-write("files", b"a.txt\nbytes=1-3", b"big.bin\nbytes=-70000\nSun, 06 Nov 1994 08:49:37 GMT", b"a.txt\n\n\n*\nSun, 06 Nov 2094 08:49:37 GMT", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
+write("files", b"big.bin\nbytes=0-1,5-9,-3", b"a.txt\nbytes=1-3", b"big.bin\nbytes=-70000\nSun, 06 Nov 1994 08:49:37 GMT", b"a.txt\n\n\n*\nSun, 06 Nov 2094 08:49:37 GMT", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
 write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
 write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
+
+import zlib
+def packed(data, bits):
+    c = zlib.compressobj(wbits=bits)
+    return c.compress(data) + c.flush()
+write("compress", b"\0\xcb\x48\xcd\xc9\xc9\x07\x00", b"\x01" + packed(b"a" * 500, -15), b"\x05" + packed(b"a" * 500, 31), b"\x01" + packed(b"hi" * 90, 15), b"\x02" + b"hello " * 50,
+      b"\x03permessage-deflate; server_max_window_bits=\"10\"; client_max_window_bits, x, chat, v2")
 
 get = request(b"GET /", b"Connection: close\r\n")
 write("tls", *(bytes([client, name, damage]) + get for client in (0, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85) for name in (0, 1, 2) for damage in (0,)),

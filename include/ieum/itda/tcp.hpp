@@ -20,6 +20,7 @@ public:
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     void send_now(std::span<const std::byte> data) noexcept; // one non-blocking attempt, errors ignored
+    void shutdown_send() noexcept; // no more writing; the peer reads the end, and reading still works
     void close() noexcept;
     void hold(bool more) noexcept { hold_ = more; } // true: more follows at once, so a partly filled packet may wait for it
     EventLoop &loop() const noexcept { return *loop_; }
@@ -55,7 +56,7 @@ private:
     EventLoop::Budget budget_;
 };
 
-// Connects to host:port over IPv4 or IPv6, trying each address of the name. The name lookup blocks the loop, so prefer an address or localhost for latency-sensitive code.
+// Connects to host:port over IPv4 or IPv6, trying each address of the name. A name is looked up on a background thread, within the deadline.
 // Throws std::system_error on failure or timeout (std::errc::timed_out) and std::runtime_error when the name cannot be resolved.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline = no_deadline);
 inline Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline deadline = no_deadline) { return connect(EventLoop::current(), std::move(host), port, deadline); } // on the loop running this thread

@@ -58,6 +58,10 @@ hello
 | `Body`의 오류 | 클라이언트의 취소와 시간 초과는 `std::system_error`, 크기 초과는 `http::Error`(413)입니다. 연결은 유지합니다. |
 | 본문을 다 읽지 않은 응답 | 남은 본문을 받지 않겠다고 알리고 연결은 계속 사용합니다. |
 
+## 클라이언트
+
+[HTTP 클라이언트](08-http-client.md#http2)에서 `ClientOptions::http2`를 켜세요.
+
 ## 지원하지 않는 것
 
-서버 푸시, 우선순위, HTTP/2 클라이언트, HTTP/2 위의 WebSocket은 지원하지 않습니다. WebSocket은 브라우저가 HTTP/1.1 연결을 따로 열어 사용합니다.
+서버 푸시와 우선순위는 지원하지 않습니다. [WebSocket](10-websocket.md#http2)은 서버가 HTTP/2에서도 받으며, 클라이언트(`connect_websocket`)는 HTTP/1.1로 연결합니다.

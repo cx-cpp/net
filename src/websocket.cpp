@@ -2,7 +2,11 @@
 #include "encoding_internal.hpp"
 #include "http_internal.hpp"
 #include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cstring>
 #include <mutex>
+#include <random>
 #include <stdexcept>
 #include <sys/socket.h>
 
@@ -71,6 +75,10 @@ Task<std::optional<std::string>> receive_message(std::shared_ptr<detail::WsState
 
 namespace detail {
 
+namespace { std::atomic<const Codec *> g_codec{nullptr}; }
+void set_codec(const Codec *codec) noexcept { g_codec = codec; }
+const Codec *codec() noexcept { return g_codec; }
+
 std::string websocket_accept(std::string_view key) {
     const auto digest = sha1(std::string(key) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     return base64(digest);
@@ -80,16 +88,26 @@ void WsState::check_thread() const {
     if (std::this_thread::get_id() != owner) throw std::logic_error("itda: a WebSocket can only be used on the thread of its connection");
 }
 
-void WsState::push(int opcode, std::string_view payload) {
+void WsState::push(int opcode, std::string_view payload) { // opcode may carry 0x40, the compression bit
     const std::size_t before = out.size(), n = payload.size();
+    const int masked = client ? 0x80 : 0;
     out += static_cast<char>(0x80 | opcode);
-    if (n < 126) out += static_cast<char>(n);
+    if (n < 126) out += static_cast<char>(masked | static_cast<int>(n));
     else {
         const int bytes = n <= 0xffff ? 2 : 8;
-        out += static_cast<char>(bytes == 2 ? 126 : 127);
+        out += static_cast<char>(masked | (bytes == 2 ? 126 : 127));
         for (int i = bytes - 1; i >= 0; --i) out += static_cast<char>(static_cast<std::uint64_t>(n) >> (8 * i));
     }
-    out += payload;
+    if (client) {
+        thread_local std::random_device random; // a client's mask must not be predictable
+        const std::uint32_t key = random();
+        std::array<char, 4> mask;
+        std::memcpy(mask.data(), &key, 4);
+        out.append(mask.data(), 4);
+        const std::size_t at = out.size();
+        out += payload;
+        for (std::size_t i = 0; i < n; ++i) out[at + i] = static_cast<char>(out[at + i] ^ mask[i % 4]);
+    } else out += payload;
     queued += out.size() - before;
     outgoing.notify(loop);
 }
@@ -97,6 +115,11 @@ void WsState::push(int opcode, std::string_view payload) {
 bool WsState::enqueue(int opcode, std::string_view data) {
     check_thread();
     if (!open()) return false;
+    std::string packed;
+    if (deflate && data.size() >= 64) { // shorter ones do not get smaller
+        packed = codec()->deflate_message(data, window_bits);
+        if (!packed.empty() && packed.size() < data.size()) data = packed, opcode |= 0x40;
+    }
     const std::uint64_t waiting = queued - written;
     if (waiting > 0 && waiting + data.size() > max_queue) { fail(); return false; } // one large message on its own is fine
     push(opcode, data);
@@ -131,6 +154,7 @@ void WsState::fail() noexcept {
     if (!code) code = 1006;
     ended = code;
     if (fd >= 0) ::shutdown(fd, SHUT_RDWR); // wakes a pending read or write
+    else if (interrupt) interrupt();
     notify_all();
 }
 
@@ -139,6 +163,7 @@ void WsState::notify_all() noexcept {
     wake_reader();
     outgoing.notify(loop);
     sent.notify(loop);
+    closing.notify(loop);
 }
 
 void WsState::wake_reader() noexcept {
@@ -148,14 +173,16 @@ void WsState::wake_reader() noexcept {
     paused.reset();
 }
 
-std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message) {
+std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message, bool from_server, bool deflate) {
     if (buffer.size() < 2) return std::nullopt;
     const auto first = static_cast<unsigned char>(buffer[0]), second = static_cast<unsigned char>(buffer[1]);
     Frame frame{.fin = (first & 0x80) != 0, .opcode = first & 0x0f};
     std::uint64_t length = second & 0x7f;
     const bool control = frame.opcode >= 8;
     const bool known = frame.opcode <= ws_binary || (control && frame.opcode <= ws_pong);
-    if ((first & 0x70) || !known || !(second & 0x80) || (control && (!frame.fin || length > 125))) { frame.status = 1002; return frame; }
+    frame.compressed = deflate && (first & 0x40) && (frame.opcode == ws_text || frame.opcode == ws_binary);
+    const bool masked = (second & 0x80) != 0;
+    if ((first & (frame.compressed ? 0x30 : 0x70)) || !known || masked == from_server || (control && (!frame.fin || length > 125))) { frame.status = 1002; return frame; }
     std::size_t at = 2;
     if (length >= 126) {
         const std::size_t bytes = length == 126 ? 2 : 8;
@@ -164,12 +191,14 @@ std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message) {
         for (std::size_t i = 0; i < bytes; ++i) length = length << 8 | static_cast<unsigned char>(buffer[at++]);
         if (length >> 63) { frame.status = 1002; return frame; }
     }
-    if (!control && length > max_message) { frame.status = 1009; return frame; } // before waiting for the payload
-    if (buffer.size() < at + 4 + length) return std::nullopt;
-    const std::array<char, 4> mask{buffer[at], buffer[at + 1], buffer[at + 2], buffer[at + 3]};
-    frame.payload = buffer.substr(at + 4, static_cast<std::size_t>(length));
-    for (std::size_t i = 0; i < frame.payload.size(); ++i) frame.payload[i] = static_cast<char>(frame.payload[i] ^ mask[i % 4]);
-    buffer.erase(0, at + 4 + static_cast<std::size_t>(length));
+    const std::uint64_t slack = deflate ? max_message / 1000 + 64 : 0; // a compressed message can be a little longer than its content
+    if (!control && length > max_message + slack) { frame.status = 1009; return frame; } // before waiting for the payload
+    const std::size_t keyed = masked ? 4 : 0;
+    if (buffer.size() < at + keyed + length) return std::nullopt;
+    frame.payload = buffer.substr(at + keyed, static_cast<std::size_t>(length));
+    if (masked)
+        for (std::size_t i = 0; i < frame.payload.size(); ++i) frame.payload[i] = static_cast<char>(frame.payload[i] ^ buffer[at + i % 4]);
+    buffer.erase(0, at + keyed + static_cast<std::size_t>(length));
     return frame;
 }
 
@@ -195,12 +224,19 @@ bool MessageReader::handle(WsState &state, Frame frame) {
     default: break;
     }
     if ((frame.opcode == ws_continuation) != (opcode_ != 0)) return violate(1002);
-    if (frame.opcode != ws_continuation) opcode_ = frame.opcode;
-    if (frame.payload.size() > state.max_message - message_.size()) return violate(1009);
+    if (frame.opcode != ws_continuation) opcode_ = frame.opcode, compressed_ = frame.compressed;
+    const std::size_t limit = state.max_message + (compressed_ ? state.max_message / 1000 + 64 : 0);
+    if (message_.size() > limit || frame.payload.size() > limit - message_.size()) return violate(1009);
     message_ += frame.payload;
     if (!frame.fin) return true;
     const bool binary = std::exchange(opcode_, 0) == ws_binary;
     std::string message = std::exchange(message_, {});
+    if (compressed_) {
+        std::string plain;
+        const Inflated result = codec()->inflate_message(message, plain, state.max_message);
+        if (result != Inflated::ok) return violate(result == Inflated::too_large ? 1009 : 1007);
+        message = std::move(plain);
+    }
     if (!binary && !valid_utf8(message)) return violate(1007);
     if (state.discard || state.unwanted || !state.open()) return true;
     state.inbox_size += message.size() + 64; // the 64 bounds a flood of empty messages
@@ -210,11 +246,70 @@ bool MessageReader::handle(WsState &state, Frame frame) {
 }
 
 namespace {
+// Calls use(item) for every item of a list header, however it is split over lines.
+template <class F> void each_item(const Request &request, std::string_view name, char separator, F use) {
+    for (const auto &h : request.headers) {
+        if (!iequals(h.name, name)) continue;
+        std::string_view rest = h.value;
+        while (!rest.empty()) {
+            const auto end = rest.find(separator);
+            use(trim(rest.substr(0, end)));
+            rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        }
+    }
+}
+
+// The reply to one permessage-deflate offer (RFC 7692), empty when it cannot be taken.
+std::string accept_deflate(std::string_view offer, int &window_bits) {
+    std::string reply = "permessage-deflate; server_no_context_takeover; client_no_context_takeover";
+    int bits = 15;
+    for (bool first = true; ; first = false) {
+        const auto end = offer.find(';');
+        const std::string_view item = trim(offer.substr(0, end));
+        const auto equals = item.find('=');
+        const std::string_view name = trim(item.substr(0, equals));
+        std::string_view value = equals == std::string_view::npos ? std::string_view{} : trim(item.substr(equals + 1));
+        if (value.size() > 1 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        if (first) { if (item != "permessage-deflate") return {}; }
+        else if (name == "server_max_window_bits") {
+            const auto [last, error] = std::from_chars(value.data(), value.data() + value.size(), bits);
+            if (error != std::errc{} || last != value.data() + value.size() || bits < 9 || bits > 15) return {}; // zlib cannot write 8
+            reply += "; server_max_window_bits=" + std::to_string(bits);
+        } else if (name != "server_no_context_takeover" && name != "client_no_context_takeover" && name != "client_max_window_bits") return {};
+        if (end == std::string_view::npos) break;
+        offer.remove_prefix(end + 1);
+    }
+    window_bits = bits;
+    return reply;
+}
+
 Task<Response> holding(Task<> work, std::unique_ptr<WebSocket>) {
     co_await std::move(work);
     co_return Response{};
 }
 } // namespace
+
+std::vector<Header> negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state) {
+    std::vector<Header> lines;
+    std::size_t best = protocols ? protocols->size() : 0;
+    each_item(request, "sec-websocket-protocol", ',', [&](std::string_view offered) {
+        for (std::size_t i = 0; i < best; ++i)
+            if (offered == (*protocols)[i]) best = i;
+    });
+    if (protocols && best < protocols->size()) {
+        state.protocol = (*protocols)[best];
+        lines.push_back({"sec-websocket-protocol", state.protocol});
+    }
+    if (codec())
+        each_item(request, "sec-websocket-extensions", ',', [&](std::string_view offer) {
+            if (state.deflate) return;
+            const std::string reply = accept_deflate(offer, state.window_bits);
+            if (reply.empty()) return;
+            state.deflate = true;
+            lines.push_back({"sec-websocket-extensions", reply});
+        });
+    return lines;
+}
 
 Task<Response> WebSocketHandler::operator()(Request &&request) const {
     if (!request.upgrade)
@@ -229,6 +324,7 @@ Task<Response> WebSocketHandler::operator()(Request &&request) const {
 
 Task<std::optional<std::string>> WebSocket::receive() { return receive_message(state_); }
 bool WebSocket::binary() const noexcept { return state_->binary; }
+std::string WebSocket::protocol() const { return state_->protocol; }
 Task<bool> WebSocket::send(std::string text) { return send_message(state_, detail::ws_text, std::move(text)); }
 Task<bool> WebSocket::send_binary(std::string data) { return send_message(state_, detail::ws_binary, std::move(data)); }
 bool WebSocket::post(std::string text) { return post_message(state_, detail::ws_text, std::move(text)); }

@@ -30,13 +30,26 @@ public:
     void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem); // throws std::runtime_error
     // Server side, before serving: the handshake fails unless the client has a certificate signed by a CA in ca_file (PEM).
     void require_client_certificate(const std::string &ca_file); // throws std::runtime_error
+    // Like require_client_certificate, but a client without a certificate is let in too, with an empty client_name. A bad one still fails.
+    void request_client_certificate(const std::string &ca_file); // throws std::runtime_error
+    // Server or client, before use: certificates named in this list of revoked ones (a PEM CRL) are refused. On a server it applies to client
+    // certificates. Once a list is added, a peer whose issuer has none, or only an expired one, is refused as well. There is no OCSP.
+    void add_revocation_list(const std::string &crl_file); // throws std::runtime_error
+    // Before use: lets the Linux kernel encrypt what connections send (kTLS), so that files are served with sendfile. Returns false,
+    // changing nothing, when OpenSSL was built without it; a connection whose cipher or kernel cannot do it goes on as usual.
+    bool enable_ktls() noexcept;
     ssl_ctx_st *native() const noexcept { return ctx_; }
 
 private:
+    friend class TlsStream;
+    bool ktls_ = false;
+    void verify_with(const std::string &ca_file, bool required);
     static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
     ssl_ctx_st *ctx_;
     bool client_side_ = false;
     std::string client_ca_; // empty: no client certificate is asked for
+    bool client_required_ = true;
+    std::vector<std::string> revocation_lists_;
     std::vector<std::pair<std::string, ssl_ctx_st *>> names_;
 };
 
@@ -54,6 +67,7 @@ public:
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     int fd() const noexcept { return tcp_.fd(); }
     void offer_http2() noexcept;              // server side, before the handshake: accept "h2" by ALPN
+    void offer_protocols() noexcept; // a client's ALPN: h2, then http/1.1
     bool negotiated_http2() const noexcept;   // after the handshake
     std::string client_name() const;          // server side, after the handshake: CN of the verified client certificate, else empty
     void shutdown_send() noexcept;            // close_notify and no more writing; reading still works
@@ -61,6 +75,9 @@ public:
     void park() noexcept { tcp_.park(); }                          // as TcpStream::park
     void resume(EventLoop &loop) noexcept { tcp_.resume(loop); }
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
+    // After the handshake: whether the kernel encrypts what is sent, which send_file needs.
+    bool sends_files() const noexcept;
+    Task<bool> send_file(int file, std::size_t count, Deadline deadline = no_deadline); // the next count bytes; false when the file ends first
 
 private:
     Task<bool> next(int result, const char *what, Deadline deadline); // waits for the socket and returns true to retry, false on a clean close
@@ -68,6 +85,8 @@ private:
     detail::TlsSocket socket_{};
     ssl_st *ssl_;
     bool established_ = false, broken_ = false, hold_ = false;
+    bool kernel_ = false; // OpenSSL's own socket BIO, which kTLS needs
+    void shut() noexcept; // SSL_shutdown
 };
 
 namespace http {

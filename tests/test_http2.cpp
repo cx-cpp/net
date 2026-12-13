@@ -548,6 +548,84 @@ void test_destroy_loop() {
     thread.join();
 }
 
+// WebSockets over HTTP/2: what a well-behaved client does not do.
+struct Sockets { int ended = 0, code = 0; };
+Task<> ws_wait(http::WebSocket ws, State<Sockets> seen) {
+    while (auto message = co_await ws.receive()) co_await ws.send(*message);
+    seen->code = ws.close_code();
+    ++seen->ended;
+}
+std::string open_socket(std::uint32_t stream) {
+    std::string block;
+    for (const auto &[name, value] : std::vector<std::pair<std::string, std::string>>{{":method", "CONNECT"}, {":protocol", "websocket"}, {":scheme", "http"}, {":path", "/ws"}, {":authority", "x"}, {"sec-websocket-version", "13"}})
+        http::detail::hpack_encode(block, name, value);
+    return frame(headers, 4, stream, block);
+}
+std::string masked(int first, const std::string &payload) { return std::string{static_cast<char>(first), static_cast<char>(0x80 | payload.size())} + std::string(4, '\0') + payload; }
+
+void test_websocket_streams() {
+    State<Sockets> seen;
+    http::Router router;
+    router.websocket("/ws", ws_wait, seen).get("/", hello);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Timeouts timeouts;
+    timeouts.ping = 100ms;
+    loop.spawn(http::serve(loop, listener, std::move(router), timeouts));
+    std::thread client([&, port = listener.port()] {
+        {
+            Client c(port);
+            c.send(open_socket(1));
+            CHECK(c.next().type == headers);
+            c.send(frame(data, 0, 1, masked(0x81, "one")));
+            Frame f = c.next();
+            CHECK(f.type == data && f.payload == std::string("\x81\x03one"));
+            f = c.next(); // nothing sent: the server pings
+            CHECK(f.type == data && f.payload == std::string("\x89\x00", 2));
+            f = c.next(); // and gives up without an answer
+            while (f.type == data) f = c.next();
+            CHECK(f.type == rst && f.stream == 1);
+            c.send(get(3, "/")); // the connection lives on
+            CHECK(c.replies(1)[3].status == "200");
+            c.send(open_socket(5));
+            CHECK(c.next().type == headers);
+            c.send(frame(data, 0, 5, "\x81\x01x")); // not masked: 1002, then END_STREAM
+            f = c.next();
+            CHECK(f.type == data && f.payload == std::string("\x88\x02\x03\xea", 4));
+            c.send(open_socket(7));
+            f = c.next();
+            while (f.stream != 7) f = c.next();
+            c.send(frame(data, 1, 7, "")); // ends the stream without a close frame
+            c.send(open_socket(9));
+            std::this_thread::sleep_for(50ms);
+        } // the connection goes while stream 9 waits
+        std::this_thread::sleep_for(200ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->ended == 4);
+}
+
+// The loop is destroyed with a tunnel open.
+void test_destroy_loop_with_websocket() {
+    State<Sockets> seen;
+    std::unique_ptr<Client> client;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.websocket("/ws", ws_wait, seen);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread thread([&, port = listener.port()] {
+        client = std::make_unique<Client>(port);
+        client->send(open_socket(1));
+        std::this_thread::sleep_for(50ms);
+        loop.stop();
+    });
+    loop.run();
+    thread.join();
+}
+
 // With Limits::http2 off the preface is answered as before.
 void test_turned_off() {
     EventLoop loop;
@@ -562,6 +640,131 @@ void test_turned_off() {
     client.join();
 }
 
+// The client against this server, over plain HTTP/2.
+Task<> one_of_many(const http::Client &client, std::string url, int &answered) {
+    const auto reply = co_await client.get(url);
+    CHECK(reply.status == 200 && reply.body == "slow\n");
+    ++answered;
+}
+
+Task<Response> who(Request request) { co_return Response::text(std::to_string(request.major_version) + " " + request.header("x-a", "-")); }
+Task<Response> larger() { co_return Response::text(std::string(3 * 1024 * 1024, 'L')); }
+Task<Response> count(Request request) { co_return Response::text(std::to_string(request.body.size())); }
+Task<Response> give_up(Request request) { // the time limit cancels the request it makes
+    co_await http::get(request.query("url"), {.http2 = true});
+    co_return Response::text("late");
+}
+
+Task<> client_checks(EventLoop &loop, std::string base, std::string unlimited, State<Uploads> seen) {
+    http::ClientOptions options{.headers = {{"X-A", "b"}, {"Keep-Alive", "1"}}, .max_response_body = 4 * 1024 * 1024, .http2 = true};
+    const http::Client client(options);
+    for (int i = 0; i < 3; ++i) CHECK((co_await client.get(base + "/who")).body == "2 b");
+    CHECK((co_await client.get(base + "/larger")).body == std::string(3 * 1024 * 1024, 'L'));
+    CHECK((co_await client.post(base + "/count", std::string(900'000, 'p'))).body == "900000");
+    CHECK((co_await client.fetch("HEAD", base + "/who")).status == 200);
+    int answered = 0;
+    const auto start = Clock::now();
+    for (int i = 0; i < 150; ++i) EventLoop::current().spawn(one_of_many(client, base + "/slow", answered)); // more than one connection takes
+    while (answered < 150) co_await sleep_for(5ms);
+    CHECK(Clock::now() - start < 2s);
+    CHECK((co_await http::get(base + "/who", {.http2 = true})).body == "2 -");
+    CHECK((co_await http::get(base + "/who")).body == "1 -"); // off unless asked for
+    bool refused = false;
+    try { co_await http::get(base + "/larger", {.http2 = true}); } catch (const std::runtime_error &) { refused = true; }
+    CHECK(refused);
+    const auto late = co_await http::get(base + "/give-up?url=" + unlimited + "/forever");
+    CHECK(late.status == 503);
+    for (int i = 0; i < 200 && !seen->failed; ++i) co_await sleep_for(5ms);
+    CHECK(seen->failed == 1); // the server was told, and cancelled its handler too
+    loop.stop();
+}
+
+void test_client() {
+    State<Uploads> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/who", who).get("/slow", slow).get("/larger", larger).post("/count", count).get("/give-up", give_up);
+    http::Router endless;
+    endless.get("/forever", wait_long, seen); // no time limit, so only the reset can cancel it
+    TcpListener other(loop, "127.0.0.1", 0);
+    http::Timeouts none;
+    none.handler = 0ms;
+    loop.spawn(http::serve(loop, other, endless, none));
+    http::Timeouts timeouts;
+    timeouts.handler = 300ms;
+    loop.spawn(http::serve(loop, listener, router, timeouts));
+    loop.spawn(client_checks(loop, "http://127.0.0.1:" + std::to_string(listener.port()), "http://127.0.0.1:" + std::to_string(other.port()), seen));
+    loop.run();
+}
+
+// A kept connection that the server has closed meanwhile: a POST, which may not be sent twice, still has to work.
+Task<> after_idle(EventLoop &loop, std::string base) {
+    const http::Client client(http::ClientOptions{.http2 = true});
+    CHECK((co_await client.post(base + "/count", "abc")).body == "3");
+    co_await sleep_for(400ms);
+    CHECK((co_await client.post(base + "/count", "abcd")).body == "4");
+    loop.stop();
+}
+
+void test_client_after_idle() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.post("/count", count);
+    http::Timeouts timeouts;
+    timeouts.idle = 100ms;
+    loop.spawn(http::serve(loop, listener, router, timeouts));
+    loop.spawn(after_idle(loop, "http://127.0.0.1:" + std::to_string(listener.port())));
+    loop.run();
+}
+
+// The same with a server that just closes, without GOAWAY, as after a restart.
+Task<> after_close(EventLoop &loop, std::string url) {
+    const http::Client client(http::ClientOptions{.http2 = true});
+    CHECK((co_await client.post(url, "abc")).body == "ok");
+    co_await sleep_for(200ms);
+    try { CHECK((co_await client.post(url, "abc")).body == "ok"); }
+    catch (const std::exception &e) { std::fprintf(stderr, "second POST: %s\n", e.what()); std::exit(1); }
+    loop.stop();
+}
+
+void test_client_after_close() {
+    const int listening = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    socklen_t size = sizeof address;
+    CHECK(::bind(listening, reinterpret_cast<const sockaddr *>(&address), size) == 0 && ::listen(listening, 4) == 0);
+    CHECK(::getsockname(listening, reinterpret_cast<sockaddr *>(&address), &size) == 0);
+    std::thread server([listening] {
+        for (int i = 0; i < 2; ++i) { // one request on each connection
+            const int fd = ::accept(listening, nullptr, nullptr);
+            std::string block;
+            http::detail::hpack_encode(block, ":status", "200");
+            const std::string hello = frame(settings, 0, 0, "");
+            CHECK(::send(fd, hello.data(), hello.size(), MSG_NOSIGNAL) > 0);
+            std::string got;
+            std::array<char, 4096> chunk;
+            while (got.find("abc") == std::string::npos) {
+                const auto n = ::recv(fd, chunk.data(), chunk.size(), 0);
+                CHECK(n > 0);
+                got.append(chunk.data(), static_cast<std::size_t>(n));
+            }
+            const std::string reply = frame(headers, 4, 1, block) + frame(data, 1, 1, "ok");
+            CHECK(::send(fd, reply.data(), reply.size(), MSG_NOSIGNAL) > 0);
+            std::this_thread::sleep_for(50ms);
+            while (::recv(fd, chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) {}
+            ::close(fd);
+        }
+    });
+    EventLoop loop;
+    loop.spawn(after_close(loop, "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/"));
+    loop.run();
+    server.join();
+    ::close(listening);
+}
+
 int main() {
     test_hpack();
     test_requests();
@@ -574,5 +777,10 @@ int main() {
     test_streamed_body_rate();
     test_cancelled_streams();
     test_turned_off();
+    test_client();
+    test_client_after_idle();
+    test_client_after_close();
+    test_websocket_streams();
+    test_destroy_loop_with_websocket();
     std::puts("all http2 tests passed");
 }

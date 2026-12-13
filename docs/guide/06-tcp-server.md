@@ -1,0 +1,61 @@
+# 6. TCP 서버
+
+HTTP가 아닌 자체 프로토콜이 필요할 때 TCP를 직접 다룹니다. 여기서는 한 줄을 받으면 그대로 돌려주는 서버를 만듭니다. 프로젝트 설정은 [1번](01-first-server.md)과 같습니다.
+
+## 코드
+
+`main.cpp`:
+
+```cpp
+#include <ieum/itda/tcp.hpp>
+#include <array>
+#include <string>
+
+namespace itda = ieum::itda;
+
+itda::Async<> session(itda::TcpStream stream) {
+    std::array<char, 1024> chunk;
+    std::string pending;
+    while (auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), itda::Clock::now() + std::chrono::seconds(60))) {
+        pending.append(chunk.data(), n);
+        for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
+            const std::string line = pending.substr(0, end + 1);
+            pending.erase(0, end + 1);
+            co_await stream.write_all(std::as_bytes(std::span(line)));
+        }
+        if (pending.size() > 4096) co_return;   // 너무 긴 줄은 끊습니다
+    }
+}
+
+itda::Async<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
+    while (true) loop.spawn(session(co_await listener.accept()));
+}
+
+int main() {
+    itda::EventLoop loop;
+    itda::TcpListener listener(loop, "127.0.0.1", 9000);
+    loop.spawn(serve(loop, listener));
+    loop.run();
+}
+```
+
+## 확인
+
+```console
+$ printf 'hello\n' | nc -q1 127.0.0.1 9000
+hello
+```
+
+## 알아 둘 것
+
+- TCP에는 메시지 경계가 없습니다. 한 번의 `read_some`이 한 줄이라고 가정하지 말고 위처럼 모아서 자르세요.
+- `read_some`이 0을 반환하면 상대가 전송을 끝낸 것입니다.
+- 60초 동안 받은 것이 없으면 예외가 발생하고 그 연결이 닫힙니다.
+
+자세한 내용은 [TCP 사용법](../usage/03-tcp.md)에 있습니다.
+
+---
+
+- 이전: [5. HTTPS와 공개](05-https.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [7. 합친 서버](07-all-in-one.md)

@@ -79,7 +79,7 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 | `connect(host, port, deadline)` | 현재 루프에서 접속합니다. |
 | `connect(loop, host, port, deadline)` | 지정한 루프에서 접속합니다. |
 
-`host`는 IPv4 주소, IPv6 주소 또는 이름입니다. 이름에 주소가 여러 개면 차례로 연결을 시도합니다. 이름 조회(`getaddrinfo`)는 루프를 블로킹합니다.
+`host`는 IPv4 주소, IPv6 주소 또는 이름입니다. 이름에 주소가 여러 개면 차례로 연결을 시도합니다. 이름 조회(`getaddrinfo`)는 별도 스레드에서 하므로 루프를 멈추지 않고, 마감도 적용합니다. 숫자 주소는 스레드를 거치지 않습니다.
 
 ## 오류
 
@@ -97,5 +97,5 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 ## 제한 사항
 
 - TCP에는 메시지 경계가 없습니다. 구분자나 길이로 경계를 나눠야 합니다. [tcp_line_server.cpp](../../examples/tcp_line_server.cpp)가 줄 단위 처리 예제입니다.
-- 한쪽만 닫는 `shutdown`을 지원하지 않습니다.
+- `shutdown_send()`는 쓰기만 닫습니다. 상대는 끝(0)을 읽고, 이쪽은 계속 읽을 수 있습니다.
 - UDP, Unix 도메인 소켓을 지원하지 않습니다.

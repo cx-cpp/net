@@ -46,6 +46,8 @@ itda::Async<> job() {
 
 `max_redirects`(기본 0)는 [리다이렉트](#리다이렉트)에서 설명합니다.
 
+`max_response_body`(기본 1 MiB)는 받을 응답 본문의 최대 크기입니다.
+
 `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`은 클라이언트가 설정하므로 지정할 수 없습니다.
 
 ## 연결 재사용: `http::Client`
@@ -86,9 +88,9 @@ auto response = co_await itda::http::get("http://example.com/", {.max_redirects 
 ## 응답 처리
 
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.
-- 본문은 최대 1 MiB입니다.
+- 본문은 최대 `max_response_body`(기본 1 MiB)입니다. 넘으면 `std::runtime_error`를 던집니다. 본문은 전부 메모리에 담습니다.
 - `HEAD` 응답과 204, 304 응답은 본문을 읽지 않습니다.
-- 압축을 요청하거나 해제하지 않습니다.
+- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<ieum/itda/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
 
 ## https
 
@@ -122,8 +124,23 @@ try {
 
 ## 제한 사항
 
-- 파이프라이닝과 HTTP/2를 지원하지 않습니다.
+- 파이프라이닝을 지원하지 않습니다.
+
+## HTTP/2
+
+`ClientOptions::http2`를 켜면 HTTP/2를 사용합니다. 기본은 꺼짐입니다.
+
+```cpp
+const itda::http::Client client({.http2 = true});
+auto response = co_await client.get("https://example.com/");
+```
+
+- `https://`는 서버가 HTTP/2를 지원하면 사용하고, 아니면 HTTP/1.1을 사용합니다(ALPN).
+- `http://`는 처음부터 HTTP/2로 보냅니다. HTTP/2를 받지 않는 서버에는 실패합니다.
+- 같은 스레드에서 `Client`가 보내는 요청은 연결 하나를 함께 사용합니다. 연결을 처음 맺는 동안 동시에 보낸 요청은 각자 연결을 만듭니다. 서버가 허용하는 동시 요청 수(최대 100)를 넘어도 새 연결을 만듭니다.
+- `http::get` 같은 함수는 요청마다 연결을 새로 맺으므로 얻는 것이 거의 없습니다.
+- 서버 푸시는 받지 않으며, 트레일러는 버립니다.
 - 상대 `Location`의 `.`과 `..`은 정리하지 않고 그대로 보냅니다.
 - IPv6 주소는 `http://[::1]:8080/`처럼 대괄호로 씁니다.
-- 이름 조회는 이벤트 루프를 블로킹합니다.
+- TLS 옵션으로 `crl_file`(폐기된 인증서 목록)을 지정할 수 있습니다. OCSP는 확인하지 않습니다.
 - TLS 세션 재개를 지원하지 않습니다.

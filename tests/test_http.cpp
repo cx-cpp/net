@@ -1,5 +1,6 @@
 #include "ieum/itda/http.hpp"
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -630,7 +631,9 @@ void test_streaming_and_files() {
                   throw std::runtime_error("boom");
               });
           })
-          .files("/static", (base / "public").string());
+          .files("/static", (base / "public").string())
+          .files("/cached", (base / "public").string(), "max-age=60");
+    CHECK_THROWS(router.files("/y", (base / "public").string(), "a\r\nb"));
     CHECK_THROWS(router.files("/x", (base / "missing").string()));
 
     EventLoop loop;
@@ -691,8 +694,33 @@ void test_streaming_and_files() {
             const auto reply = part(range);
             CHECK(reply.starts_with("HTTP/1.1 416") && field(reply, "Content-Range") == "bytes */" + total);
         }
-        for (const char *range : {"bytes=0-1,3-4", "bytes=9-1", "bytes=a-", "bytes=", "bytes=-", "items=0-1", "bytes=99999999999999999999999-"})
+        for (const char *range : {"bytes=0-,0-", "bytes=0-1,x", "bytes=0-0,1-1,2-2,3-3,4-4,5-5,6-6,7-7,8-8,9-9,10-10,11-11,12-12,13-13,14-14,15-15,16-16", "bytes=9-1", "bytes=a-", "bytes=", "bytes=-", "items=0-1", "bytes=99999999999999999999999-"})
             CHECK(part(range).starts_with("HTTP/1.1 200"));
+        {
+            const auto reply = part("bytes=0-2, " + total + "-, 100-100103,-4"); // the second is past the end and dropped
+            const std::string type = field(reply, "Content-Type");
+            CHECK(reply.starts_with("HTTP/1.1 206") && type.starts_with("multipart/byteranges; boundary="));
+            const std::string mark = "--" + type.substr(type.find('=') + 1);
+            const auto one = [&](std::size_t first, std::size_t size) {
+                return mark + "\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes " + std::to_string(first) + "-" + std::to_string(first + size - 1) + "/" + total + "\r\n\r\n" + huge.substr(first, size) + "\r\n";
+            };
+            CHECK(body(reply) == one(0, 3) + one(100, 100004) + one(n - 4, 4) + mark + "--\r\n");
+            CHECK(field(reply, "Content-Length") == std::to_string(body(reply).size()));
+        }
+        const auto forget = [&] { // out of the page cache, so that the reads go to another thread
+            const int fd = ::open((base / "public" / "huge.bin").c_str(), O_RDONLY);
+            CHECK(fd >= 0 && ::fsync(fd) == 0 && ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0);
+            ::close(fd);
+        };
+        forget();
+        CHECK(body(ask("GET /static/huge.bin HTTP/1.1")) == huge); // sendfile
+        forget();
+        CHECK(body(part("bytes=100-200099")) == huge.substr(100, 200000));
+        forget();
+        CHECK(body(part("bytes=0-99999,500000-599999")).find(huge.substr(500000, 100000)) != std::string::npos);
+        CHECK(field(file, "Cache-Control").empty());
+        const auto cached = ask("GET /cached/big.bin HTTP/1.1");
+        CHECK(field(cached, "Cache-Control") == "max-age=60" && field(ask("GET /cached/big.bin HTTP/1.1\r\nIf-None-Match: *"), "Cache-Control") == "max-age=60");
         CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: " + tag).starts_with("HTTP/1.1 206"));
         CHECK(ask("GET /static/big.bin HTTP/1.1\r\nRange: bytes=0-1\r\nIf-Range: \"old\"").starts_with("HTTP/1.1 200"));
         CHECK(ask("HEAD /static/big.bin HTTP/1.1\r\nRange: bytes=0-1").starts_with("HTTP/1.1 200"));
@@ -921,6 +949,9 @@ Task<> client_checks(EventLoop &loop, std::string base, std::vector<std::string>
     CHECK(co_await throws<std::runtime_error>(http::get(urls[4])));
     CHECK(co_await throws<std::system_error>(http::get(urls[5], quick)));
     CHECK(co_await throws<std::system_error>(http::get(refused)));
+    CHECK(co_await throws<std::runtime_error>(http::get("http://no-such-host.invalid/")));
+    const auto by_name = co_await http::get("http://localhost:" + base.substr(base.rfind(':') + 1) + "/n");
+    CHECK(by_name.body == "GET /n []");
     CHECK(co_await throws<std::invalid_argument>(http::get("https://example.com/")));
     CHECK(co_await throws<std::invalid_argument>(http::get("ftp://x/")));
     CHECK(co_await throws<std::invalid_argument>(http::get("http://h:99999/")));
@@ -1012,6 +1043,56 @@ void test_client_redirects() {
     loop.spawn(http::serve(loop, second, router));
     const auto url = [](const TcpListener &l) { return "http://127.0.0.1:" + std::to_string(l.port()); };
     loop.spawn(redirect_checks(loop, url(first), url(second)));
+    loop.run();
+}
+
+Task<> large_responses(EventLoop &loop, std::string base, std::vector<std::string> urls) {
+    const std::string too_large = "larger than max_response_body";
+    const auto refused = [&](std::string url, http::ClientOptions options) -> Task<bool> {
+        try { co_await http::get(url, options); } catch (const std::runtime_error &e) { co_return std::string(e.what()).find(too_large) != std::string::npos; }
+        co_return false;
+    };
+    for (const auto &url : urls) { // by length, chunked, until close
+        http::ClientOptions options;
+        CHECK(co_await refused(url, options));
+        options.max_response_body = 3 * 1024 * 1024;
+        CHECK((co_await http::get(url, options)).body == std::string(2 * 1024 * 1024, 'r'));
+        options.max_response_body = 10;
+        CHECK(co_await refused(url, options));
+    }
+    TcpStream stream = co_await connect("127.0.0.1", static_cast<std::uint16_t>(std::stoi(base)));
+    const std::string request = "GET /small HTTP/1.1\r\nHost: x\r\n\r\n";
+    co_await stream.write_all(std::as_bytes(std::span(request)));
+    stream.shutdown_send(); // the answer still arrives, then the server closes
+    std::string reply;
+    std::array<std::byte, 4096> buffer;
+    while (const auto n = co_await stream.read_some(buffer)) reply.append(reinterpret_cast<const char *>(buffer.data()), n);
+    CHECK(reply.starts_with("HTTP/1.1 200") && reply.ends_with("small"));
+    loop.stop();
+}
+
+Task<> reply_forever(EventLoop &loop, TcpListener &listener, std::string reply) {
+    const auto session = [](TcpStream stream, std::string reply) -> Task<> {
+        std::array<std::byte, 4096> buffer;
+        try {
+            co_await stream.read_some(buffer);
+            co_await stream.write_all(std::as_bytes(std::span(reply)));
+        } catch (const std::system_error &) {}
+    };
+    while (true) loop.spawn(session(co_await listener.accept(), reply));
+}
+
+void test_large_responses() {
+    EventLoop loop;
+    TcpListener server(loop, "127.0.0.1", 0), chunked(loop, "127.0.0.1", 0), closing(loop, "127.0.0.1", 0);
+    const std::string big(2 * 1024 * 1024, 'r');
+    http::Router router;
+    router.get("/big", [big](http::Request) { return http::Response::text(big); }).get("/small", [](http::Request) { return http::Response::text("small"); });
+    loop.spawn(http::serve(loop, server, router));
+    loop.spawn(reply_forever(loop, chunked, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n200000\r\n" + big + "\r\n0\r\n\r\n"));
+    loop.spawn(reply_forever(loop, closing, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + big));
+    const auto url = [](const TcpListener &l, const char *path) { return "http://127.0.0.1:" + std::to_string(l.port()) + path; };
+    loop.spawn(large_responses(loop, std::to_string(server.port()), {url(server, "/big"), url(chunked, "/"), url(closing, "/")}));
     loop.run();
 }
 
@@ -1395,6 +1476,7 @@ int main() {
     test_ipv6_client();
     test_client_reuse();
     test_client_redirects();
+    test_large_responses();
     test_parser_mutations();
     test_chunked_decoder();
     test_chunked_decoder_mutations();

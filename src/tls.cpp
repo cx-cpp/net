@@ -2,6 +2,7 @@
 #include "accept_internal.hpp"
 #include "client_internal.hpp"
 #include "http1_internal.hpp"
+#include <unistd.h>
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <openssl/bio.h>
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <stdexcept>
 #include <arpa/inet.h>
@@ -90,7 +92,7 @@ void use_certificate(SSL_CTX *ctx, const std::string &certificate_chain_pem, con
 }
 
 // SNI moves a connection to another context, which then verifies the client, so every server context gets this.
-bool verify_clients(SSL_CTX *ctx, const std::string &ca_file) {
+bool verify_clients(SSL_CTX *ctx, const std::string &ca_file, bool required) {
     static constexpr unsigned char session[] = "itda"; // without it OpenSSL fails a resumed handshake that verifies the client
     STACK_OF(X509_NAME) *names = SSL_load_client_CA_file(ca_file.c_str());
     if (!names || SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) != 1 || SSL_CTX_set_session_id_context(ctx, session, sizeof session - 1) != 1) {
@@ -98,8 +100,25 @@ bool verify_clients(SSL_CTX *ctx, const std::string &ca_file) {
         return false;
     }
     SSL_CTX_set_client_CA_list(ctx, names); // takes ownership
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    SSL_CTX_set_verify(ctx, required ? SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT : SSL_VERIFY_PEER, nullptr);
     return true;
+}
+
+// Adds every CRL of the file to the store that the context verifies with, and turns the check on.
+bool revoke_with(SSL_CTX *ctx, const std::string &crl_file) {
+    BIO *file = BIO_new_file(crl_file.c_str(), "r");
+    if (!file) return false;
+    X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+    int added = 0;
+    while (X509_CRL *crl = PEM_read_bio_X509_CRL(file, nullptr, nullptr, nullptr)) {
+        const bool stored = X509_STORE_add_crl(store, crl) == 1;
+        X509_CRL_free(crl);
+        if (!stored) break;
+        ++added;
+    }
+    BIO_free(file);
+    if (added) ERR_clear_error(); // reading past the last one leaves an error behind
+    return added && X509_STORE_set_flags(store, X509_V_FLAG_CRL_CHECK) == 1;
 }
 
 SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std::string &private_key_pem) {
@@ -125,12 +144,25 @@ TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string 
     if (!certificate_chain_pem.empty() || !private_key_pem.empty()) use_certificate(ctx_, certificate_chain_pem, private_key_pem);
 }
 
-void TlsContext::require_client_certificate(const std::string &ca_file) {
-    if (client_side_) throw std::runtime_error("itda: require_client_certificate is for server contexts");
-    if (!verify_clients(ctx_, ca_file)) fail_with_queue("loading the client CA certificates");
+void TlsContext::verify_with(const std::string &ca_file, bool required) {
+    if (client_side_) throw std::runtime_error("itda: client certificates are asked for by server contexts");
+    if (!verify_clients(ctx_, ca_file, required)) fail_with_queue("loading the client CA certificates");
     for (const auto &[name, ctx] : names_)
-        if (!verify_clients(ctx, ca_file)) fail_with_queue("loading the client CA certificates");
+        if (!verify_clients(ctx, ca_file, required)) fail_with_queue("loading the client CA certificates");
     client_ca_ = ca_file;
+    client_required_ = required;
+}
+
+void TlsContext::require_client_certificate(const std::string &ca_file) { verify_with(ca_file, true); }
+void TlsContext::request_client_certificate(const std::string &ca_file) { verify_with(ca_file, false); }
+
+void TlsContext::add_revocation_list(const std::string &crl_file) {
+    revocation_lists_.reserve(revocation_lists_.size() + 1);
+    std::string stored = crl_file;
+    if (!revoke_with(ctx_, crl_file)) fail_with_queue("loading the revocation list");
+    for (const auto &[name, ctx] : names_)
+        if (!revoke_with(ctx, crl_file)) fail_with_queue("loading the revocation list");
+    revocation_lists_.push_back(std::move(stored));
 }
 
 TlsContext::~TlsContext() {
@@ -144,10 +176,12 @@ void TlsContext::add_certificate(const std::string &name, const std::string &cer
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
     std::string stored = name;
     SSL_CTX *ctx = new_server_context(certificate_chain_pem, private_key_pem);
-    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_)) {
+    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_, client_required_)) {
         SSL_CTX_free(ctx);
         fail_with_queue("loading the client CA certificates");
     }
+    for (const auto &list : revocation_lists_)
+        if (!revoke_with(ctx, list)) { SSL_CTX_free(ctx); fail_with_queue("loading the revocation list"); }
     for (auto &[existing, old] : names_)
         if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
     names_.emplace_back(std::move(stored), ctx);
@@ -170,10 +204,14 @@ int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
 }
 
 TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(SSL_new(context.native())) {
-    BIO *bio = ssl_ ? BIO_new(bio_method()) : nullptr;
+    kernel_ = context.ktls_;
+    BIO *bio = !ssl_ ? nullptr : kernel_ ? BIO_new_socket(tcp_.fd(), BIO_NOCLOSE) : BIO_new(bio_method());
     if (!bio) { SSL_free(ssl_); throw std::bad_alloc(); }
     socket_ = {tcp_.fd(), false};
-    BIO_set_data(bio, &socket_);
+    if (!kernel_) BIO_set_data(bio, &socket_);
+#ifdef SSL_OP_ENABLE_KTLS
+    if (kernel_) SSL_set_options(ssl_, SSL_OP_ENABLE_KTLS);
+#endif
     SSL_set_bio(ssl_, bio, bio); // one BIO for both directions, owned by the SSL
     SSL_set_accept_state(ssl_);
 }
@@ -186,9 +224,44 @@ TlsStream::TlsStream(TcpStream tcp, TlsContext &context, const std::string &serv
     else if (SSL_set_tlsext_host_name(ssl_, server_name.c_str()) != 1 || SSL_set1_host(ssl_, server_name.c_str()) != 1) fail_with_queue("setting the expected host name");
 }
 
+bool TlsContext::enable_ktls() noexcept {
+#if defined(SSL_OP_ENABLE_KTLS) && !defined(OPENSSL_NO_KTLS)
+    return ktls_ = true;
+#else
+    return false;
+#endif
+}
+
+// OpenSSL's socket BIO writes without MSG_NOSIGNAL, so SIGPIPE is held back around the calls that may write.
+void TlsStream::shut() noexcept {
+    std::optional<http::detail::QuietPipe> quiet;
+    if (kernel_) quiet.emplace();
+    ERR_clear_error();
+    SSL_shutdown(ssl_);
+}
+
+bool TlsStream::sends_files() const noexcept { return kernel_ && BIO_get_ktls_send(SSL_get_wbio(ssl_)); }
+
+Task<bool> TlsStream::send_file(int file, std::size_t count, Deadline deadline) {
+    off_t at = ::lseek(file, 0, SEEK_CUR);
+    while (count) {
+        co_await tcp_.turn();
+        ERR_clear_error();
+        ossl_ssize_t n;
+        { const http::detail::QuietPipe quiet; n = SSL_sendfile(ssl_, file, at, count, 0); }
+        if (n > 0) at += n, count -= static_cast<std::size_t>(n);
+        else if (n == 0) break;
+        else if (!co_await next(static_cast<int>(n), "tls sendfile", deadline)) throw_errc(std::errc::broken_pipe, "tls sendfile");
+    }
+    ::lseek(file, at, SEEK_SET);
+    co_return count == 0;
+}
+
 void TlsStream::close() noexcept {
-    if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); } // one best-effort attempt, the socket is still open here
+    if (established_ && !broken_) shut(); // one best-effort attempt, the socket is still open here
     established_ = false;
+    std::optional<http::detail::QuietPipe> quiet; // closing a kTLS socket sends what the kernel still holds
+    if (kernel_) quiet.emplace();
     tcp_.close();
 }
 
@@ -196,6 +269,11 @@ TlsStream::~TlsStream() {
     close();
     SSL_free(ssl_);
     ERR_clear_error();
+}
+
+void TlsStream::offer_protocols() noexcept {
+    static constexpr unsigned char offered[] = "\2h2\x08http/1.1";
+    SSL_set_alpn_protos(ssl_, offered, sizeof offered - 1);
 }
 
 void TlsStream::offer_http2() noexcept { SSL_set_ex_data(ssl_, http2_index(), this); }
@@ -224,8 +302,10 @@ std::string TlsStream::client_name() const {
 }
 
 void TlsStream::shutdown_send() noexcept {
-    if (established_ && !broken_) { ERR_clear_error(); SSL_shutdown(ssl_); }
+    if (established_ && !broken_) shut();
     established_ = false;
+    std::optional<http::detail::QuietPipe> quiet;
+    if (kernel_) quiet.emplace();
     ::shutdown(tcp_.fd(), SHUT_WR);
 }
 
@@ -258,7 +338,12 @@ Task<bool> TlsStream::next(int result, const char *what, Deadline deadline) {
 Task<> TlsStream::handshake(Deadline deadline) {
     while (true) {
         ERR_clear_error();
-        const int result = SSL_is_server(ssl_) ? SSL_accept(ssl_) : SSL_connect(ssl_);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet;
+            if (kernel_) quiet.emplace();
+            result = SSL_is_server(ssl_) ? SSL_accept(ssl_) : SSL_connect(ssl_);
+        }
         if (result == 1) { established_ = true; co_return; }
         if (!co_await next(result, "tls handshake", deadline)) throw_errc(std::errc::connection_reset, "tls handshake");
     }
@@ -269,7 +354,12 @@ Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline dea
         ERR_clear_error();
         std::size_t n = 0;
         co_await tcp_.turn();
-        const int result = SSL_read_ex(ssl_, buffer.data(), buffer.size(), &n);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet; // reading may answer with an alert or a key update
+            if (kernel_) quiet.emplace();
+            result = SSL_read_ex(ssl_, buffer.data(), buffer.size(), &n);
+        }
         if (result == 1) co_return n;
         if (!co_await next(result, "tls read", deadline)) co_return 0;
     }
@@ -281,7 +371,12 @@ Task<> TlsStream::write_all(std::span<const std::byte> data, Deadline deadline) 
         std::size_t n = 0;
         co_await tcp_.turn();
         socket_.more = hold_ || data.size() > SSL3_RT_MAX_PLAIN_LENGTH; // one record per call
-        const int result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
+        int result;
+        {
+            std::optional<http::detail::QuietPipe> quiet;
+            if (kernel_) quiet.emplace();
+            result = SSL_write_ex(ssl_, data.data(), data.size(), &n);
+        }
         if (result == 1) data = data.subspan(n);
         else if (!co_await next(result, "tls write", deadline)) throw_errc(std::errc::broken_pipe, "tls write");
     }
@@ -314,21 +409,30 @@ struct TlsConnection : detail::Connection {
     int fd() const noexcept override { return stream.fd(); }
     void park() noexcept override { stream.park(); }
     void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
+    bool negotiated_http2() const noexcept override { return stream.negotiated_http2(); }
 };
 
 Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline) {
     TcpStream tcp = co_await connect(host, port, deadline);
     static const auto shared = std::make_shared<TlsContext>(TlsContext::client); // the system trust store, built on first use
     auto context = shared;
-    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty()) context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
+    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty() || !options.crl_file.empty()) {
+        context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
+        if (!options.crl_file.empty()) context->add_revocation_list(options.crl_file);
+    }
     auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
+    if (options.http2) connection->stream.offer_protocols();
     co_await connection->stream.handshake(deadline);
     co_return connection;
 }
 } // namespace
 
 namespace {
-std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key) { return std::make_shared<TlsContext>(certificate, private_key); }
+std::shared_ptr<void> make_context(const std::string &certificate, const std::string &private_key, bool ktls) {
+    auto context = std::make_shared<TlsContext>(certificate, private_key);
+    if (ktls) context->enable_ktls(); // without support the server runs as usual
+    return context;
+}
 Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits) {
     return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits);
 }

@@ -32,6 +32,8 @@ hello
 
 ## 목차
 
+서버를 처음 만든다면 [서버 만들기 가이드](../guide/README.md)부터 읽으세요.
+
 | 문서 | 내용 |
 |---|---|
 | [1. 설치와 빌드](01-install.md) | 프로젝트에 추가하는 방법, CMake 옵션 |
@@ -51,9 +53,9 @@ hello
 | 영역 | 지원 | 미지원 |
 |---|---|---|
 | 전송 | IPv4, IPv6 TCP | UDP, Unix 도메인 소켓 |
-| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버, HTTP/2 서버 | WebSocket 클라이언트, HTTP/2 클라이언트 |
-| HTTP 클라이언트 | `http://`, `https://`, 연결 재사용(`http::Client`), 리다이렉트(선택) | HTTP/2, 파이프라이닝 |
-| TLS | TLS 1.2, TLS 1.3, SNI, 필수 클라이언트 인증서(mTLS) | 선택적 클라이언트 인증서, 인증서 폐기 확인, kTLS |
+| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버와 클라이언트, HTTP/2 서버 | `connect_websocket`의 HTTP/2 |
+| HTTP 클라이언트 | `http://`, `https://`, 연결 재사용(`http::Client`), 리다이렉트(선택), HTTP/2(선택) | 파이프라이닝 |
+| TLS | TLS 1.2, TLS 1.3, SNI, 필수·선택 클라이언트 인증서(mTLS), CRL, kTLS(선택) | OCSP |
 | 동시성 | 스레드별 이벤트 루프, 스레드 풀로 작업 넘기기, 핸들러 실행 시간 제한, 핸들러의 대기 취소 | 임의 작업의 취소 |
 | JSON | 값 타입 | 구조체 자동 변환 |
 

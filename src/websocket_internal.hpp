@@ -33,7 +33,11 @@ struct WsState {
     bool receiving = false, discard = false, binary = false;       // discard: closed by the handler
     bool received = false, unwanted = false;                       // receive() was ever called; unwanted: never, so drop them
     int code = 0;
-    Signal incoming{}, outgoing{}, sent{};
+    bool client = false, deflate = false; // client: our frames are masked, theirs are not
+    int window_bits = 15;                 // of what we compress
+    std::string protocol{};
+    Signal incoming{}, outgoing{}, sent{}, closing{};
+    std::function<void()> interrupt{}; // ends a read or write that has no fd of its own (an HTTP/2 stream)
     struct Paused { EventLoop::Sleepers::iterator timer; std::coroutine_handle<> handle; };
     std::optional<Paused> paused{}; // the reader, while the inbox is full
 
@@ -64,8 +68,13 @@ struct Frame {
     bool fin = false;
     int opcode = 0, status = 0;
     std::string payload{};
+    bool compressed = false; // RSV1 of permessage-deflate
 };
-std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message); // std::nullopt: more bytes are needed
+// std::nullopt: more bytes are needed. From a client every frame is masked, from a server none.
+std::optional<Frame> parse_frame(std::string &buffer, std::size_t max_message, bool from_server = false, bool deflate = false);
+
+// Picks the subprotocol and extension of a handshake, sets them on state and returns the headers that say so.
+std::vector<Header> negotiate(const Request &request, const std::vector<std::string> *protocols, WsState &state);
 
 // Reassembles messages and answers control frames; false once nothing more should be read.
 class MessageReader {
@@ -75,6 +84,7 @@ public:
 private:
     std::string message_;
     int opcode_ = 0; // of the message being reassembled, 0 between messages
+    bool compressed_ = false;
 };
 
 template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::string buffer, Timeouts limits) {
@@ -85,7 +95,7 @@ template <class Stream> Task<> ws_read(Stream &stream, WsState &state, std::stri
     try {
         while (!state.close_received && !state.dead) {
             while (!ignoring && !state.close_received) {
-                auto frame = parse_frame(buffer, state.max_message);
+                auto frame = parse_frame(buffer, state.max_message, state.client, state.deflate);
                 if (!frame) break;
                 ignoring = !messages.handle(state, std::move(*frame));
             }
@@ -153,6 +163,7 @@ template <class Stream> Task<> ws_session(Stream &stream, std::shared_ptr<WsStat
             s.incoming.waiters.clear();
             s.outgoing.waiters.clear();
             s.sent.waiters.clear();
+            s.closing.waiters.clear();
         }
     } gone{*state};
     Task<> reader = ws_read(stream, *state, std::move(buffer), limits);
@@ -162,7 +173,7 @@ template <class Stream> Task<> ws_session(Stream &stream, std::shared_ptr<WsStat
     int status = 1000;
     try { co_await handler; }
     catch (...) { status = 1011; }
-    state->finish(status);
+    if (!state->client) state->finish(status); // a client's handler only ends once closed, and unread messages stay readable
     const Deadline deadline = Clock::now() + limits.write;
     co_await Within{state->loop, writer, deadline};
     co_await Within{state->loop, reader, deadline};

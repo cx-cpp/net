@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <netinet/in.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -350,7 +351,91 @@ Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path di
     CHECK(co_await fails_with(http::get(url, nobody), ""));
     CHECK(co_await fails_with(http::get(url, stranger), ""));
     CHECK((co_await http::get(url, known)).body == "[alice]"); // the server survived the refusals
+    http::ClientOptions over_h2 = known;
+    over_h2.http2 = true;
+    const http::Client shared(over_h2);
+    for (int i = 0; i < 3; ++i) CHECK((co_await shared.get(url)).body == "[alice]");
+    http::WebSocket ws = co_await http::connect_websocket("wss" + url.substr(5) + "ws", known);
+    CHECK(co_await ws.receive() == "[alice]");
+    CHECK(!co_await ws.receive() && ws.close_code() == 1000);
     loop.stop();
+}
+
+// A CRL signed by dir/prefix key.pem, the self-signed certificate being its own issuer; it names that certificate when revoked.
+std::string make_crl(const std::filesystem::path &dir, const std::string &prefix, bool revoked) {
+    FILE *c = std::fopen((dir / (prefix + "cert.pem")).c_str(), "r"), *k = std::fopen((dir / (prefix + "key.pem")).c_str(), "r");
+    CHECK(c && k);
+    X509 *cert = PEM_read_X509(c, nullptr, nullptr, nullptr);
+    EVP_PKEY *key = PEM_read_PrivateKey(k, nullptr, nullptr, nullptr);
+    std::fclose(c);
+    std::fclose(k);
+    X509_CRL *crl = X509_CRL_new();
+    ASN1_TIME *when = ASN1_TIME_new();
+    CHECK(cert && key && crl && when);
+    X509_CRL_set_version(crl, 1);
+    X509_CRL_set_issuer_name(crl, X509_get_subject_name(cert));
+    X509_gmtime_adj(when, 0);
+    X509_CRL_set1_lastUpdate(crl, when);
+    if (revoked) {
+        X509_REVOKED *entry = X509_REVOKED_new();
+        X509_REVOKED_set_serialNumber(entry, X509_get_serialNumber(cert));
+        X509_REVOKED_set_revocationDate(entry, when);
+        X509_CRL_add0_revoked(crl, entry);
+    }
+    X509_gmtime_adj(when, 3600);
+    X509_CRL_set1_nextUpdate(crl, when);
+    CHECK(X509_CRL_sign(crl, key, EVP_sha256()) > 0);
+    const std::string out = (dir / (prefix + (revoked ? "revoked.pem" : "crl.pem"))).string();
+    FILE *file = std::fopen(out.c_str(), "w");
+    CHECK(file && PEM_write_X509_CRL(file, crl) == 1);
+    std::fclose(file);
+    ASN1_TIME_free(when);
+    X509_CRL_free(crl);
+    EVP_PKEY_free(key);
+    X509_free(cert);
+    return out;
+}
+
+Task<> optional_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path dir, bool alice_revoked, std::string server_crl) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    const std::string url = "https://localhost:" + std::to_string(port) + "/";
+    http::ClientOptions nobody;
+    nobody.ca_file = path("cert.pem");
+    http::ClientOptions alice = nobody, stranger = nobody;
+    alice.certificate = path("alice-cert.pem");
+    alice.private_key = path("alice-key.pem");
+    stranger.certificate = path("mallory-cert.pem");
+    stranger.private_key = path("mallory-key.pem");
+    CHECK((co_await http::get(url, nobody)).body == "[]"); // no certificate is fine
+    CHECK(co_await fails_with(http::get(url, stranger), ""));
+    if (alice_revoked) CHECK(co_await fails_with(http::get(url, alice), ""));
+    else CHECK((co_await http::get(url, alice)).body == "[alice]");
+    nobody.crl_file = server_crl; // the client's own check of the server certificate
+    CHECK(co_await fails_with(http::get(url, nobody), "verification failed"));
+    loop.stop();
+}
+
+void test_optional_certificate_and_revocation(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    make_certificate(dir, "alice", "alice-");
+    make_certificate(dir, "mallory", "mallory-");
+    const std::string server_revoked = make_crl(dir, "", true);
+    for (const bool revoked : {false, true}) {
+        TlsContext context(path("cert.pem"), path("key.pem"));
+        context.request_client_certificate(path("alice-cert.pem"));
+        context.add_revocation_list(make_crl(dir, "alice-", revoked));
+        int refused = 0;
+        try { context.add_revocation_list(path("missing.pem")); } catch (const std::runtime_error &) { ++refused; }
+        try { context.add_revocation_list(path("cert.pem")); } catch (const std::runtime_error &) { ++refused; } // holds no CRL
+        CHECK(refused == 2);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Router router;
+        router.get("/", whoami);
+        loop.spawn(http::serve_tls(loop, listener, context, router));
+        loop.spawn(optional_checks(loop, listener.port(), dir, revoked, server_revoked));
+        loop.run();
+    }
 }
 
 // A client with this certificate ("" for none) sends input and returns what comes back until the close; resumes session when given.
@@ -431,6 +516,56 @@ void test_client_certificate(const std::filesystem::path &dir) {
     raw.join();
 }
 
+// With enable_ktls (which changes nothing without support): files arrive whole, and a client that leaves in the middle of one does not
+// raise SIGPIPE, neither while sending nor when the socket is closed with records still queued in the kernel.
+void test_ktls(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    std::filesystem::create_directories(dir / "files");
+    std::ofstream(dir / "files" / "small.bin") << std::string(300'000, 'k');
+    std::ofstream(dir / "files" / "huge.bin") << "";
+    std::filesystem::resize_file(dir / "files" / "huge.bin", 32 * 1024 * 1024); // more than the socket buffers take
+    TlsContext context(path("cert.pem"), path("key.pem"));
+    context.enable_ktls();
+    http::Router router;
+    router.files("/f", path("files"));
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve_tls(loop, listener, context, router));
+    std::thread client([&, port = listener.port()] {
+        SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+        const auto ask = [&](const std::string &target, bool leave) {
+            SSL *ssl = SSL_new(ctx);
+            const int fd = open_to(port);
+            SSL_set_fd(ssl, fd);
+            const std::string request = "GET " + target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+            CHECK(SSL_connect(ssl) == 1 && SSL_write(ssl, request.data(), static_cast<int>(request.size())) > 0);
+            std::string out;
+            std::array<char, 16384> buffer;
+            for (int n; (n = SSL_read(ssl, buffer.data(), buffer.size())) > 0;) {
+                out.append(buffer.data(), static_cast<std::size_t>(n));
+                if (leave) break;
+            }
+            if (leave) { // FIN first, then a close with data unread: the server's next send meets EPIPE
+                ::shutdown(fd, SHUT_WR);
+                std::this_thread::sleep_for(100ms);
+            }
+            SSL_free(ssl);
+            ERR_clear_error();
+            ::close(fd);
+            return out;
+        };
+        const auto whole = ask("/f/small.bin", false);
+        CHECK(whole.ends_with("\r\n\r\n" + std::string(300'000, 'k')));
+        for (int i = 0; i < 3; ++i) ask("/f/huge.bin", true);
+        std::this_thread::sleep_for(200ms);
+        CHECK(ask("/f/small.bin", false) == whole);
+        SSL_CTX_free(ctx);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+}
+
 int main() {
     char pattern[] = "/tmp/itda-tls-XXXXXX";
     CHECK(::mkdtemp(pattern));
@@ -481,6 +616,8 @@ int main() {
     test_https_client(context, dir);
     test_sni(dir);
     test_client_certificate(dir);
+    test_optional_certificate_and_revocation(dir);
+    test_ktls(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");

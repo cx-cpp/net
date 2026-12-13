@@ -3,6 +3,8 @@
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include "sendfile_internal.hpp"
+#include "worker_internal.hpp"
+#include <unistd.h>
 #include "websocket_internal.hpp"
 #include <memory>
 #include <system_error>
@@ -19,12 +21,18 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
     stream.hold(!head_only && !bodiless && source.length.value_or(0) > 0);
     co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
     if (head_only || bodiless) co_return true;
-    if constexpr (std::is_same_v<Stream, TcpStream>) { // TLS has to see the bytes
-        if (source.file >= 0 && *source.length >= file_piece) { // a smaller one is cheaper to copy
+    if constexpr (std::is_same_v<Stream, TcpStream> || requires { stream.sends_files(); }) { // TLS only when the kernel encrypts
+        bool direct = source.file >= 0 && *source.length >= file_piece; // a smaller one is cheaper to copy
+        if constexpr (requires { stream.sends_files(); }) direct = direct && stream.sends_files();
+        if (direct) {
             stream.hold(false); // the held head leaves with the start of the file
             for (std::uint64_t left = *source.length; left;) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(left, file_piece));
-                if (!co_await send_file(stream, source.file, n, Clock::now() + limit)) co_return false; // it shrank
+                co_await ieum::itda::detail::warm_file(source.file, ::lseek(source.file, 0, SEEK_CUR), n);
+                bool whole;
+                if constexpr (std::is_same_v<Stream, TcpStream>) whole = co_await send_file(stream, source.file, n, Clock::now() + limit);
+                else whole = co_await stream.send_file(source.file, n, Clock::now() + limit);
+                if (!whole) co_return false; // it shrank
                 left -= n;
                 co_await sleep_for(std::chrono::milliseconds(0)); // let other connections run when writes never block
             }
@@ -58,12 +66,14 @@ template <class Stream> Task<> answer_late(Stream &stream, Response late, bool h
 
 // Answers a WebSocket handshake and runs the connection until it ends; false when it is not a valid handshake, which then gets a normal answer.
 template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes) {
-    const std::string reply = upgrade_reply(head);
+    std::string reply = upgrade_reply(head);
     if (reply.empty()) co_return false;
     if (!origin_allowed(head.request, socket.origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
+    const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
+    for (const auto &h : negotiate(head.request, socket.protocols.get(), *state))
+        reply.insert(reply.size() - 2, (h.name == "sec-websocket-protocol" ? "Sec-WebSocket-Protocol: " : "Sec-WebSocket-Extensions: ") + h.value + "\r\n");
     co_await send(stream, reply, limits.write);
     buffer.erase(0, head_size);
-    const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
     head.request.upgrade = state;
     Task<Response> work = handler(std::move(head.request));
     co_await ws_session(stream, state, std::move(buffer), limits, std::move(work)); // ws_session owns the handler until it ends
