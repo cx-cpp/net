@@ -423,12 +423,12 @@ Task<> password_checks(EventLoop &loop) {
     bool refused = false;
     try { co_await hash_password(std::string(1025, 'a')); } catch (const http::Error &e) { refused = e.status() == 400; }
     CHECK(refused);
-    int ticks = 0;
-    bool done = false;
-    loop.spawn([](int &ticks, bool &done) -> Task<> { while (!done) { co_await sleep_for(1ms); ++ticks; } }(ticks, done));
+    struct Ticks { int count = 0; bool done = false; };
+    const auto ticks = std::make_shared<Ticks>(); // the ticker may wake once more after this function is gone
+    loop.spawn([](std::shared_ptr<Ticks> ticks) -> Task<> { while (!ticks->done) { co_await sleep_for(1ms); ++ticks->count; } }(ticks));
     co_await verify_password("x", stored);
-    done = true;
-    CHECK(ticks > 5); // the loop went on meanwhile
+    ticks->done = true;
+    CHECK(ticks->count > 5); // the loop went on meanwhile
     loop.stop();
 }
 
