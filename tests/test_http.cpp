@@ -876,6 +876,29 @@ http::Response parse_body(http::Request request) { return http::Response::json(r
 struct Counter { int value = 0; };
 http::Response count_up(ieum::itda::State<Counter> counter) { return http::Response::text(std::to_string(++counter->value)); }
 
+struct Named {
+    Named() = default;
+    explicit Named(std::string name, int size = 1) : name(std::move(name)), size(size) {}
+    std::string name;
+    int size = 0;
+};
+struct Pair { std::string first; int second = 0; };
+
+void test_state_arguments() {
+    using ieum::itda::State;
+    State<Named> named("board.db");
+    CHECK(named->name == "board.db" && named->size == 1);
+    const State<Named> both("a", 2);
+    CHECK(both->name == "a" && both->size == 2);
+    const State<Pair> aggregate("x", 3);
+    CHECK(aggregate->first == "x" && aggregate->second == 3);
+    State<Named> copy(named); // a non-const State is still copied, not passed to T
+    const State<Named> other(both);
+    CHECK(&*copy == &*named && &*other == &*both);
+    static_assert(!std::is_convertible_v<const char *, State<Named>>);
+    static_assert(!std::is_constructible_v<State<Named>, int>);
+}
+
 void test_state() {
     static_assert(std::is_same_v<ieum::itda::Async<>, ieum::itda::Task<>>);
     ieum::itda::State<Counter> counter;
@@ -1706,6 +1729,7 @@ int main() {
     test_path_middleware();
     test_route_method();
     test_helpers();
+    test_state_arguments();
     test_state();
     ieum::itda::block_on(check_bound_arguments());
     test_block_on();
