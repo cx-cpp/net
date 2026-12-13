@@ -1080,6 +1080,22 @@ Task<> redirect_checks(EventLoop &loop, std::string base, std::string other) {
     CHECK(co_await ask("PUT", base + "/go?to=seen%3Fa%3D1") == "PUT /seen?a=1 [data] secret text/plain"); // relative
     CHECK(co_await ask("GET", base + "/go?to=" + other + "/seen") == "GET /seen [data] - text/plain"); // another port
     CHECK((co_await client.get(base + "/loop")).status == 302);                                         // gives up and returns it
+    // with(): a header replaces the one of the client by name and follows the same rules on a redirect.
+    const std::string token = "other";
+    CHECK((co_await client.with("content-type", "application/json").post(base + "/seen", "data")).body == "POST /seen [data] secret application/json");
+    CHECK((co_await client.with("Authorization", "Bearer " + token).with("Content-Type", "a/b").get(base + "/seen")).body == "GET /seen [] Bearer other a/b");
+    CHECK((co_await client.with("Authorization", "first").with("authorization", "last").get(base + "/seen")).body == "GET /seen [] last text/plain");
+    const http::Client mine = client.with("Authorization", "mine"); // kept and used again
+    CHECK((co_await mine.get(base + "/seen")).body == "GET /seen [] mine text/plain");
+    CHECK((co_await mine.fetch("PUT", base + "/seen", "x")).body == "PUT /seen [x] mine text/plain");
+    CHECK((co_await mine.get(base + "/go?to=" + other + "/seen")).body == "GET /seen [] - text/plain");
+    CHECK((co_await client.get(base + "/seen")).body == "GET /seen [] secret text/plain"); // the client itself is unchanged
+    Task<http::Response> later = client.with("Authorization", "kept").get(base + "/seen"); // the copy may be gone by then
+    CHECK((co_await std::move(later)).body == "GET /seen [] kept text/plain");
+    bool refused = false;
+    try { co_await client.with("Host", "elsewhere").get(base + "/seen"); }
+    catch (const std::invalid_argument &) { refused = true; }
+    CHECK(refused);
     CHECK((co_await client.get(base + "/go?to=ftp://x/")).status == 302);
     loop.stop();
 }

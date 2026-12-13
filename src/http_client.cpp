@@ -297,8 +297,20 @@ Task<Response> fetch(std::string method, std::string url, std::string body, Clie
 
 Client::Client(ClientOptions options) : pool_(std::make_shared<detail::Pool>(std::move(options))) {}
 
+Client Client::with(std::string name, std::string value) const {
+    Client copy = *this;
+    std::erase_if(copy.headers_, [&](const Header &h) { return detail::iequals(h.name, name); });
+    copy.headers_.push_back({std::move(name), std::move(value)});
+    return copy;
+}
+
 Task<Response> Client::fetch(std::string method, std::string url, std::string body) const {
-    return request_following(std::move(method), std::move(url), std::move(body), pool_->options, pool_);
+    ClientOptions options = pool_->options;
+    for (const Header &added : headers_) {
+        std::erase_if(options.headers, [&](const Header &h) { return detail::iequals(h.name, added.name); });
+        options.headers.push_back(added);
+    }
+    return request_following(std::move(method), std::move(url), std::move(body), std::move(options), pool_);
 }
 
 } // namespace ieum::itda::http

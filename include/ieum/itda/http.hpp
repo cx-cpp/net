@@ -287,9 +287,13 @@ public:
     Task<Response> get(std::string url) const { return fetch("GET", std::move(url)); }
     Task<Response> post(std::string url, std::string body) const { return fetch("POST", std::move(url), std::move(body)); }
     Task<Response> fetch(std::string method, std::string url, std::string body = {}) const;
+    // A copy that also sends this header, over the same connections: client.with("Content-Type", "application/json").post(url, body).
+    // It replaces the headers of this name, from ClientOptions or from an earlier with().
+    Client with(std::string name, std::string value) const;
 
 private:
     std::shared_ptr<detail::Pool> pool_;
+    std::vector<Header> headers_{}; // of with()
 };
 
 // One-call server: owns the loop and listener, stops on SIGINT/SIGTERM, then returns.
