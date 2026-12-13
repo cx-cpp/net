@@ -12,7 +12,7 @@ bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only);
 std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked);
 std::string chunk_frame(std::string_view data);
-Response file_under(const std::string &root, std::string_view encoded, const Request &request); // a file below root, honouring Range and the validators, or 404
+Response file_under(const std::string &root, std::string_view encoded, const Request &request, const std::string &cache_control = {}); // a file below root, honouring Range and the validators, or 404
 Head failed(int status);
 const Handler *special_handler(const Handler &handler, const Request &request); // the handler for this request if it takes http::Body or a WebSocket
 std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one

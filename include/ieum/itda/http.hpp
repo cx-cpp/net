@@ -195,6 +195,7 @@ struct ClientOptions {
     // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
     int max_redirects = 0;
+    std::size_t max_response_body = max_body_size; // a larger response body throws std::runtime_error; it is kept in memory whole
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
 inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
@@ -329,7 +330,8 @@ public:
     // such as "https://app.example.com", or "*" for any. Clients that send no Origin are not browsers and are not affected.
     Router &allow_origin(std::string origin) { origins_->push_back(std::move(origin)); return *this; }
     // GET and HEAD under prefix serve files from directory (index.html for a directory). Paths that leave it get 404.
-    Router &files(std::string prefix, const std::string &directory);
+    // cache_control, such as "public, max-age=3600", is sent as Cache-Control with the file and with 304; empty sends none.
+    Router &files(std::string prefix, const std::string &directory, std::string cache_control = {});
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
     const Handler *special_handler(const Request &request) const; // the matching handler if it takes http::Body or a WebSocket
 
@@ -338,7 +340,7 @@ private:
     Router &add(std::string method, std::string pattern, Handler handler);
     const Route *find(const Request &request, std::vector<Header> &params, std::string *allowed) const;
     bool special_ = false; // some route takes http::Body or a WebSocket; without one, requests are not matched twice
-    struct Mount { std::string prefix, root; };
+    struct Mount { std::string prefix, root, cache_control; };
     std::vector<Route> routes_;
     std::vector<Mount> mounts_;
     std::shared_ptr<std::vector<std::string>> origins_ = std::make_shared<std::vector<std::string>>(); // shared with the WebSocket routes

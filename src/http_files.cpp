@@ -5,6 +5,8 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <random>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -98,29 +100,85 @@ bool listed(std::string_view list, std::string_view tag) {
     return false;
 }
 
-struct Slice { std::uint64_t first, count; }; // count 0: nothing of the file is in the range
+struct Slice { std::uint64_t first, count; };
+constexpr std::size_t max_ranges = 16;
 
-// One "bytes=first-last", "bytes=first-" or "bytes=-suffix"; anything else is ignored and the whole file is sent.
-std::optional<Slice> requested_range(std::string_view value, std::uint64_t size) {
+// The ranges of "bytes=first-last, first-, -suffix" that the file has: none gives 416. nullopt, for anything malformed or
+// for ranges that add up to more than the file, sends the whole file.
+std::optional<std::vector<Slice>> requested_ranges(std::string_view value, std::uint64_t size) {
     if (!value.starts_with("bytes=")) return std::nullopt;
     value.remove_prefix(6);
-    const auto dash = value.find('-');
-    if (dash == std::string_view::npos) return std::nullopt;
     const auto number = [](std::string_view text) -> std::optional<std::uint64_t> {
         std::uint64_t out = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
         if (text.empty() || error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
         return out;
     };
-    const auto first = number(value.substr(0, dash)), last = number(value.substr(dash + 1));
-    if (dash == 0) {
-        if (!last) return std::nullopt;
-        const auto count = std::min(*last, size);
-        return Slice{size - count, count};
+    std::vector<Slice> out;
+    std::uint64_t total = 0;
+    std::size_t asked = 0;
+    while (true) {
+        const auto comma = value.find(',');
+        auto item = value.substr(0, comma);
+        while (!item.empty() && (item.front() == ' ' || item.front() == '\t')) item.remove_prefix(1);
+        while (!item.empty() && (item.back() == ' ' || item.back() == '\t')) item.remove_suffix(1);
+        const auto dash = item.find('-');
+        if (dash == std::string_view::npos || ++asked > max_ranges) return std::nullopt;
+        const auto first = number(item.substr(0, dash)), last = number(item.substr(dash + 1));
+        Slice slice{0, 0};
+        if (dash == 0) {
+            if (!last) return std::nullopt;
+            slice.count = std::min(*last, size);
+            slice.first = size - slice.count;
+        } else {
+            if (!first || (!last && dash + 1 != item.size()) || (last && *last < *first)) return std::nullopt;
+            if (*first < size) slice = {*first, std::min(last.value_or(size - 1), size - 1) - *first + 1};
+        }
+        if (slice.count) out.push_back(slice), total += slice.count;
+        if (total > size) return std::nullopt; // overlapping ranges must not multiply the work
+        if (comma == std::string_view::npos) return out;
+        value.remove_prefix(comma + 1);
     }
-    if (!first || (!last && dash + 1 != value.size()) || (last && *last < *first)) return std::nullopt;
-    if (*first >= size) return Slice{0, 0};
-    return Slice{*first, std::min(last.value_or(size - 1), size - 1) - *first + 1};
+}
+
+std::string content_range(const Slice &slice, std::uint64_t size) {
+    return "bytes " + std::to_string(slice.first) + "-" + std::to_string(slice.first + slice.count - 1) + "/" + std::to_string(size);
+}
+
+// Several ranges as multipart/byteranges, read piece by piece.
+Response parts_of(std::shared_ptr<File> file, const std::string &path, const std::vector<Slice> &slices, std::uint64_t size) {
+    std::random_device random;
+    char boundary[33];
+    std::snprintf(boundary, sizeof boundary, "%08x%08x%08x%08x", random(), random(), random(), random()); // the file cannot hold it on purpose
+    struct Part { std::string head; Slice slice; };
+    auto parts = std::make_shared<std::vector<Part>>();
+    const std::string end = std::string("\r\n--") + boundary + "--\r\n";
+    std::uint64_t length = end.size();
+    for (const Slice &slice : slices) {
+        std::string head = std::string(parts->empty() ? "--" : "\r\n--") + boundary + "\r\nContent-Type: " + content_type(path) + "\r\nContent-Range: " + content_range(slice, size) + "\r\n\r\n";
+        length += head.size() + slice.count;
+        parts->push_back({std::move(head), slice});
+    }
+    auto response = Response::stream(std::string("multipart/byteranges; boundary=") + boundary,
+                                     [file, parts, end, at = std::size_t{0}, done = std::uint64_t{0}, ended = false]() mutable -> std::optional<std::string> {
+        if (at == parts->size()) {
+            if (std::exchange(ended, true)) return std::nullopt;
+            return end;
+        }
+        const Part &part = (*parts)[at];
+        std::string piece = done ? std::string() : part.head;
+        const auto want = std::min<std::uint64_t>(part.slice.count - done, detail::file_piece);
+        const std::size_t head = piece.size();
+        piece.resize(head + static_cast<std::size_t>(want));
+        const auto n = ::pread(file->fd, piece.data() + head, static_cast<std::size_t>(want), static_cast<off_t>(part.slice.first + done));
+        if (n <= 0) { ended = true, at = parts->size(); return std::nullopt; } // shrunk: the short body closes the connection
+        piece.resize(head + static_cast<std::size_t>(n));
+        done += static_cast<std::uint64_t>(n);
+        if (done == part.slice.count) ++at, done = 0;
+        return piece;
+    });
+    response.body_stream->length = length;
+    return response;
 }
 
 } // namespace
@@ -133,7 +191,7 @@ Response Response::file(const std::string &path) {
 
 namespace detail {
 
-Response file_under(const std::string &root, std::string_view encoded, const Request &request) {
+Response file_under(const std::string &root, std::string_view encoded, const Request &request, const std::string &cache_control) {
     std::string relative = url_decode(encoded);
     if (relative.find('\0') != std::string::npos) return not_found();
     relative.erase(0, relative.find_first_not_of('/')); // an absolute path would replace the root
@@ -150,7 +208,8 @@ Response file_under(const std::string &root, std::string_view encoded, const Req
     char tag[64];
     std::snprintf(tag, sizeof tag, "\"%llx-%llx.%lx\"", static_cast<unsigned long long>(info.st_size), static_cast<unsigned long long>(info.st_mtim.tv_sec), static_cast<unsigned long>(info.st_mtim.tv_nsec));
     const std::string modified = http_date(info.st_mtim.tv_sec);
-    const std::vector<Header> validators{{"ETag", tag}, {"Last-Modified", modified}, {"Accept-Ranges", "bytes"}};
+    std::vector<Header> validators{{"ETag", tag}, {"Last-Modified", modified}, {"Accept-Ranges", "bytes"}};
+    if (!cache_control.empty()) validators.push_back({"Cache-Control", cache_control});
 
     bool unchanged = false;
     if (request.has_header("if-none-match")) unchanged = listed(request.header("if-none-match"), tag);
@@ -159,19 +218,25 @@ Response file_under(const std::string &root, std::string_view encoded, const Req
 
     const auto size = file->left;
     const std::string condition = request.header("if-range");
-    std::optional<Slice> slice;
-    if (request.method == "GET" && (condition.empty() || condition == tag || condition == modified)) slice = requested_range(request.header("range"), size);
-    if (slice && !slice->count) return Response{.status = 416, .headers = {{"Content-Range", "bytes */" + std::to_string(size)}}};
-    if (slice) {
-        if (::lseek(file->fd, static_cast<off_t>(slice->first), SEEK_SET) < 0) return not_found();
-        file->left = slice->count;
-    }
-    auto response = body_of(std::move(file), path.string());
-    response.headers.insert(response.headers.end(), validators.begin(), validators.end());
-    if (slice) {
+    std::optional<std::vector<Slice>> slices;
+    if (request.method == "GET" && (condition.empty() || condition == tag || condition == modified)) slices = requested_ranges(request.header("range"), size);
+    if (slices && slices->empty()) return Response{.status = 416, .headers = {{"Content-Range", "bytes */" + std::to_string(size)}}};
+    Response response;
+    if (slices && slices->size() > 1) {
+        response = parts_of(std::move(file), path.string(), *slices, size);
         response.status = 206;
-        response.headers.push_back({"Content-Range", "bytes " + std::to_string(slice->first) + "-" + std::to_string(slice->first + slice->count - 1) + "/" + std::to_string(size)});
+    } else {
+        if (slices) {
+            if (::lseek(file->fd, static_cast<off_t>(slices->front().first), SEEK_SET) < 0) return not_found();
+            file->left = slices->front().count;
+        }
+        response = body_of(std::move(file), path.string());
+        if (slices) {
+            response.status = 206;
+            response.headers.push_back({"Content-Range", content_range(slices->front(), size)});
+        }
     }
+    response.headers.insert(response.headers.end(), validators.begin(), validators.end());
     return response;
 }
 

@@ -20,6 +20,7 @@ public:
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline = no_deadline); // 0 means the peer closed
     Task<> write_all(std::span<const std::byte> data, Deadline deadline = no_deadline);
     void send_now(std::span<const std::byte> data) noexcept; // one non-blocking attempt, errors ignored
+    void shutdown_send() noexcept; // no more writing; the peer reads the end, and reading still works
     void close() noexcept;
     void hold(bool more) noexcept { hold_ = more; } // true: more follows at once, so a partly filled packet may wait for it
     EventLoop &loop() const noexcept { return *loop_; }

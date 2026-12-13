@@ -15,7 +15,7 @@ Url parse_url(const std::string &url); // http:// or https://; throws std::inval
 void check_request(const std::string &method, const ClientOptions &options); // throws std::invalid_argument
 std::string build_request(const std::string &method, const Url &url, const std::string &body, const ClientOptions &options, bool keep_alive);
 Response parse_response_head(std::string_view text);
-std::size_t content_length(const Response &response); // no_length when absent
+std::size_t content_length(const Response &response, std::size_t max_body); // no_length when absent
 inline constexpr std::size_t no_length = static_cast<std::size_t>(-1);
 [[noreturn]] void malformed(const char *why);
 
@@ -35,7 +35,7 @@ struct Received {
 };
 
 // Reads one response from a connected stream; the request was already sent.
-template <class Stream> Task<Response> read_response(Stream &stream, bool head_request, Deadline deadline, Received *received = nullptr) {
+template <class Stream> Task<Response> read_response(Stream &stream, bool head_request, Deadline deadline, Received *received = nullptr, std::size_t max_body = max_body_size) {
     std::string buffer;
     Response response;
     bool http11 = false;
@@ -62,15 +62,16 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
     const std::string encoding = response.header("transfer-encoding");
     if (!encoding.empty()) {
         if (!iequals(trim(encoding), "chunked")) throw std::runtime_error("itda: unsupported Transfer-Encoding: " + encoding);
-        ChunkedDecoder decoder;
+        ChunkedDecoder decoder(max_body);
         ChunkedDecoder::Status status;
         while ((status = decoder.feed(buffer, response.body)) == ChunkedDecoder::Status::need_more)
             if (!co_await fill(stream, buffer, deadline)) malformed("truncated chunked body");
+        if (status == ChunkedDecoder::Status::error && decoder.error() == 413) throw std::runtime_error("itda: response body is larger than max_response_body");
         if (status == ChunkedDecoder::Status::error) malformed("bad chunked body");
         reusable(buffer.empty());
         co_return response;
     }
-    const std::size_t length = content_length(response);
+    const std::size_t length = content_length(response, max_body);
     if (length != no_length) {
         while (buffer.size() < length)
             if (!co_await fill(stream, buffer, deadline)) malformed("truncated body");
@@ -78,7 +79,7 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
         reusable(buffer.size() == length);
     } else { // no length: the body ends when the server closes
         while (co_await fill(stream, buffer, deadline))
-            if (buffer.size() > max_body_size) throw std::runtime_error("itda: response body is larger than max_body_size");
+            if (buffer.size() > max_body) throw std::runtime_error("itda: response body is larger than max_response_body");
         response.body = std::move(buffer);
     }
     co_return response;

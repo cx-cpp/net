@@ -204,6 +204,7 @@ router.post("/upload", upload);
 
 ```cpp
 router.files("/static", "public");   // GET /static/app.css -> public/app.css
+router.files("/assets", "dist", "public, max-age=31536000");   // 세 번째 인자는 Cache-Control
 ```
 
 - `GET`과 `HEAD`를 처리합니다. 폴더 요청에는 `index.html`을 보냅니다.
@@ -223,10 +224,11 @@ router.files("/static", "public");   // GET /static/app.css -> public/app.css
 | `If-Modified-Since`가 수정 시각 이후 (`If-None-Match`가 없을 때) | 304, 본문 없음 |
 | `Range: bytes=0-99`, `bytes=100-`, `bytes=-100` | 206과 `Content-Range` |
 | 파일 크기를 벗어난 범위 | 416 |
-| 범위 여러 개, 잘못된 형식 | 200, 전체 파일 |
+| 범위 여러 개 (최대 16개) | 206, `multipart/byteranges` |
+| 잘못된 형식, 범위의 합이 파일보다 큼 | 200, 전체 파일 |
 
 - `Range`는 `GET`에만 적용합니다. `If-Range`가 현재 `ETag`나 `Last-Modified`와 다르면 전체를 보냅니다.
-- `Cache-Control`은 보내지 않습니다.
+- `Cache-Control`은 `files`의 세 번째 인자로 지정한 값을 파일과 304 응답에 보냅니다. 지정하지 않으면 보내지 않습니다.
 
 예제: [http_files.cpp](../../examples/http_files.cpp)
 
@@ -400,5 +402,4 @@ int main() {
 - [핸들러 실행 시간 제한](#핸들러-실행-시간-제한)은 `co_await` 없이 계산하거나 블로킹하는 핸들러를 멈추지 못합니다. 인터넷에 직접 노출하지 말고 리버스 프록시 뒤에서 실행하세요.
 - 응답을 보내는 동안에는 요청 본문을 읽을 수 없습니다.
 - 파일 읽기는 이벤트 루프를 블로킹합니다. 평문 HTTP/1.1에서 64KB 이상 파일은 `sendfile`로 보내 읽기 복사는 없지만, 디스크를 기다리는 시간은 루프에서 발생합니다.
-- 파일 서빙은 범위를 하나만 처리하며 `Cache-Control`을 설정하지 않습니다.
 - `http::run`으로 HTTPS를 실행하려면 인증서와 키를 지정하고 TLS 모듈을 포함하세요. 루프를 직접 다루려면 [`serve_tls`](07-tls.md)를 사용합니다.

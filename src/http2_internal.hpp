@@ -93,9 +93,6 @@ private:
 inline std::string client_name(const TcpStream &) { return {}; }
 template <class Stream> std::string client_name(const Stream &stream) { return stream.client_name(); }
 
-inline void shutdown_send(TcpStream &stream) noexcept { ::shutdown(stream.fd(), SHUT_WR); }
-template <class Stream> void shutdown_send(Stream &stream) noexcept { stream.shutdown_send(); }
-
 template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::milliseconds limit) {
     try {
         while (!h2.dead) {
@@ -147,7 +144,7 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     co_await Joined{writer};
     if (!h2->dead) {
         // Reading to the end first: closing with unread data would reset the connection and lose the GOAWAY.
-        shutdown_send(stream);
+        stream.shutdown_send();
         const auto deadline = Clock::now() + std::chrono::seconds(1);
         try { for (std::string rest; co_await fill(stream, rest, deadline); rest.clear()) {} } catch (const std::system_error &) {}
     }

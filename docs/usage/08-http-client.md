@@ -46,6 +46,8 @@ itda::Async<> job() {
 
 `max_redirects`(기본 0)는 [리다이렉트](#리다이렉트)에서 설명합니다.
 
+`max_response_body`(기본 1 MiB)는 받을 응답 본문의 최대 크기입니다.
+
 `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`은 클라이언트가 설정하므로 지정할 수 없습니다.
 
 ## 연결 재사용: `http::Client`
@@ -86,7 +88,7 @@ auto response = co_await itda::http::get("http://example.com/", {.max_redirects 
 ## 응답 처리
 
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.
-- 본문은 최대 1 MiB입니다.
+- 본문은 최대 `max_response_body`(기본 1 MiB)입니다. 넘으면 `std::runtime_error`를 던집니다. 본문은 전부 메모리에 담습니다.
 - `HEAD` 응답과 204, 304 응답은 본문을 읽지 않습니다.
 - 압축을 요청하거나 해제하지 않습니다.
 

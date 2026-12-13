@@ -53,6 +53,8 @@ void TcpStream::close() noexcept {
     ::close(std::exchange(fd_, -1));
 }
 
+void TcpStream::shutdown_send() noexcept { if (fd_ >= 0) ::shutdown(fd_, SHUT_WR); }
+
 void TcpStream::park() noexcept {
     if (loop_ && fd_ >= 0) loop_->forget(fd_);
     loop_ = nullptr;

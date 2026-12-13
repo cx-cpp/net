@@ -78,7 +78,7 @@ Response parse_response_head(std::string_view text) {
     return response;
 }
 
-std::size_t content_length(const Response &response) {
+std::size_t content_length(const Response &response, std::size_t max_body) {
     std::optional<std::size_t> found;
     for (const auto &h : response.headers) {
         if (!iequals(h.name, "content-length")) continue;
@@ -87,7 +87,7 @@ std::size_t content_length(const Response &response) {
         if (h.value.empty() || error != std::errc{} || end != h.value.data() + h.value.size() || (found && *found != n)) malformed("bad Content-Length");
         found = n;
     }
-    if (found && *found > max_body_size) throw std::runtime_error("itda: response body is larger than max_body_size");
+    if (found && *found > max_body) throw std::runtime_error("itda: response body is larger than max_response_body");
     return found.value_or(no_length);
 }
 
@@ -176,7 +176,7 @@ Task<Response> send_one(std::string method, detail::Url target, const std::strin
         detail::Received received;
         try {
             co_await connection->write_all(std::as_bytes(std::span(request)), deadline);
-            Response response = co_await detail::read_response(*connection, method == "HEAD", deadline, &received);
+            Response response = co_await detail::read_response(*connection, method == "HEAD", deadline, &received, options.max_response_body);
             if (pool && received.reusable) {
                 connection->park();
                 pool->put(key, std::move(connection));
