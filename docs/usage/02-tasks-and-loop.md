@@ -66,6 +66,11 @@ int main() {
 HTTP 서버는 `http::run`이 SIGINT와 SIGTERM을 처리하며, [처리 중인 요청을 마친 뒤](12-service.md#종료) 반환합니다. 루프를 직접 사용할 때는 시그널 핸들러에서 `stop()`을 호출합니다.
 
 ```cpp
+#include <ieum/itda.hpp>
+#include <csignal>
+
+namespace itda = ieum::itda;
+
 itda::EventLoop *g_loop = nullptr;
 
 int main() {

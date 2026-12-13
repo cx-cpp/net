@@ -56,6 +56,8 @@ bool match(const std::vector<std::string> &pattern, const std::vector<std::strin
 } // namespace
 
 Router &Router::add(std::string method, std::string pattern, Handler handler) {
+    if (!detail::is_token(method) || std::ranges::any_of(method, [](char c) { return c >= 'a' && c <= 'z'; }))
+        throw std::invalid_argument("itda: a method is an upper-case word such as \"OPTIONS\": " + method);
     if (pattern.empty() || pattern.front() != '/') throw std::invalid_argument("route pattern must start with '/'");
     std::vector<std::string> segments;
     for (const auto part : split_path(pattern)) segments.emplace_back(part);
@@ -64,10 +66,9 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
         if (segments[i].starts_with('*')) throw std::invalid_argument("\"*\" must be the last segment: " + pattern);
     const Router *nested = handler.target<Router>();
     special_ = special_ || handler.target<detail::StreamingHandler>() || handler.target<detail::WebSocketHandler>() || (nested && nested->special_);
-    const bool wild = segments.back().starts_with('*');
     routes_.push_back({std::move(method), std::move(pattern), std::move(segments), dynamic, std::move(handler)});
-    // Routes with "*" stay at the end, so that they are tried after all others whatever the order of registration.
-    if (!wild) std::ranges::stable_partition(routes_, [](const Route &route) { return !route.segments.back().starts_with('*'); });
+    // Routes with "*" are tried after all others, and a HEAD route before the GET route that would answer HEAD too.
+    std::ranges::stable_sort(routes_, {}, [](const Route &route) { return std::pair(route.segments.back().starts_with('*'), route.method != "HEAD"); });
     return *this;
 }
 
@@ -116,7 +117,7 @@ const Router::Route *Router::find(const Request &request, std::vector<Header> &p
             if (!match(route.segments, parts, params)) continue;
         } else if (route.pattern != path) continue;
         if (route.method == request.method || (route.method == "GET" && request.method == "HEAD")) return &route;
-        if (allowed && allowed->find(route.method) == std::string::npos) *allowed += (allowed->empty() ? "" : ", ") + route.method;
+        if (allowed && (", " + *allowed + ",").find(", " + route.method + ",") == std::string::npos) *allowed += (allowed->empty() ? "" : ", ") + route.method;
     }
     return nullptr;
 }

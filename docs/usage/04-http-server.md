@@ -76,6 +76,7 @@ itda::Async<Response> slow(Request) {
 | 함수 | 설명 |
 |---|---|
 | `get`, `post`, `put`, `patch`, `del` | 메서드별로 경로를 등록합니다. 이어서 호출할 수 있습니다. |
+| `route(메서드, 경로, 핸들러)` | `OPTIONS`처럼 위에 없는 메서드를 등록합니다. 메서드는 대문자로 적습니다. `HEAD`는 따로 등록하지 않으면 `GET` 경로가 처리합니다. CORS를 켠 경우 사전 요청(preflight)은 `cors`가 먼저 답합니다. |
 | `websocket(경로, 함수)` | [WebSocket](10-websocket.md) 핸들러를 등록합니다. |
 | `files(접두사, 폴더)` | 폴더의 파일을 제공합니다. |
 | `use(함수)` | 모든 요청 앞에서 실행할 [미들웨어](12-service.md#미들웨어)를 등록합니다. |
@@ -422,6 +423,12 @@ if (!number) throw http::Error(400, "not a number");
 같은 루프에서 다른 작업을 함께 실행할 때 사용합니다. 핸들러는 `itda::Async<Response>`를 반환해야 합니다.
 
 ```cpp
+#include <ieum/itda/http.hpp>
+
+namespace itda = ieum::itda;
+namespace http = ieum::itda::http;
+using http::Request, http::Response;
+
 itda::Async<Response> handle(Request) { co_return Response::text("hello\n"); }
 
 int main() {

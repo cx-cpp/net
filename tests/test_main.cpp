@@ -123,6 +123,28 @@ Task<> blast(EventLoop &loop, TcpListener &listener, std::size_t size) {
 }
 
 // A peer that shut down its write side and does not read yet must not make the loop spin.
+// write_all takes text as it is, without the terminating zero of a literal.
+void test_write_text() {
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    std::string got;
+    loop.spawn([](TcpListener &l, std::string &out, EventLoop &lp) -> Task<> {
+        TcpStream stream = co_await l.accept();
+        std::array<char, 64> chunk;
+        while (auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)))) out.append(chunk.data(), n);
+        lp.stop();
+    }(listener, got, loop));
+    loop.spawn([](EventLoop &lp, std::uint16_t port) -> Task<> {
+        TcpStream stream = co_await connect(lp, "127.0.0.1", port);
+        co_await stream.write_all("literal ");
+        const std::string kept = "kept ";
+        co_await stream.write_all(kept);
+        co_await stream.write_all(std::string("temporary") + " text", Clock::now() + std::chrono::seconds(1));
+    }(loop, listener.port()));
+    loop.run();
+    CHECK(got == "literal kept temporary text");
+}
+
 void test_no_spin_after_peer_shutdown() {
     constexpr std::size_t size = 16 * 1024 * 1024;
     EventLoop loop;
@@ -349,6 +371,7 @@ int main() {
     test_task();
     test_echo();
     test_eof_after_data();
+    test_write_text();
     test_no_spin_after_peer_shutdown();
     test_stop_with_pending_task();
     test_bad_address();

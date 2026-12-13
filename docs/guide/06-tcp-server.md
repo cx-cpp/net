@@ -21,7 +21,7 @@ itda::Async<> session(itda::TcpStream stream) {
         for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
             const std::string line = pending.substr(0, end + 1);
             pending.erase(0, end + 1);
-            co_await stream.write_all(std::as_bytes(std::span(line)));
+            co_await stream.write_all(line);
         }
         if (pending.size() > 4096) co_return;   // 너무 긴 줄은 끊습니다
     }

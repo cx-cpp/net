@@ -110,6 +110,8 @@ Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) 
     }
 }
 
+Task<> TcpStream::write_all(std::string text, Deadline deadline) { co_await write_all(std::as_bytes(std::span(text)), deadline); }
+
 void TcpStream::send_now(std::span<const std::byte> data) noexcept { if (fd_ >= 0) (void)::send(fd_, data.data(), data.size(), MSG_NOSIGNAL | MSG_DONTWAIT); }
 
 void TcpStream::close() noexcept {

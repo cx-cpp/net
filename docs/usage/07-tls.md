@@ -190,7 +190,7 @@ itda::Async<> session(itda::TcpStream tcp, itda::TlsContext &context) {
 |---|---|
 | `handshake(마감)` | 먼저 호출해야 합니다. |
 | `read_some(버퍼, 마감)` | 0은 상대가 닫음 |
-| `write_all(데이터, 마감)` | 전부 전송 |
+| `write_all(데이터, 마감)` | 전부 전송. 바이트 span이나 문자열 |
 | `close()` | 정상 상태면 `close_notify`를 보내고 소켓을 닫음 |
 
 `TlsStream`은 이동하거나 복사할 수 없습니다. 정상 상태에서 소멸하면 `close_notify`를 보냅니다.
