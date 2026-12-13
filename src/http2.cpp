@@ -101,10 +101,15 @@ void H2::stop() noexcept {
     for (auto &[id, stream] : streams_) {
         stream->reset = true;
         wake(*stream);
+        cancel_handler(stream);
     }
     streams_.clear();
     outgoing.notify(loop);
     progress.notify(loop);
+}
+
+void H2::cancel_handler(const std::shared_ptr<H2Stream> &stream) {
+    if (stream->running) loop.remote().call([stream] { stream->cancel.cancel(); });
 }
 
 void H2::error(int code) {
@@ -117,6 +122,7 @@ void H2::close_stream(std::uint32_t id, bool by_us) {
     if (const auto it = streams_.find(id); it != streams_.end()) {
         it->second->reset = true; // for the coroutine that may be sending or reading
         wake(*it->second);
+        cancel_handler(it->second);
         streams_.erase(it);
         if (streams_.empty()) idle_since_ = Clock::now();
         progress.notify(loop);
@@ -396,14 +402,17 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
         stream->request.client_name = client_name;
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
         // Only this request fails on a timeout; the connection goes on.
-        RunHandler run(handler_, std::move(stream->request), streaming ? std::chrono::milliseconds(0) : timeouts_.handler);
+        RunHandler run(handler_, std::move(stream->request), streaming ? std::chrono::milliseconds(0) : timeouts_.handler, &stream->cancel);
+        stream->running = true;
         auto outcome = co_await run;
         if (!outcome) {
             const auto late = [&](Response r) { return respond(id, stream, std::move(r), head_only); };
             const auto describe = [&] { return line; };
             co_await run.give_up(late, describe);
+            stream->running = false;
             co_return;
         }
+        stream->running = false;
         response = std::move(outcome->response);
     }
     if (streaming) {

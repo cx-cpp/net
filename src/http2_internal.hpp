@@ -24,6 +24,8 @@ struct H2Stream {
     std::uint64_t received = 0;
     Deadline read_deadline = no_deadline;   // of the next() that is waiting
     BodyPace pace{};
+    bool running = false;  // the handler has not returned
+    itda::detail::CancelState cancel{}; // of the handler
     Signal arrived{};                       // data, the end of the body, or a read that finished
 };
 
@@ -58,6 +60,7 @@ private:
     void error(int code);                       // connection error: GOAWAY
     void reset(std::uint32_t id, int code);     // stream error: RST_STREAM
     void close_stream(std::uint32_t id, bool by_us);
+    void cancel_handler(const std::shared_ptr<H2Stream> &stream); // on the loop's next turn, not in the middle of a frame
     bool idle_stream(std::uint32_t id) const noexcept { return id % 2 == 0 || id > last_stream_; }
     void end_request(std::uint32_t id);
     void start(std::uint32_t id, int status);   // runs the handler, or answers with status when it is not 0

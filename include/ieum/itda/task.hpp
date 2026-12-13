@@ -2,6 +2,7 @@
 #include <coroutine>
 #include <exception>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -10,9 +11,30 @@ namespace ieum::itda {
 template <class T = void> class Task;
 template <class T = void> using Async = Task<T>; // the name used in examples: Async<Response>, Async<>
 
+// Thrown by a wait of a task that was cancelled: an HTTP handler whose time limit passed, or whose HTTP/2 request was reset.
+class Cancelled : public std::runtime_error {
+public:
+    Cancelled() : std::runtime_error("itda: cancelled") {}
+};
+
 namespace detail {
 
+// Shared by a task and everything it co_awaits; a spawned task starts without one.
+struct CancelState {
+    bool cancelled = false;
+    void (*interrupt)(void *) = nullptr; // ends the wait that is pending, if one is
+    void *waiting = nullptr;
+
+    void arm(void (*end)(void *), void *wait) noexcept { interrupt = end, waiting = wait; }
+    void disarm() noexcept { interrupt = nullptr; }
+    void cancel() {
+        cancelled = true;
+        if (auto end = std::exchange(interrupt, nullptr)) end(waiting);
+    }
+};
+
 struct PromiseBase {
+    CancelState *cancel = nullptr;
     std::coroutine_handle<> continuation = std::noop_coroutine();
     std::exception_ptr error;
 
@@ -41,6 +63,11 @@ template <> struct Promise<void> : PromiseBase {
     void result() { rethrow(); }
 };
 
+template <class P> CancelState *cancel_of(std::coroutine_handle<P> h) noexcept {
+    if constexpr (std::is_base_of_v<PromiseBase, P>) return h.promise().cancel;
+    else return nullptr;
+}
+
 } // namespace detail
 
 // Lazy coroutine: starts when awaited and resumes the awaiter when done.
@@ -60,12 +87,14 @@ public:
     // For a started task that has not finished: who is resumed when it does (std::noop_coroutine() for nobody).
     void resume_on_finish(std::coroutine_handle<> waiter) noexcept { handle_.promise().continuation = waiter; }
     // Resume the child here so synchronous completion never grows the stack, even at -O0 (single-threaded only).
-    bool await_suspend(std::coroutine_handle<> caller) noexcept {
+    template <class P> bool await_suspend(std::coroutine_handle<P> caller) noexcept {
+        if constexpr (std::is_base_of_v<detail::PromiseBase, P>) handle_.promise().cancel = caller.promise().cancel;
         handle_.resume();
         if (handle_.done()) return false;
         handle_.promise().continuation = caller;
         return true;
     }
+    void cancel_with(detail::CancelState *state) noexcept { if (handle_) handle_.promise().cancel = state; } // before it starts
     T await_resume() {
         if constexpr (!std::is_void_v<T>) if (!handle_) return std::move(*ready_);
         return handle_.promise().result();

@@ -17,8 +17,12 @@ struct Outcome {
 // Awaiting it runs the handler within limit (none when zero): an Outcome, or nothing when the time ran out. An awaiter, not a coroutine, so a request costs no extra frame.
 class RunHandler {
 public:
-    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit) : limit_(limit) {
-        try { work_.emplace(handler(std::move(request))); } catch (...) { error_ = std::current_exception(); }
+    // cancel: where the handler is told to stop; its own when the caller does not need to reach it.
+    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit, itda::detail::CancelState *cancel = nullptr) : limit_(limit), cancel_(cancel ? cancel : &own_) {
+        try {
+            work_.emplace(handler(std::move(request)));
+            work_->cancel_with(cancel_);
+        } catch (...) { error_ = std::current_exception(); }
     }
     RunHandler(const RunHandler &) = delete;
     RunHandler &operator=(const RunHandler &) = delete;
@@ -53,11 +57,14 @@ public:
         Response timed_out = Response::json(Json{{"error", "handler timed out"}}, 503); // a temporary in the co_await crashes GCC 13
         co_await late(std::move(timed_out));
         std::fprintf(stderr, "itda: handler timed out: %s\n", describe().c_str());
+        cancel_->cancel(); // what the handler waits on throws itda::Cancelled
         co_await Joined{*work_}; // the connection keeps counting toward max_connections until then
     }
 
 private:
     std::chrono::milliseconds limit_;
+    itda::detail::CancelState own_{}; // before work_: the handler's frames are destroyed first
+    itda::detail::CancelState *cancel_;
     std::optional<Task<Response>> work_;
     std::exception_ptr error_;
     std::optional<EventLoop::Sleepers::iterator> timer_;

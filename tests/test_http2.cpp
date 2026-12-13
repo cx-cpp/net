@@ -382,6 +382,36 @@ void test_streamed_body_rate() {
     CHECK(seen->completed == 1 && seen->failed == 1);
 }
 
+Task<Response> wait_long(Request, State<Uploads> seen) {
+    try { co_await ieum::itda::sleep_for(std::chrono::seconds(30)); }
+    catch (const ieum::itda::Cancelled &) { ++seen->failed; throw; }
+    co_return Response::text("done");
+}
+
+// A reset stream, and a closed connection, cancel the handler that is still waiting.
+void test_cancelled_streams() {
+    State<Uploads> seen;
+    http::Router router;
+    router.get("/wait", wait_long, seen);
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        {
+            Client c(port);
+            c.send(get(1, "/wait") + get(3, "/wait"));
+            std::this_thread::sleep_for(50ms);
+            c.send(frame(rst, 0, 1, u32(8)));
+            std::this_thread::sleep_for(50ms);
+        }
+        std::this_thread::sleep_for(100ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    CHECK(seen->failed == 2);
+}
+
 template <class F> void with_server(http::Timeouts timeouts, F body) {
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -542,6 +572,7 @@ int main() {
     test_streamed_responses();
     test_streamed_bodies();
     test_streamed_body_rate();
+    test_cancelled_streams();
     test_turned_off();
     std::puts("all http2 tests passed");
 }

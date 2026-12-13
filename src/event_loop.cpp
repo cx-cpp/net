@@ -81,7 +81,7 @@ void EventLoop::spawn(Task<> task) {
     handle.resume();
 }
 
-void EventLoop::ExternalAwaiter::await_suspend(std::coroutine_handle<> h) {
+void EventLoop::ExternalAwaiter::suspend(std::coroutine_handle<> h) {
     EventLoop &owner = loop; // start() may finish on another thread before it returns
     ++owner.pending_;
     try {
@@ -132,6 +132,10 @@ bool EventLoop::consume(int fd, Event event) noexcept {
     if (it == watches_.end()) return false;
     Watch &w = it->second;
     return event == Event::read ? w.read_closed || std::exchange(w.read_ready, false) : w.write_closed || std::exchange(w.write_ready, false);
+}
+
+void EventLoop::unwatch(int fd, Event event) noexcept {
+    if (auto it = watches_.find(fd); it != watches_.end()) release(event == Event::read ? it->second.reader : it->second.writer);
 }
 
 void EventLoop::forget(int fd) noexcept {

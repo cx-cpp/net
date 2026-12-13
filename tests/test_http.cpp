@@ -285,8 +285,18 @@ struct CapturedStderr {
 };
 
 // Takes the request by reference, so it must stay valid after the time limit.
+int g_cancelled = 0;
+
 Task<http::Response> slow_handle(const http::Request &r, int &finished) {
-    if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
+    try {
+        // A wait for another thread cannot be interrupted, so this one keeps its connection slot until the thread is done.
+        if (r.path_view() == "/slow-stubborn")
+            co_await ieum::itda::suspend_until([](std::function<void()> done) { std::thread([done] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); done(); }).detach(); });
+        else if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
+    } catch (const ieum::itda::Cancelled &) {
+        ++g_cancelled;
+        throw;
+    }
     if (r.path_view() == "/quick") co_await sleep_for(std::chrono::milliseconds(10));
     CHECK(r.header("host") == "x");
     if (r.path_view() == "/slow-throw") throw std::runtime_error("too late to matter");
@@ -326,7 +336,7 @@ void test_handler_time_limit() {
             CHECK(!"the slot was never freed");
         };
         const auto start = Clock::now();
-        const auto late = send_and_drain(open_to(port), request_for("/slow?q=1"));
+        const auto late = send_and_drain(open_to(port), request_for("/slow-stubborn?q=1"));
         CHECK(late.starts_with("HTTP/1.1 503") && late.find("Connection: close") != std::string::npos);
         CHECK(late.ends_with("\r\n\r\n{\"error\":\"handler timed out\"}") && Clock::now() - start < 350ms);
         const auto busy = send_and_drain(open_to(port), "");
@@ -355,10 +365,57 @@ void test_handler_time_limit() {
     loop.run();
     client.join();
     const auto log = captured.take();
-    CHECK(log.find("itda: handler timed out: GET /slow\n") != std::string::npos);
+    CHECK(log.find("itda: handler timed out: GET /slow-stubborn\n") != std::string::npos);
     CHECK(log.find("itda: handler timed out: POST /slow-chunked\n") != std::string::npos);
     CHECK(count(log, "handler timed out") == 4);
-    CHECK(finished >= 8); // every late handler but the throwing one ran to its end
+    CHECK(finished >= 5 && g_cancelled == 4); // the quick ones finished, every late one was cancelled
+}
+
+// A handler over its limit is cancelled: what it waits on throws, through the tasks it awaits, while a task it spawned goes on.
+struct Seen { int cancelled = 0, after = 0, spawned = 0; };
+
+Task<> detached_work(ieum::itda::State<Seen> seen) {
+    co_await sleep_for(std::chrono::milliseconds(150));
+    ++seen->spawned;
+}
+
+Task<> nested_wait(int fd) { co_await EventLoop::current().readable(fd); }
+
+Task<http::Response> cancel_me(http::Request request, ieum::itda::State<Seen> seen, int fd) {
+    EventLoop::current().spawn(detached_work(seen));
+    const std::string kind = request.query("kind", "");
+    try {
+        if (kind == "sleep") co_await sleep_for(std::chrono::seconds(30));
+        if (kind == "read") co_await nested_wait(fd);
+        if (kind == "fetch") co_await http::get(request.query("url", ""));
+        if (kind == "spin") while (true) co_await sleep_for(std::chrono::milliseconds(1));
+    } catch (const ieum::itda::Cancelled &) { ++seen->cancelled; }
+    try { co_await sleep_for(std::chrono::milliseconds(1)); } catch (const ieum::itda::Cancelled &) { ++seen->after; } // every later wait throws too
+    co_return http::Response::text("late");
+}
+
+void test_cancellation() {
+    using namespace std::chrono_literals;
+    ieum::itda::State<Seen> seen;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0), silent(loop, "127.0.0.1", 0);
+    int quiet[2];
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, quiet) == 0);
+    http::Router router;
+    router.get("/", cancel_me, seen, quiet[0]);
+    loop.spawn(http::serve(loop, listener, router, {.handler = 50ms}));
+    CapturedStderr captured;
+    std::thread client([&, port = listener.port(), other = silent.port()] {
+        for (const std::string &kind : {std::string("sleep"), std::string("read"), "fetch&url=http://127.0.0.1:" + std::to_string(other) + "/", std::string("spin")})
+            CHECK(send_and_drain(open_to(port), request_for("/?kind=" + kind)).starts_with("HTTP/1.1 503"));
+        std::this_thread::sleep_for(300ms);
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    ::close(quiet[0]);
+    ::close(quiet[1]);
+    CHECK(seen->cancelled == 4 && seen->after == 4 && seen->spawned == 4);
 }
 
 // Zero means no limit, and a handler that blocks without suspending is not covered.
@@ -1351,6 +1408,7 @@ int main() {
     test_streaming_body_misuse();
     test_timeouts();
     test_handler_time_limit();
+    test_cancellation();
     test_handler_without_time_limit();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();

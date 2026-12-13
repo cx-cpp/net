@@ -10,6 +10,7 @@
 | `Async<T = void>` | `Task<T>`의 별칭 |
 | `co_await task` | 실행하고 결과를 반환합니다. 예외를 다시 던집니다. |
 | `Task<T>::ready(value)` | 이미 끝난 작업. 코루틴 프레임을 할당하지 않습니다. |
+| `Cancelled` | 취소된 핸들러의 대기가 던지는 예외. [작업 취소](04-http-server.md#작업-취소) |
 
 ## `<ieum/itda/state.hpp>`
 
