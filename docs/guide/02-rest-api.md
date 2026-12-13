@@ -1,6 +1,6 @@
 # 2. REST API
 
-할 일 목록을 다루는 API를 만듭니다. 프로젝트 설정은 [1번](01-first-server.md)과 같습니다.
+할 일 목록을 다루는 API를 만듭니다.
 
 | 요청 | 하는 일 |
 |---|---|
@@ -10,9 +10,42 @@
 | `PUT /todos/:id` | 수정 |
 | `DELETE /todos/:id` | 삭제 |
 
+## 준비
+
+```sh
+sudo apt-get install -y g++ cmake git   # Ubuntu 기준, 한 번만
+mkdir todo && cd todo
+```
+
+이 폴더에 `CMakeLists.txt`를 만드세요.
+
+```cmake
+cmake_minimum_required(VERSION 3.22)
+project(myserver LANGUAGES CXX)
+
+include(FetchContent)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.3.0)
+FetchContent_MakeAvailable(ieum)
+
+add_executable(myserver main.cpp)
+target_link_libraries(myserver PRIVATE ieum::itda)
+```
+
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+
 ## 코드
 
-`main.cpp`:
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
 #include <ieum/itda/http.hpp>
@@ -94,6 +127,15 @@ int main() {
           .del("/todos/:id", delete_todo, app);
     http::run({.port = 8080}, router);
 }
+```
+
+## 빌드와 실행
+
+`main.cpp`를 저장한 뒤 다시 빌드합니다. 코드를 고칠 때마다 이 명령만 실행하면 됩니다.
+
+```sh
+cmake --build build -j
+./build/myserver
 ```
 
 ## 확인

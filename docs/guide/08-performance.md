@@ -1,6 +1,6 @@
 # 8. 빠르게 만들기
 
-동작하는 서버를 더 빠르게 만드는 방법입니다. 프로젝트 설정은 [1번](01-first-server.md)과 같습니다. 아래 코드는 네 가지를 한 서버에 넣은 것이며, 필요한 것만 골라 쓰면 됩니다.
+동작하는 서버를 더 빠르게 만드는 방법입니다. 아래 코드는 네 가지를 한 서버에 넣은 것이며, 필요한 것만 골라 쓰면 됩니다.
 
 | 상황 | 방법 |
 |---|---|
@@ -9,15 +9,14 @@
 | 핸들러가 파일이나 데이터베이스를 오래 기다림 | [블로킹 작업 넘기기](#블로킹-작업-넘기기) |
 | 작은 요청이 아주 많음 | [io_uring](#io_uring) |
 
-## 코드
-
-zlib 개발 패키지가 필요합니다.
+## 준비
 
 ```sh
-sudo apt-get install -y zlib1g-dev
+sudo apt-get install -y g++ cmake git zlib1g-dev   # Ubuntu 기준, 한 번만
+mkdir perf && cd perf
 ```
 
-`CMakeLists.txt`:
+이 폴더에 `CMakeLists.txt`를 만드세요.
 
 ```cmake
 cmake_minimum_required(VERSION 3.22)
@@ -32,7 +31,23 @@ add_executable(myserver main.cpp)
 target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_zlib ieum::dure)
 ```
 
-`main.cpp`:
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+
+`-DCMAKE_BUILD_TYPE=Release`를 빼면 최적화 없이 빌드됩니다.
+
+## 코드
+
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
 #include <ieum/itda/http.hpp>
@@ -71,6 +86,15 @@ int main() {
     router.get("/report", report, ieum::dure::Pool(4));
     http::run({.port = 8080, .threads = 4}, router);
 }
+```
+
+## 빌드와 실행
+
+`main.cpp`를 저장한 뒤 다시 빌드합니다. 코드를 고칠 때마다 이 명령만 실행하면 됩니다.
+
+```sh
+cmake --build build -j
+./build/myserver
 ```
 
 ## 응답 압축

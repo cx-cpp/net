@@ -2,15 +2,14 @@
 
 브라우저에서 로그인해 파일을 올리고, 목록을 보고, 내려받고, 지우는 서버를 빈 폴더에서 시작해 만듭니다. 파일은 사용자마다 따로 저장하고, 계정은 서버를 다시 시작해도 남습니다.
 
-OpenSSL 3 개발 패키지가 필요합니다(`sudo apt-get install -y libssl-dev`).
-
 ## 1. 프로젝트 만들기
 
 ```sh
+sudo apt-get install -y g++ cmake git libssl-dev   # Ubuntu 기준, 한 번만
 mkdir myfiles && cd myfiles
 ```
 
-`CMakeLists.txt`:
+이 폴더에 `CMakeLists.txt`를 만드세요.
 
 ```cmake
 cmake_minimum_required(VERSION 3.22)
@@ -25,9 +24,21 @@ add_executable(myfiles main.cpp)
 target_link_libraries(myfiles PRIVATE ieum::itda ieum::itda_tls)
 ```
 
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+
 ## 2. 서버 코드
 
-`main.cpp`:
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
 #include <ieum/itda/http.hpp>
@@ -246,10 +257,10 @@ int main() {
 }
 ```
 
-## 3. 실행
+## 3. 빌드와 실행
 
 ```sh
-cmake -S . -B build && cmake --build build -j
+cmake --build build -j
 INVITE=friend-code ./build/myfiles
 ```
 

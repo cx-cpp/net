@@ -1,10 +1,43 @@
 # 6. TCP와 UDP 서버
 
-HTTP가 아닌 자체 프로토콜이 필요할 때 TCP를 직접 다룹니다. 여기서는 한 줄을 받으면 그대로 돌려주는 서버를 만듭니다. 프로젝트 설정은 [1번](01-first-server.md)과 같습니다.
+HTTP가 아닌 자체 프로토콜이 필요할 때 TCP를 직접 다룹니다. 여기서는 한 줄을 받으면 그대로 돌려주는 서버를 만듭니다.
+
+## 준비
+
+```sh
+sudo apt-get install -y g++ cmake git   # Ubuntu 기준, 한 번만
+mkdir echo && cd echo
+```
+
+이 폴더에 `CMakeLists.txt`를 만드세요.
+
+```cmake
+cmake_minimum_required(VERSION 3.22)
+project(myserver LANGUAGES CXX)
+
+include(FetchContent)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.3.0)
+FetchContent_MakeAvailable(ieum)
+
+add_executable(myserver main.cpp)
+target_link_libraries(myserver PRIVATE ieum::itda)
+```
+
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## TCP 코드
 
-`main.cpp`:
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
 #include <ieum/itda/tcp.hpp>
@@ -39,6 +72,15 @@ int main() {
 }
 ```
 
+## 빌드와 실행
+
+`main.cpp`를 저장한 뒤 다시 빌드합니다. 코드를 고칠 때마다 이 명령만 실행하면 됩니다.
+
+```sh
+cmake --build build -j
+./build/myserver
+```
+
 ## 확인
 
 ```console
@@ -54,7 +96,7 @@ hello
 
 ## UDP
 
-UDP는 연결 없이 데이터그램(한 덩어리의 메시지)을 주고받습니다. 도착이 보장되지 않는 대신 가볍습니다. 받은 것을 그대로 돌려주는 서버입니다.
+UDP는 연결 없이 데이터그램(한 덩어리의 메시지)을 주고받습니다. 도착이 보장되지 않는 대신 가볍습니다. 받은 것을 그대로 돌려주는 서버입니다. `main.cpp`를 아래 코드로 바꾸고 `cmake --build build -j`로 다시 빌드한 뒤 `./build/myserver`를 실행하세요.
 
 ```cpp
 #include <ieum/itda/udp.hpp>
