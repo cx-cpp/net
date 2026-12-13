@@ -1,4 +1,6 @@
 #include "ieum/itda/http.hpp"
+#include <sys/un.h>
+#include <fstream>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <array>
@@ -1463,6 +1465,71 @@ void test_streaming_body_misuse() {
     CHECK(seen->pieces == 2 && seen->refused == 3 && seen->failed == 1);
 }
 
+Task<> use_unix_socket(EventLoop &loop, std::string path) {
+    const http::ClientOptions options{.unix_socket = path};
+    CHECK((co_await http::get("http://localhost/hello", options)).body == "hello");
+    CHECK((co_await http::post("http://localhost/echo", std::string(1 << 19, 'u'), options)).body.size() == 1 << 19);
+    const http::Client client(options);
+    for (int i = 0; i < 3; ++i) CHECK((co_await client.get("http://localhost/hello")).body == "hello");
+    TcpStream raw = co_await connect("unix:" + path, 0);
+    loop.stop();
+}
+
+Task<> ask_many(EventLoop &loop, std::string path) {
+    co_await sleep_for(std::chrono::milliseconds(50)); // until the signal handlers are in place
+    for (int i = 0; i < 20; ++i) CHECK((co_await http::get("http://localhost/hello", http::ClientOptions{.unix_socket = path})).body == "hello");
+    loop.stop();
+}
+
+// A server and clients on a Unix domain socket, what happens to its file, and http::run with several threads on one.
+void test_unix_socket() {
+    const std::string path = "/tmp/itda-test-" + std::to_string(::getpid()) + ".sock";
+    ::unlink(path.c_str());
+    http::Router router;
+    router.get("/hello", [] { return http::Response::text("hello"); }).post("/echo", [](http::Request r) { return http::Response::text(r.body); });
+    {
+        EventLoop loop;
+        TcpListener listener(loop, "unix:" + path, 0);
+        CHECK(listener.port() == 0 && ::access(path.c_str(), F_OK) == 0);
+        bool refused = false;
+        try { TcpListener again(loop, "unix:" + path, 0); } catch (const std::system_error &e) { refused = e.code() == std::errc::address_in_use; }
+        CHECK(refused && ::access(path.c_str(), F_OK) == 0); // a socket in use is left alone
+        loop.spawn(http::serve(loop, listener, router));
+        loop.spawn(use_unix_socket(loop, path));
+        loop.run();
+    }
+    CHECK(::access(path.c_str(), F_OK) != 0);
+
+    const int left = ::socket(AF_UNIX, SOCK_STREAM, 0); // bound and closed: the file stays, as after a crash
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    path.copy(address.sun_path, path.size());
+    CHECK(::bind(left, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0);
+    ::close(left);
+    { EventLoop loop; TcpListener replaced(loop, "unix:" + path, 0); }
+    CHECK(::access(path.c_str(), F_OK) != 0);
+
+    std::ofstream(path) << "not a socket";
+    bool kept = false;
+    { EventLoop loop; try { TcpListener over(loop, "unix:" + path, 0); } catch (const std::system_error &) { kept = true; } }
+    CHECK(kept && ::unlink(path.c_str()) == 0);
+
+    std::thread server([&] { http::run({.host = "unix:" + path, .threads = 4}, router); });
+    for (int i = 0; ::access(path.c_str(), F_OK) != 0 && i < 500; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+        EventLoop loop;
+        loop.spawn(ask_many(loop, path));
+        loop.run();
+    }
+    ::kill(::getpid(), SIGTERM);
+    server.join();
+    CHECK(::access(path.c_str(), F_OK) != 0);
+
+    bool too_long = false;
+    { EventLoop loop; try { TcpListener l(loop, "unix:/tmp/" + std::string(120, 'x'), 0); } catch (const std::invalid_argument &) { too_long = true; } }
+    CHECK(too_long);
+}
+
 int main() {
     test_parser();
     test_response_helpers();
@@ -1494,6 +1561,7 @@ int main() {
     test_handler_without_time_limit();
     test_destroy_loop_with_waiting_sessions();
     test_connection_limit();
+    test_unix_socket();
     test_accept_recovers_from_fd_exhaustion();
     std::puts("all http tests passed");
 }

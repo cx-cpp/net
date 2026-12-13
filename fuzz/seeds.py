@@ -78,3 +78,6 @@ more = h2(4, 0, 0) + h2(8, 0, 0, b"\0\1\0\0") + h2(1, 4, 1, b"\x88") + h2(0, 0, 
 frames = b"\x81\x02hi\x89\x01p\x01\x01a\x80\x01b\x82\x00\x88\x02\x03\xe8"
 write("fetch", *(bytes([how]) + b"POST\x01a\x01v\x01body\x01" + reply for how in (128, 129, 192) for reply in (ok, more)))
 write("fetch", *(bytes([how]) + b"WS\x01a\x01v\x01\x01" + frames for how in (0, 1, 64)))
+# A WebSocket over HTTP/2: SETTINGS allowing extended CONNECT, the answer to it, then frames in DATA.
+tunnel = h2(4, 0, 0, b"\0\x08\0\0\0\x01") + h2(1, 4, 1, b"\x88") + h2(8, 0, 1, b"\0\0\x10\0") + h2(0, 0, 1, frames) + h2(0, 1, 1)
+write("fetch", *(bytes([how]) + b"WS\x01a\x01v\x01\x01" + tunnel for how in (128, 129, 192)))

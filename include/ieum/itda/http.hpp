@@ -82,6 +82,12 @@ struct Request {
     bool has_query(std::string_view name) const;
     std::string path() const { return std::string(path_view()); } // target without the query string
     Json json() const; // throws BadRequest when the body is not valid JSON
+    // The body as a struct named in ITDA_JSON (see Json::as); throws BadRequest when it does not fit.
+    template <class T> T json() const {
+        const Json value = json();
+        try { return value.template as<T>(); }
+        catch (const std::invalid_argument &e) { throw BadRequest(e.what()); }
+    }
     std::int64_t param_int(std::string_view name) const;                             // throws BadRequest unless it is a whole number
     std::int64_t query_int(std::string_view name, std::int64_t fallback = 0) const;  // fallback when missing, BadRequest when not a number
 
@@ -113,6 +119,7 @@ struct Response {
     static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
     static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
     static Response json(const Json &value, int status = 200) { return make("application/json", value.dump(), status); }
+    template <::ieum::itda::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
     static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
 
 private:
@@ -193,13 +200,16 @@ struct ClientOptions {
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
     std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
     std::string crl_file{};                            // https only: PEM file of revoked certificates, see TlsContext::add_revocation_list
+    bool require_ocsp = false;                         // https only, see TlsContext::require_ocsp_staple
+    std::string unix_socket{};                         // connect to this Unix domain socket; the URL still names the host and path
     // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
     // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
     int max_redirects = 0;
     std::size_t max_response_body = max_body_size; // a larger response body throws std::runtime_error; it is kept in memory whole
     std::vector<std::string> protocols{};           // connect_websocket only: subprotocols offered, the preferred one first
     // HTTP/2. https: used when the server offers it, else HTTP/1.1. http: spoken from the start, so the server has to speak it.
-    // Requests of one Client on one thread then share a connection.
+    // Requests of one Client on one thread then share a connection. connect_websocket uses a connection of its own, and HTTP/1.1
+    // when the server does not take WebSockets over HTTP/2 (RFC 8441).
     bool http2 = false;
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
@@ -240,13 +250,14 @@ struct Options {
     Limits limits{};
     std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
     bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
+    std::string ocsp_response{};              // with HTTPS: TlsContext::staple_ocsp
 };
 
 class Router;
 
 namespace detail {
 void run_impl(const Options &options, Handler handler);
-using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls);
+using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls, const std::string &ocsp_response);
 using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
 void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
 

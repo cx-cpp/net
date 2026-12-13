@@ -500,10 +500,11 @@ void test_destroy_loop_with_open_connections() {
     }
 }
 
-Task<> client_checks(EventLoop &loop, std::uint16_t port, State<Seen> seen) {
+// http2: everything once more over HTTP/2 (extended CONNECT).
+Task<> client_checks(EventLoop &loop, std::uint16_t port, State<Seen> seen, bool http2) {
     const std::string base = "ws://127.0.0.1:" + std::to_string(port);
     {
-        http::ClientOptions options;
+        http::ClientOptions options{.http2 = http2};
         options.protocols = {"unknown", "v2", "chat"};
         WebSocket ws = co_await http::connect_websocket(base + "/echo", options);
         CHECK(ws.protocol() == "chat" && ws.is_open()); // the server's first choice among those offered
@@ -519,21 +520,21 @@ Task<> client_checks(EventLoop &loop, std::uint16_t port, State<Seen> seen) {
         CHECK(!co_await ws.receive() && !ws.post("late") && ws.close_code() == 4001);
     }
     {
-        WebSocket ws = co_await http::connect_websocket(base + "/echo");
+        WebSocket ws = co_await http::connect_websocket(base + "/echo", {.http2 = http2});
         CHECK(ws.protocol().empty() && ws.post("one"));
         CHECK(co_await ws.receive() == "one");
     } // dropping the last copy closes the connection
     co_await sleep_for(100ms);
     CHECK(seen->ended == 2 && seen->last_code == 1000);
     {
-        WebSocket ws = co_await http::connect_websocket(base + "/greet"); // the server closes right after its message
+        WebSocket ws = co_await http::connect_websocket(base + "/greet", {.http2 = http2}); // the server closes right after its message
         co_await sleep_for(50ms);
         const auto greeting = co_await ws.receive();
         CHECK(greeting && greeting->starts_with("hello 127.0.0.1:"));
         CHECK(!co_await ws.receive() && ws.close_code() == 1000);
     }
     {
-        http::ClientOptions small;
+        http::ClientOptions small{.http2 = http2};
         small.max_response_body = 10;
         WebSocket ws = co_await http::connect_websocket(base + "/echo", small);
         CHECK(co_await ws.send(std::string(11, 'x')));
@@ -543,7 +544,7 @@ Task<> client_checks(EventLoop &loop, std::uint16_t port, State<Seen> seen) {
         try { co_await http::connect_websocket(url, options); } catch (const std::exception &e) { co_return e.what(); }
         co_return "";
     };
-    CHECK((co_await refused(base + "/nothing", {})).find("HTTP 404") != std::string::npos);
+    CHECK((co_await refused(base + "/nothing", {.http2 = http2})).find("HTTP 404") != std::string::npos);
     CHECK((co_await refused("http://127.0.0.1/", {})).find("ws://") != std::string::npos);
     http::ClientOptions bad;
     bad.headers = {{"Sec-WebSocket-Key", "x"}};
@@ -551,13 +552,13 @@ Task<> client_checks(EventLoop &loop, std::uint16_t port, State<Seen> seen) {
     bad = {};
     bad.protocols = {"a b"};
     CHECK(!(co_await refused(base + "/echo", bad)).empty());
-    http::ClientOptions origin;
+    http::ClientOptions origin{.http2 = http2};
     origin.headers = {{"Origin", "http://elsewhere.example"}};
     CHECK((co_await refused(base + "/echo", origin)).find("HTTP 403") != std::string::npos);
     loop.stop();
 }
 
-void test_client() {
+void test_client(bool http2) {
     State<Seen> seen;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
@@ -567,8 +568,32 @@ void test_client() {
     router.websocket("/greet", greet);
     CHECK([&] { try { router.subprotocol("a,b"); } catch (const std::invalid_argument &) { return true; } return false; }());
     loop.spawn(http::serve(loop, listener, router));
-    loop.spawn(client_checks(loop, listener.port(), seen));
+    loop.spawn(client_checks(loop, listener.port(), seen, http2));
     loop.run();
+}
+
+// The same with client sockets over HTTP/2, one of them in the middle of sending to a server that does not read.
+Task<> open_and_stay(EventLoop &loop, std::string url, std::vector<WebSocket> &kept) {
+    kept.push_back(co_await http::connect_websocket(url + "/echo", {.http2 = true}));
+    kept.push_back(co_await http::connect_websocket(url + "/echo", {.http2 = true}));
+    for (int i = 0; i < 8; ++i) kept[1].post(std::string(512 * 1024, 'x'));
+    co_await sleep_for(10ms);
+    loop.stop();
+}
+
+void test_destroy_loop_with_http2_client() {
+    State<Seen> seen;
+    std::vector<WebSocket> kept;
+    {
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Router router;
+        router.websocket("/echo", echo, seen);
+        loop.spawn(http::serve(loop, listener, router));
+        loop.spawn(open_and_stay(loop, "ws://127.0.0.1:" + std::to_string(listener.port()), kept));
+        loop.run();
+    }
+    for (auto &ws : kept) CHECK(!ws.post("after the loop"));
 }
 
 int main() {
@@ -583,6 +608,8 @@ int main() {
     test_threads();
     test_keepalive();
     test_destroy_loop_with_open_connections();
-    test_client();
+    test_client(false);
+    test_client(true);
+    test_destroy_loop_with_http2_client();
     std::puts("all websocket tests passed");
 }

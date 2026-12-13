@@ -115,7 +115,36 @@ context.add_revocation_list("client-ca.crl");
 - 서버에서는 클라이언트 인증서를, 클라이언트 설정에서는 서버 인증서를 확인합니다. `http::get`에는 `ClientOptions::crl_file`을 지정합니다.
 - 목록을 하나라도 추가하면, 상대 인증서를 발급한 곳의 CRL이 없거나 만료된 경우에도 거부합니다. 만료 전에 새 CRL로 서버를 다시 시작하세요.
 - 상대 인증서만 확인하고 중간 인증서는 확인하지 않습니다.
-- OCSP는 지원하지 않습니다.
+- 서버가 보낸 OCSP 응답도 확인합니다. 아래 [OCSP](#ocsp-stapling)를 참고하세요.
+
+## OCSP stapling
+
+서버가 자기 인증서의 상태(OCSP 응답)를 핸드셰이크에 함께 보냅니다. 클라이언트는 인증 기관에 따로 묻지 않아도 폐기 여부를 알 수 있습니다.
+
+```cpp
+context.staple_ocsp("server.ocsp");                                          // 생성자의 인증서
+context.add_certificate("example.com", "ex.pem", "ex.key", "ex.ocsp");       // 이름별 인증서
+http::run({.port = 8443, .certificate = "cert.pem", .private_key = "key.pem", .ocsp_response = "server.ocsp"}, router);
+```
+
+응답 파일(DER)은 인증 기관에서 받아 둡니다. itda는 가져오지 않습니다.
+
+```sh
+openssl ocsp -issuer chain.pem -cert cert.pem -url <인증서에 적힌 OCSP 주소> -respout server.ocsp
+```
+
+- 응답에는 유효 기간이 있으므로 `cron` 같은 것으로 갱신하세요. 파일이 바뀌면 다시 읽습니다(1초에 한 번까지 확인). 새 파일이 OCSP 응답이 아니면 이전 것을 계속 보냅니다.
+- 파일은 임시 이름으로 쓴 뒤 `mv`로 바꾸세요.
+
+클라이언트의 동작입니다.
+
+| 서버가 보낸 것 | 기본 | `require_ocsp = true` |
+|---|---|---|
+| 유효한 `good` | 접속 | 접속 |
+| 서명이 맞는 `revoked` | 실패 | 실패 |
+| 응답 없음, 만료, 서명 불일치, `unknown` | 접속 | 실패 |
+
+`http::get`에는 `ClientOptions::require_ocsp`를, `TlsContext`를 직접 쓸 때는 `require_ocsp_staple()`을 지정합니다. 기본 설정은 공격자가 응답을 빼는 것을 막지 못합니다.
 
 ## kTLS
 
@@ -129,7 +158,7 @@ http::run({.port = 8443, .certificate = "cert.pem", .private_key = "key.pem", .k
 - 커널의 `tls` 모듈이 필요합니다(`sudo modprobe tls`). OpenSSL이 kTLS 없이 빌드됐으면 `enable_ktls`가 `false`를 돌려주고 평소처럼 동작합니다.
 - 커널이나 암호 방식이 지원하지 않는 연결은 평소처럼 암호화합니다. 걸렸는지는 `/proc/net/tls_stat`의 `TlsTxSw`로 확인합니다.
 - `sendfile`은 HTTP/1.1 연결에만 사용합니다. HTTP/2 연결도 커널이 암호화하지만 파일은 읽어서 보냅니다.
-- 성능 이득은 아직 측정하지 않았습니다.
+- **켜기 전에 직접 재 보세요.** 커널 6.8, OpenSSL 3.0.13에서 잰 결과는 켰을 때 처리량이 9~22% 낮았습니다. [측정 기록](../benchmarks/ktls.md)
 
 ## `http::serve_tls`
 
@@ -196,6 +225,6 @@ HTTP 요청은 [`http::get`](08-http-client.md#https)을 사용합니다.
 - 포트 하나에서 평문과 TLS를 함께 받을 수 없습니다.
 - `max_connections`를 초과한 연결에는 503 없이 연결을 닫습니다.
 - `http::run`에 인증서와 키를 지정하면 HTTPS를 실행합니다. [HTTP/2](11-http2.md#https) 문서를 확인하세요.
-- OCSP를 지원하지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
+- 클라이언트 인증서는 OCSP로 확인하지 않습니다(CRL을 사용하세요). OCSP 서버에 직접 묻지 않습니다. ALPN은 [HTTP/2](11-http2.md) 협상에만 사용합니다.
 - 인증서 재적재, 핸드셰이크 속도 제한, 암호 목록 설정을 지원하지 않습니다.
 - 핸드셰이크는 비용이 큽니다. 클라이언트는 keep-alive를 사용하는 것이 좋습니다.

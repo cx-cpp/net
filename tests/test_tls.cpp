@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <netinet/in.h>
+#include <openssl/ocsp.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
@@ -358,6 +359,9 @@ Task<> mtls_checks(EventLoop &loop, std::uint16_t port, std::filesystem::path di
     http::WebSocket ws = co_await http::connect_websocket("wss" + url.substr(5) + "ws", known);
     CHECK(co_await ws.receive() == "[alice]");
     CHECK(!co_await ws.receive() && ws.close_code() == 1000);
+    http::WebSocket tunnel = co_await http::connect_websocket("wss" + url.substr(5) + "ws", over_h2); // RFC 8441
+    CHECK(co_await tunnel.receive() == "[alice]");
+    CHECK(!co_await tunnel.receive() && tunnel.close_code() == 1000);
     loop.stop();
 }
 
@@ -436,6 +440,120 @@ void test_optional_certificate_and_revocation(const std::filesystem::path &dir) 
         loop.spawn(optional_checks(loop, listener.port(), dir, revoked, server_revoked));
         loop.run();
     }
+}
+
+// An OCSP response about dir/cert.pem, signed with the key of dir/signer (the certificate is its own issuer), good for `valid` seconds.
+std::string make_ocsp(const std::filesystem::path &dir, const std::string &name, int status, long valid, const std::string &signer = "") {
+    const auto read_cert = [&](const std::string &prefix) {
+        FILE *f = std::fopen((dir / (prefix + "cert.pem")).c_str(), "r");
+        CHECK(f);
+        X509 *cert = PEM_read_X509(f, nullptr, nullptr, nullptr);
+        std::fclose(f);
+        return cert;
+    };
+    X509 *subject = read_cert(""), *signing = read_cert(signer);
+    FILE *k = std::fopen((dir / (signer + "key.pem")).c_str(), "r");
+    CHECK(k);
+    EVP_PKEY *key = PEM_read_PrivateKey(k, nullptr, nullptr, nullptr);
+    std::fclose(k);
+    OCSP_BASICRESP *basic = OCSP_BASICRESP_new();
+    OCSP_CERTID *id = OCSP_cert_to_id(EVP_sha1(), subject, subject);
+    ASN1_TIME *updated = X509_gmtime_adj(nullptr, -3600), *next = X509_gmtime_adj(nullptr, valid);
+    CHECK(subject && signing && key && basic && id && updated && next);
+    CHECK(OCSP_basic_add1_status(basic, id, status, 0, status == V_OCSP_CERTSTATUS_REVOKED ? updated : nullptr, updated, next));
+    CHECK(OCSP_basic_sign(basic, signing, key, EVP_sha256(), nullptr, 0) == 1);
+    OCSP_RESPONSE *response = OCSP_response_create(OCSP_RESPONSE_STATUS_SUCCESSFUL, basic);
+    unsigned char *der = nullptr;
+    const int length = i2d_OCSP_RESPONSE(response, &der);
+    CHECK(length > 0);
+    const std::string out = (dir / name).string();
+    std::ofstream(out, std::ios::binary).write(reinterpret_cast<const char *>(der), length);
+    OPENSSL_free(der);
+    OCSP_RESPONSE_free(response);
+    OCSP_BASICRESP_free(basic);
+    OCSP_CERTID_free(id);
+    ASN1_TIME_free(updated);
+    ASN1_TIME_free(next);
+    EVP_PKEY_free(key);
+    X509_free(subject);
+    X509_free(signing);
+    return out;
+}
+
+// "" when the request succeeds, otherwise why not.
+Task<std::string> get_error(std::string url, http::ClientOptions options) {
+    try { co_await http::get(url, options); } catch (const std::exception &e) { co_return e.what(); }
+    co_return "";
+}
+
+Task<> ocsp_checks(EventLoop &loop, std::uint16_t port, std::string ca, std::string expected, std::string required) {
+    http::ClientOptions options{.ca_file = ca};
+    const std::string url = "https://localhost:" + std::to_string(port) + "/";
+    const std::string plain = co_await get_error(url, options);
+    options.require_ocsp = true;
+    const std::string strict = co_await get_error(url, options);
+    CHECK(expected.empty() ? plain.empty() : plain.find(expected) != std::string::npos);
+    CHECK(required.empty() ? strict.empty() : strict.find(required) != std::string::npos);
+    loop.stop();
+}
+
+Task<> renewed_checks(EventLoop &loop, std::uint16_t port, std::string ca, std::filesystem::path dir) {
+    const http::ClientOptions options{.ca_file = ca};
+    const std::string url = "https://localhost:" + std::to_string(port) + "/";
+    CHECK((co_await get_error(url, options)).empty());
+    std::ofstream(dir / "live.ocsp") << "half written"; // not a response: the previous one stays
+    co_await sleep_for(1100ms);
+    CHECK((co_await get_error(url, options)).empty());
+    make_ocsp(dir, "live.ocsp", V_OCSP_CERTSTATUS_REVOKED, 3600);
+    co_await sleep_for(1100ms);
+    CHECK((co_await get_error(url, options)).find("revoked (OCSP)") != std::string::npos);
+    loop.stop();
+}
+
+void test_ocsp(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    make_certificate(dir, "mallory", "other-");
+    const std::string good = make_ocsp(dir, "good.ocsp", V_OCSP_CERTSTATUS_GOOD, 3600), revoked = make_ocsp(dir, "revoked.ocsp", V_OCSP_CERTSTATUS_REVOKED, 3600),
+                      stale = make_ocsp(dir, "stale.ocsp", V_OCSP_CERTSTATUS_GOOD, -1800), unknown = make_ocsp(dir, "unknown.ocsp", V_OCSP_CERTSTATUS_UNKNOWN, 3600),
+                      forged = make_ocsp(dir, "forged.ocsp", V_OCSP_CERTSTATUS_GOOD, 3600, "other-");
+    const std::string missing = "no current OCSP response", bad = "revoked (OCSP)";
+    struct Case { std::string staple, plain, required; };
+    for (const Case &c : {Case{"", "", missing}, {good, "", ""}, {revoked, bad, bad}, {stale, "", missing}, {unknown, "", missing}, {forged, "", missing}}) {
+        TlsContext context(path("cert.pem"), path("key.pem"));
+        if (!c.staple.empty()) context.staple_ocsp(c.staple);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Router router;
+        router.get("/", whoami);
+        loop.spawn(http::serve_tls(loop, listener, context, router));
+        loop.spawn(ocsp_checks(loop, listener.port(), path("cert.pem"), c.plain, c.required));
+        loop.run();
+    }
+    { // the certificate chosen by name has its own response
+        TlsContext context(path("cert.pem"), path("key.pem"));
+        context.staple_ocsp(revoked);
+        context.add_certificate("localhost", path("cert.pem"), path("key.pem"), good);
+        int refused = 0;
+        try { context.staple_ocsp(path("cert.pem")); } catch (const std::runtime_error &) { ++refused; }
+        try { context.staple_ocsp(path("nothing.ocsp")); } catch (const std::runtime_error &) { ++refused; }
+        CHECK(refused == 2);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Router router;
+        router.get("/", whoami);
+        loop.spawn(http::serve_tls(loop, listener, context, router));
+        loop.spawn(ocsp_checks(loop, listener.port(), path("cert.pem"), "", ""));
+        loop.run();
+    }
+    TlsContext context(path("cert.pem"), path("key.pem"));
+    context.staple_ocsp(make_ocsp(dir, "live.ocsp", V_OCSP_CERTSTATUS_GOOD, 3600));
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/", whoami);
+    loop.spawn(http::serve_tls(loop, listener, context, router));
+    loop.spawn(renewed_checks(loop, listener.port(), path("cert.pem"), dir));
+    loop.run();
 }
 
 // A client with this certificate ("" for none) sends input and returns what comes back until the close; resumes session when given.
@@ -618,6 +736,7 @@ int main() {
     test_client_certificate(dir);
     test_optional_certificate_and_revocation(dir);
     test_ktls(dir);
+    test_ocsp(dir);
 
     std::filesystem::remove_all(dir);
     std::puts("all tls tests passed");

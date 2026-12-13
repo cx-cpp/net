@@ -49,7 +49,7 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::shared_ptr<void> tls; // one context for all threads
     if (!options.certificate.empty() || !options.private_key.empty()) {
         if (!g_make_tls) throw std::logic_error("itda: HTTPS needs the TLS module: link ieum::itda_tls and include <ieum/itda/tls.hpp>");
-        tls = g_make_tls(options.certificate, options.private_key, options.ktls);
+        tls = g_make_tls(options.certificate, options.private_key, options.ktls, options.ocsp_response);
     }
     const std::size_t count = std::max<std::size_t>(options.threads, 1);
     Limits limits = options.limits;
@@ -59,7 +59,9 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::uint16_t port = options.port;
     for (std::size_t i = 0; i < count; ++i) {
         loops.push_back(std::make_unique<EventLoop>());
-        listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
+        const bool local = options.host.starts_with("unix:"); // one socket for every loop: a path cannot be bound twice
+        if (local && i) listeners.push_back(std::make_unique<TcpListener>(*loops.back(), *listeners.front()));
+        else listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
         port = listeners.front()->port(); // with port 0 the first listener picks it and the rest join it
     }
     std::vector<EventLoop *> all;

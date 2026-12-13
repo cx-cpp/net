@@ -38,10 +38,13 @@ private:
     EventLoop::Budget budget_;
 };
 
-// IPv4 or IPv6 listening socket on a numeric address ("::" takes both); port 0 picks a free port.
+// Listening socket on a numeric IPv4 or IPv6 address ("::" takes both); port 0 picks a free port.
+// A host "unix:/path/to.sock" listens on a Unix domain socket instead: port is ignored and port() is 0. A socket file that nothing
+// listens on any more is replaced, and the file is removed with the listener.
 class TcpListener {
 public:
     TcpListener(EventLoop &loop, const std::string &host, std::uint16_t port, int backlog = 1024, bool reuse_port = false); // reuse_port lets several listeners share a port
+    TcpListener(EventLoop &loop, const TcpListener &first);     // accepts from the socket of first on another loop (for Unix sockets)
     TcpListener(const TcpListener &) = delete;
     TcpListener &operator=(const TcpListener &) = delete;
     ~TcpListener();
@@ -53,10 +56,11 @@ private:
     EventLoop *loop_;
     int fd_ = -1;
     std::uint16_t port_ = 0;
+    std::string path_; // the socket file to remove
     EventLoop::Budget budget_;
 };
 
-// Connects to host:port over IPv4 or IPv6, trying each address of the name. A name is looked up on a background thread, within the deadline.
+// Connects to host:port over IPv4 or IPv6, trying each address of the name; "unix:/path" connects to a Unix domain socket. A name is looked up on a background thread, within the deadline.
 // Throws std::system_error on failure or timeout (std::errc::timed_out) and std::runtime_error when the name cannot be resolved.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline = no_deadline);
 inline Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline deadline = no_deadline) { return connect(EventLoop::current(), std::move(host), port, deadline); } // on the loop running this thread

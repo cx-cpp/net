@@ -58,6 +58,30 @@ int main() {
 | 중첩 | 최대 200단계 |
 | 중복 키 | 마지막 값 사용 |
 
+## 구조체 변환
+
+구조체 뒤에 `ITDA_JSON(타입, 멤버...)`를 적으면 JSON과 서로 바꿀 수 있습니다. 구조체와 같은 네임스페이스에 적으세요.
+
+```cpp
+struct Line { std::string item; int count = 0; std::optional<std::string> note; };
+ITDA_JSON(Line, item, count, note)
+struct Order { std::string customer; std::vector<Line> lines; };
+ITDA_JSON(Order, customer, lines)
+
+Order order = itda::Json::parse(text).as<Order>();
+std::string out = itda::Json(order).dump();
+
+itda::http::Response handle(itda::http::Request request) {
+    Order order = request.json<Order>();            // 맞지 않으면 400
+    return itda::http::Response::json(order, 201);
+}
+```
+
+- 멤버 타입: `bool`, 정수, 실수, `std::string`, `itda::Json`, `std::vector`, `std::optional`, `std::map<std::string, T>`, `ITDA_JSON`을 적은 다른 구조체.
+- 적은 멤버는 모두 있어야 합니다. `std::optional`은 없거나 `null`이면 비우고, 비어 있으면 JSON에 넣지 않습니다. 적지 않은 키는 무시합니다.
+- 타입이 다르거나 범위를 넘으면 위치를 알려 주는 `std::invalid_argument`를 던집니다. 예: `itda: JSON .lines[0].count: expected a whole number`
+- `enum`과 `private` 멤버는 지원하지 않습니다.
+
 ## HTTP와 함께 사용
 
 ```cpp
@@ -83,4 +107,4 @@ itda::http::Response add_user(itda::http::Request request) {
 - 객체의 키는 정렬해 저장합니다.
 - 2^63 이상의 정수는 실수로 읽습니다.
 - 문자열의 UTF-8 유효성을 검사하지 않습니다.
-- 구조체 자동 변환을 지원하지 않습니다.
+- 구조체 변환은 `ITDA_JSON`에 멤버를 직접 적어야 합니다. C++20에는 리플렉션이 없습니다.

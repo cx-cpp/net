@@ -3,7 +3,7 @@ option(ITDA_ZLIB "Build the compression module of itda (needs zlib)" OFF)
 
 find_package(Threads REQUIRED)
 
-add_library(ieum_itda src/event_loop.cpp src/tcp.cpp src/http_message.cpp src/http_router.cpp src/http_server.cpp src/http_client.cpp src/http_files.cpp src/websocket.cpp src/websocket_client.cpp src/http2_client.cpp src/encoding.cpp src/worker.cpp src/hpack.cpp src/http2.cpp src/json.cpp)
+add_library(ieum_itda src/event_loop.cpp src/tcp.cpp src/udp.cpp src/http_message.cpp src/http_router.cpp src/http_server.cpp src/http_client.cpp src/http_files.cpp src/websocket.cpp src/websocket_client.cpp src/http2_client.cpp src/http2_tunnel.cpp src/encoding.cpp src/worker.cpp src/hpack.cpp src/http2.cpp src/json.cpp)
 add_library(ieum::itda ALIAS ieum_itda)
 set_target_properties(ieum_itda PROPERTIES EXPORT_NAME itda)
 target_include_directories(ieum_itda PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -57,7 +57,7 @@ if(IEUM_BUILD_EXAMPLES)
 endif()
 
 if(IEUM_BUILD_TESTS)
-  foreach(test IN ITEMS "itda_tests:test_main" "itda_http_tests:test_http" "itda_json_tests:test_json" "itda_websocket_tests:test_websocket" "itda_http2_tests:test_http2")
+  foreach(test IN ITEMS "itda_tests:test_main" "itda_http_tests:test_http" "itda_json_tests:test_json" "itda_websocket_tests:test_websocket" "itda_http2_tests:test_http2" "itda_udp_tests:test_udp")
     string(REPLACE ":" ";" parts ${test})
     list(GET parts 0 name)
     list(GET parts 1 source)

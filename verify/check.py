@@ -38,9 +38,12 @@ def make_certificates(d):
         extra = ["-extfile", "san.cnf"] if name in ("server", "revoked") else []
         openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x" + serial, "-days", "2", "-out", f"{name}.pem", *extra)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "mallory.key", "-out", "mallory.pem", "-days", "2", "-subj", "/CN=mallory")
+    openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-valid", "server.pem")
     for name in ("bob", "revoked"):
         openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-revoke", f"{name}.pem")
     openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-gencrl", "-out", "ca.crl")
+    for name in ("server", "revoked"):  # OCSP responses about the two server certificates, signed by the CA
+        openssl("ocsp", "-index", "index.txt", "-CA", "ca.pem", "-rsigner", "ca.pem", "-rkey", "ca.key", "-issuer", "ca.pem", "-cert", f"{name}.pem", "-ndays", "2", "-respout", f"{name}.ocsp")
 
 # ---- a WebSocket peer written from RFC 6455 and 7692, sharing no code with itda
 
@@ -194,7 +197,7 @@ def h2_checks(certs):
     section("HTTP/2 클라이언트 (itda -> Node의 HTTP/2 서버)")
     node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "h2_origin.js"), certs], stdout=subprocess.PIPE, text=True)
     try:
-        plain, secure = node.stdout.readline().split()
+        plain, secure, sockets, old = node.stdout.readline().split()
         h2c, h2 = f"http://127.0.0.1:{plain}", f"https://localhost:{secure}"
         ca = f"{certs}/ca.pem"
         got = ask("/get", url=h2 + "/hello", http2=1, ca=ca)
@@ -221,9 +224,46 @@ def h2_checks(certs):
         check("GOAWAY 뒤에는 새 연결", "응답마다 GOAWAY를 보내는 서버에 4번", got, got.count("error=") == 0 and "requests=4" in got)
         got = curl("/seen", "--http2-prior-knowledge", port=int(plain))[2].decode()
         check("서버가 본 것", "Node 서버의 기록", got, "/never:8" in got and "/big:8" in got)
+
+        section("HTTP/2 위의 WebSocket 클라이언트 (itda -> Node의 HTTP/2 서버)")
+        for port, way, label in ((sockets, "h2", "extended CONNECT"), (old, "h1", "extended CONNECT를 끈 서버에는 HTTP/1.1로 다시 연결")):
+            got = ask("/ws-client", url=f"wss://localhost:{port}/", http2=1, ca=ca)
+            time.sleep(0.3)
+            r = subprocess.run(["curl", "-sS", "--max-time", "5", "--cacert", ca, f"https://localhost:{port}/"], capture_output=True, text=True).stdout
+            seen_by_node = json.loads(r or "[]")
+            check(f"wss + http2: {label}", "connect_websocket, 5000바이트 왕복 후 닫기", f"{got}; Node 서버 기록 {seen_by_node}",
+                  got == "protocol=chat echoed=yes" and seen_by_node[-2:] == [way, f"{way} closed"])
     finally:
         node.terminate()
         node.wait()
+
+def ocsp_checks(certs):
+    section("OCSP stapling: itda 서버 (상대: openssl s_client)")
+    for port, name, expected in ((PORT + 1, "정상 인증서", "Cert Status: good"), (PORT + 2, "폐기된 인증서", "Cert Status: revoked")):
+        r = subprocess.run(["openssl", "s_client", "-connect", f"127.0.0.1:{port}", "-status", "-CAfile", f"{certs}/ca.pem"], input="", capture_output=True, text=True, timeout=20)
+        got = next((l.strip() for l in r.stdout.splitlines() if "Cert Status" in l), "응답 없음")
+        check(f"{name}의 응답을 함께 보냄", f"s_client -status, 포트 {port}", got, expected in got)
+
+    section("OCSP 확인: itda 클라이언트 -> openssl s_server")
+    ca = f"{certs}/ca.pem"
+    cases = (("good 응답", "server", "server.ocsp", "status=200", "status=200"), ("응답 없음", "server", None, "status=200", "no current OCSP response"),
+             ("revoked 응답", "revoked", "revoked.ocsp", "revoked (OCSP)", "revoked (OCSP)"), ("다른 인증서에 관한 응답", "server", "revoked.ocsp", "status=200", "no current OCSP response"))
+    for label, certificate, staple, plain, required in cases:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        command = ["openssl", "s_server", "-accept", f"127.0.0.1:{port}", "-cert", f"{certs}/{certificate}.pem", "-key", f"{certs}/{certificate}.key", "-www"]
+        if staple: command += ["-status_file", f"{certs}/{staple}"]
+        server = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            while "ACCEPT" not in server.stdout.readline():
+                if server.poll() is not None: break
+            url = f"https://localhost:{port}/"
+            got = [ask("/get", url=url, ca=ca, **extra).split(" bytes=")[0] for extra in ({}, {"ocsp": 1})]
+            check(label, "get (기본), get (require_ocsp)", " | ".join(got), plain in got[0] and required in got[1])
+        finally:
+            server.terminate()
+            server.wait()
 
 def kernel_sends():
     """How many connections have had the kernel encrypt their output, since boot; None without the tls module."""
@@ -278,6 +318,37 @@ def checks(restart, certs, public, content):
         for line in open(f"/proc/{server.pid}/status"):
             if line.startswith("Threads:"): return int(line.split()[1])
 
+    section("JSON과 구조체 변환 (상대: curl)")
+    sent = '{"customer":"amy","lines":[{"item":"tea","count":2},{"item":"cake","count":1,"note":"no nuts"}]}'
+    status, _, body = curl("/orders", "-d", sent)
+    got = json.loads(body) if status == 200 else {}
+    check("구조체로 받아 다시 JSON으로", sent, f"{status} {body.decode()}", got == {"order": json.loads(sent), "total": 3})
+    for wrong, where in (('{"customer":"amy","lines":[{"item":"tea","count":"2"}]}', ".lines[0].count: expected a whole number"), ('{"lines":[]}', ".customer: is missing")):
+        status, _, body = curl("/orders", "-d", wrong)
+        check("맞지 않는 본문은 400과 위치", wrong, f"{status} {body.decode()}", status == 400 and where in body.decode())
+
+    section("Unix 도메인 소켓 (상대: curl)")
+    local = ("--unix-socket", f"{certs}/itda.sock")
+    status, _, body = curl("/hello", *local)
+    check("소켓 파일로 요청", "curl --unix-socket itda.sock /hello", f"{status} {body!r}", status == 200 and body == b"hello\n")
+    status, _, body = curl("/static/data.txt", *local)
+    check("파일 전송", "GET /static/data.txt", f"{status}, {len(body)}바이트, 원본과 {'같음' if body == content else '다름'}", status == 200 and body == content)
+    status, _, body = curl("/get?" + urllib.parse.urlencode({"url": "http://localhost/hello", "unix": f"{certs}/itda.sock"}))
+    check("itda 클라이언트 -> 소켓 파일", "http://localhost/hello, ClientOptions::unix_socket", body.decode(), b"status=200 bytes=6" in body)
+
+    section("UDP (상대: 파이썬 소켓)")
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        with socket.socket(family, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(3)
+            sizes = (1, 0, 1200, 60000)
+            right = 0
+            for size in sizes:
+                data = os.urandom(size)
+                udp.sendto(data, (address, PORT))
+                try: right += udp.recvfrom(70000)[0] == data
+                except socket.timeout: pass
+        check(f"데이터그램 되돌려 받기 ({address})", f"{', '.join(map(str, sizes))}바이트", f"{right}/{len(sizes)}개가 같음", right == len(sizes))
+
     section("파일 서빙: 범위 요청, Cache-Control (상대: curl)")
     before = threads()
     fd = os.open(f"{public}/data.txt", os.O_RDONLY)
@@ -310,6 +381,8 @@ def checks(restart, certs, public, content):
 
     ktls_checks(certs, public, content)
 
+    ocsp_checks(certs)
+
     section("HTTP 클라이언트 (itda -> 파이썬 서버)")
     origin = start(ThreadingHTTPServer(("127.0.0.1", 0), Origin))
     base = f"http://127.0.0.1:{origin}"
@@ -328,7 +401,7 @@ def checks(restart, certs, public, content):
     got = ask("/get", url=base + "/big", max=3 * 1024 * 1024)
     check("제한을 3 MiB로 올리면 받음", "max_response_body = 3 MiB", got[:40], got.startswith(f"status=200 bytes={2 * 1024 * 1024}"))
     got = ask("/get", url=f"https://localhost:{PORT + 2}/hello", ca=f"{certs}/ca.pem")
-    check("(대조) 폐기 목록 없이는 접속됨", "폐기된 서버 인증서, crl_file 없음", got, got.startswith("status=200"))
+    check("서버가 보낸 OCSP revoked만으로도 거부", "폐기된 서버 인증서, crl_file 없음", got, "revoked (OCSP)" in got)
     got = ask("/get", url=f"https://localhost:{PORT + 2}/hello", ca=f"{certs}/ca.pem", crl=f"{certs}/ca.crl")
     check("클라이언트 crl_file은 폐기된 서버를 거부", "같은 요청에 crl_file 추가", got, got.startswith("error="))
 

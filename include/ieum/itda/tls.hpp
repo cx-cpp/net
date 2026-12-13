@@ -1,5 +1,6 @@
 #pragma once
 #include "ieum/itda/http.hpp"
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -10,6 +11,7 @@ struct ssl_ctx_st;
 namespace ieum::itda {
 
 namespace detail {
+struct OcspStaple;
 struct TlsSocket { int fd; bool more; }; // what the BIO sends to; more: another record follows at once
 } // namespace detail
 
@@ -27,13 +29,20 @@ public:
     TlsContext &operator=(const TlsContext &) = delete;
     ~TlsContext();
     // Server side, before serving: this certificate answers the SNI name ("example.com" or "*.example.com"); other names get the constructor's.
-    void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem); // throws std::runtime_error
+    // ocsp_response is that certificate's, see staple_ocsp.
+    void add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem, const std::string &ocsp_response = {}); // throws std::runtime_error
+    // Server side, before serving: sends the OCSP response of this file (DER, as "openssl ocsp -respout" writes it) with the
+    // constructor's certificate. The file is read again when it changes, so it can be renewed while serving.
+    void staple_ocsp(const std::string &response_file); // throws std::runtime_error
+    // Client side, before use: the handshake fails unless the server sends a current OCSP response saying its certificate is good.
+    // Without this, only a response saying "revoked" fails it.
+    void require_ocsp_staple() noexcept { require_ocsp_ = true; }
     // Server side, before serving: the handshake fails unless the client has a certificate signed by a CA in ca_file (PEM).
     void require_client_certificate(const std::string &ca_file); // throws std::runtime_error
     // Like require_client_certificate, but a client without a certificate is let in too, with an empty client_name. A bad one still fails.
     void request_client_certificate(const std::string &ca_file); // throws std::runtime_error
     // Server or client, before use: certificates named in this list of revoked ones (a PEM CRL) are refused. On a server it applies to client
-    // certificates. Once a list is added, a peer whose issuer has none, or only an expired one, is refused as well. There is no OCSP.
+    // certificates. Once a list is added, a peer whose issuer has none, or only an expired one, is refused as well.
     void add_revocation_list(const std::string &crl_file); // throws std::runtime_error
     // Before use: lets the Linux kernel encrypt what connections send (kTLS), so that files are served with sendfile. Returns false,
     // changing nothing, when OpenSSL was built without it; a connection whose cipher or kernel cannot do it goes on as usual.
@@ -42,7 +51,9 @@ public:
 
 private:
     friend class TlsStream;
-    bool ktls_ = false;
+    bool ktls_ = false, require_ocsp_ = false;
+    std::vector<std::unique_ptr<detail::OcspStaple>> staples_; // one per certificate that has a response
+    void staple(ssl_ctx_st *ctx, const std::string &response_file);
     void verify_with(const std::string &ca_file, bool required);
     static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
     ssl_ctx_st *ctx_;
@@ -84,7 +95,8 @@ private:
     TcpStream tcp_;
     detail::TlsSocket socket_{};
     ssl_st *ssl_;
-    bool established_ = false, broken_ = false, hold_ = false;
+    bool established_ = false, broken_ = false, hold_ = false, require_ocsp_ = false;
+    void check_ocsp(); // client side
     bool kernel_ = false; // OpenSSL's own socket BIO, which kTLS needs
     void shut() noexcept; // SSL_shutdown
 };
