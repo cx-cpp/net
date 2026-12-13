@@ -92,6 +92,9 @@ struct Request {
     bool has_header(std::string_view name) const noexcept;
     bool has_param(std::string_view name) const noexcept;
     bool has_query(std::string_view name) const;
+    // A field of an HTML form (an application/x-www-form-urlencoded body), decoded as query() does; fallback for any other body.
+    std::string form(std::string_view name, std::string fallback = {}) const;
+    bool has_form(std::string_view name) const;
     std::string cookie(std::string_view name, std::string fallback = {}) const; // of the Cookie header, as sent
     bool has_cookie(std::string_view name) const;
     std::vector<Part> multipart() const; // the parts of a multipart/form-data body; throws BadRequest when it is not one

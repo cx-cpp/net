@@ -898,6 +898,23 @@ void test_state() {
     CHECK(counter->value == 2); // every request changed the one object
 }
 
+void test_form() {
+    http::Request request;
+    request.headers = {{"Content-Type", "Application/X-WWW-Form-Urlencoded; charset=UTF-8"}};
+    request.body = "name=kim+min&pass=a%26b%3Dc%25&empty=&flag&name=second&k%65y=%ED%95%9C&bad=%zz";
+    CHECK(request.form("name") == "kim min" && request.form("pass") == "a&b=c%");
+    CHECK(request.has_form("empty") && request.form("empty", "x").empty() && request.has_form("flag"));
+    CHECK(request.form("key") == "\xed\x95\x9c" && request.form("bad") == "%zz");
+    CHECK(!request.has_form("none") && request.form("none", "x") == "x");
+    CHECK(!request.has_query("name")); // the body is not the query
+    for (const char *type : {"text/plain", "application/x-www-form-urlencoded-not", ""}) {
+        request.headers = {{"Content-Type", type}};
+        CHECK(!request.has_form("name") && request.form("name", "x") == "x");
+    }
+    request.headers.clear();
+    CHECK(!request.has_form("name"));
+}
+
 void test_helpers() {
     CHECK(ieum::itda::attempt([] { return 5; }) == 5);
     CHECK(!ieum::itda::attempt([] { return std::stoi("x"); }));
@@ -1599,6 +1616,7 @@ int main() {
     test_parser();
     test_response_helpers();
     test_router();
+    test_form();
     test_helpers();
     test_state();
     ieum::itda::block_on(check_bound_arguments());
