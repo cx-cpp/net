@@ -1,6 +1,6 @@
 # 7. 합친 서버
 
-2–6번의 기능을 프로그램 하나에 넣습니다. 이런 구조를 모놀리식 서버라고 합니다. OpenSSL 3 개발 패키지가 필요합니다([5번](05-https.md)).
+2–6번의 기능을 프로그램 하나에 넣습니다. 이런 구조를 모놀리식 서버라고 합니다. OpenSSL 3([5번](05-https.md))과 zlib 개발 패키지(`sudo apt-get install -y zlib1g-dev`)가 필요합니다.
 
 | 포트 | 경로 | 하는 일 |
 |---|---|---|
@@ -23,10 +23,11 @@ project(myserver LANGUAGES CXX)
 include(FetchContent)
 FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG main)
 set(ITDA_TLS ON)
+set(ITDA_ZLIB ON)
 FetchContent_MakeAvailable(ieum)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls)
+target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls ieum::itda_zlib)
 ```
 
 시험용 인증서:
@@ -43,36 +44,47 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 ```cpp
 #include <ieum/itda/http.hpp>
 #include <ieum/itda/tls.hpp>
+#include <ieum/itda/compress.hpp>   // 큰 텍스트·JSON 응답을 gzip으로 보냅니다
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace itda = ieum::itda;
 namespace http = ieum::itda::http;
-using itda::Json;
 using http::Request, http::Response;
 
 // ---- REST API ----
+struct Todo {
+    std::int64_t id = 0;
+    std::string title;
+};
+ITDA_JSON(Todo, id, title)
+struct NewTodo {
+    std::string title;
+};
+ITDA_JSON(NewTodo, title)
+
 struct App {
-    std::map<std::int64_t, std::string> todos;
+    std::map<std::int64_t, Todo> todos;
     std::int64_t next_id = 1;
 };
 
 Response list_todos(itda::State<App> app) {
-    Json list = Json::array();
-    for (const auto &[id, title] : app->todos) list.push_back(Json{{"id", id}, {"title", title}});
+    std::vector<Todo> list;
+    for (const auto &[id, todo] : app->todos) list.push_back(todo);
     return Response::json(list);
 }
 
 Response add_todo(Request request, itda::State<App> app) {
-    const std::string title = request.json()["title"].as_string();
+    const std::string title = request.json<NewTodo>().title;
     if (title.empty()) throw http::Error(400, "title is required");
-    const auto id = app->next_id++;
-    app->todos[id] = title;
-    return Response::json(Json{{"id", id}, {"title", title}}, 201);
+    const Todo todo{app->next_id++, title};
+    app->todos[todo.id] = todo;
+    return Response::json(todo, 201);
 }
 
 Response delete_todo(Request request, itda::State<App> app) {
@@ -214,9 +226,10 @@ hello
 - 로그인이 없습니다. 연습용으로만 사용하세요.
 - 기능이 늘어나면 `main.cpp`를 기능별 파일로 나누세요.
 
-기능별 설명은 [2. REST API](02-rest-api.md), [3. 채팅](03-websocket-chat.md), [4. 파일 업로드](04-file-upload.md), [5. HTTPS와 공개](05-https.md), [6. TCP 서버](06-tcp-server.md)에 있습니다.
+압축은 [8번](08-performance.md#응답-압축)에 설명이 있습니다. 기능별 설명은 [2. REST API](02-rest-api.md), [3. 채팅](03-websocket-chat.md), [4. 파일 업로드](04-file-upload.md), [5. HTTPS와 공개](05-https.md), [6. TCP와 UDP 서버](06-tcp-server.md)에 있습니다.
 
 ---
 
-- 이전: [6. TCP 서버](06-tcp-server.md)
+- 이전: [6. TCP와 UDP 서버](06-tcp-server.md)
 - 목차: [서버 만들기 가이드](README.md)
+- 다음: [8. 빠르게 만들기](08-performance.md)

@@ -1,8 +1,8 @@
-# 6. TCP 서버
+# 6. TCP와 UDP 서버
 
 HTTP가 아닌 자체 프로토콜이 필요할 때 TCP를 직접 다룹니다. 여기서는 한 줄을 받으면 그대로 돌려주는 서버를 만듭니다. 프로젝트 설정은 [1번](01-first-server.md)과 같습니다.
 
-## 코드
+## TCP 코드
 
 `main.cpp`:
 
@@ -51,6 +51,38 @@ hello
 - TCP에는 메시지 경계가 없습니다. 한 번의 `read_some`이 한 줄이라고 가정하지 말고 위처럼 모아서 자르세요.
 - `read_some`이 0을 반환하면 상대가 전송을 끝낸 것입니다.
 - 60초 동안 받은 것이 없으면 예외가 발생하고 그 연결이 닫힙니다.
+
+## UDP
+
+UDP는 연결 없이 데이터그램(한 덩어리의 메시지)을 주고받습니다. 도착이 보장되지 않는 대신 가볍습니다. 받은 것을 그대로 돌려주는 서버입니다.
+
+```cpp
+#include <ieum/itda/udp.hpp>
+
+namespace itda = ieum::itda;
+
+itda::Async<> echo(itda::UdpSocket &socket) {
+    while (true) {
+        const auto in = co_await socket.receive();
+        co_await socket.send_to(in.data, in.host, in.port);
+    }
+}
+
+int main() {
+    itda::EventLoop loop;
+    itda::UdpSocket socket(loop, "127.0.0.1", 9001);
+    loop.spawn(echo(socket));
+    loop.run();
+}
+```
+
+```console
+$ printf 'hello\n' | nc -u -w1 127.0.0.1 9001
+hello
+```
+
+- 한 번의 `receive`가 데이터그램 하나입니다. TCP처럼 모아서 자를 필요가 없습니다.
+- 데이터그램은 사라지거나 순서가 바뀔 수 있습니다. 반드시 전달해야 하면 TCP를 쓰세요.
 
 자세한 내용은 [TCP 사용법](../usage/03-tcp.md)에 있습니다.
 

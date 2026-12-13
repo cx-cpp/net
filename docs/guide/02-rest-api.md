@@ -19,22 +19,33 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace itda = ieum::itda;
 namespace http = ieum::itda::http;
-using itda::Json;
 using http::Request, http::Response;
 
+// 응답과 저장에 쓰는 할 일입니다. ITDA_JSON에 적은 멤버가 JSON의 키가 됩니다.
+struct Todo {
+    std::int64_t id = 0;
+    std::string title;
+};
+ITDA_JSON(Todo, id, title)
+
+// 추가와 수정 요청의 본문입니다.
+struct NewTodo {
+    std::string title;
+};
+ITDA_JSON(NewTodo, title)
+
 struct App {
-    std::map<std::int64_t, std::string> todos;
+    std::map<std::int64_t, Todo> todos;
     std::int64_t next_id = 1;
 };
 
-Json to_json(std::int64_t id, std::string title) { return Json{{"id", id}, {"title", title}}; }
-
-// 본문의 title을 꺼냅니다. 없으면 400으로 응답합니다.
+// 본문의 title을 꺼냅니다. 본문이 NewTodo 모양이 아니거나 title이 비어 있으면 400으로 응답합니다.
 std::string title_of(const Request &request) {
-    const std::string title = request.json()["title"].as_string();
+    const std::string title = request.json<NewTodo>().title;
     if (title.empty()) throw http::Error(400, "title is required");
     return title;
 }
@@ -47,27 +58,24 @@ std::int64_t id_of(const Request &request, itda::State<App> app) {
 }
 
 Response list_todos(itda::State<App> app) {
-    Json list = Json::array();
-    for (const auto &[id, title] : app->todos) list.push_back(to_json(id, title));
+    std::vector<Todo> list;
+    for (const auto &[id, todo] : app->todos) list.push_back(todo);
     return Response::json(list);
 }
 
-Response get_todo(Request request, itda::State<App> app) {
-    const auto id = id_of(request, app);
-    return Response::json(to_json(id, app->todos[id]));
-}
+Response get_todo(Request request, itda::State<App> app) { return Response::json(app->todos[id_of(request, app)]); }
 
 Response add_todo(Request request, itda::State<App> app) {
-    const auto title = title_of(request);
-    const auto id = app->next_id++;
-    app->todos[id] = title;
-    return Response::json(to_json(id, title), 201);
+    const Todo todo{app->next_id, title_of(request)};
+    ++app->next_id;
+    app->todos[todo.id] = todo;
+    return Response::json(todo, 201);
 }
 
 Response update_todo(Request request, itda::State<App> app) {
-    const auto id = id_of(request, app);
-    app->todos[id] = title_of(request);
-    return Response::json(to_json(id, app->todos[id]));
+    Todo &todo = app->todos[id_of(request, app)];
+    todo.title = title_of(request);
+    return Response::json(todo);
 }
 
 Response delete_todo(Request request, itda::State<App> app) {
@@ -106,6 +114,7 @@ $ curl http://localhost:8080/todos/1
 ## 알아 둘 것
 
 - `itda::State<App>`은 모든 핸들러가 함께 쓰는 객체입니다. 등록할 때 함수 뒤에 넘깁니다.
+- `ITDA_JSON(타입, 멤버...)`를 적은 구조체는 `request.json<타입>()`으로 읽고 `Response::json(값)`으로 보냅니다. 멤버가 빠졌거나 타입이 다르면 저절로 400입니다. 구조체로 만들지 않고 `request.json()["title"].as_string()`처럼 읽을 수도 있습니다.
 - `throw http::Error(상태, 메시지)`는 그 상태와 `{"error": 메시지}`로 응답합니다. 잘못된 JSON과 정수가 아닌 `:id`는 저절로 400이 됩니다.
 - 할 일은 메모리에만 있어 서버를 끄면 사라집니다.
 - `http::run`에 `.threads`를 2 이상 지정하면 `App`을 `std::mutex`로 보호해야 합니다.
