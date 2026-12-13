@@ -82,6 +82,7 @@ template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handle
             co_return true;
         }
         if (outcome->response.status != switching_protocols) {
+            log_failure(head.request.method + " " + head.request.path(), outcome->reason);
             co_await send(stream, serialize(outcome->response, false, false), limits.write);
             stream.close();
             co_return true;
@@ -178,11 +179,11 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
         if (const auto *socket = special ? special->target<WebSocketHandler>() : nullptr)
             if (co_await upgrade(stream, handler, *socket, head, buffer, end + 4, limits, sizes, live)) co_return;
-        // The head stays at the front of buffer for the time limit log; a chunked body needs it gone, so keep a copy then.
+        // The head stays at the front of buffer for the logs; where the body needs it gone, the request line is kept.
         std::size_t used = end + 4; // bytes of buffer this request takes
-        std::string chunked_line;
+        std::string request_line;
         if (head.chunked && !streaming) {
-            chunked_line = buffer.substr(0, buffer.find('\r'));
+            request_line = buffer.substr(0, buffer.find('\r'));
             buffer.erase(0, used);
             used = 0;
         }
@@ -190,7 +191,8 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         const bool wants_continue = head.request.minor_version == 1 && expect && iequals(*expect, "100-continue");
         std::shared_ptr<Incoming> incoming; // the body of a streaming handler, which reads it itself
         if (streaming) {
-            buffer.erase(0, used); // no time limit, so no log line that needs the head
+            request_line = buffer.substr(0, buffer.find('\r'));
+            buffer.erase(0, used);
             used = 0;
             incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(sizes.max_streamed_body)});
             incoming->pace = {sizes.min_body_rate, limits.body_rate_window, limits.body_rate_window};
@@ -212,17 +214,18 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         const std::string accepted = zip ? head.request.header("accept-encoding") : std::string();
         RunHandler run(handler, std::move(head.request), streaming ? std::chrono::milliseconds(0) : limits.handler);
         auto outcome = co_await run;
+        const auto describe = [&] { // the method and path of the request line
+            const std::string_view line = request_line.empty() ? std::string_view(buffer) : std::string_view(request_line);
+            return std::string(line.substr(0, line.find_first_of(" ?", line.find(' ') + 1)));
+        };
         if (!outcome) {
             const auto late = [&](Response r) { return answer_late(stream, std::move(r), head_only, limits.write); };
-            const auto describe = [&] { // the method and path of the request line
-                const std::string_view line = chunked_line.empty() ? std::string_view(buffer) : std::string_view(chunked_line);
-                return std::string(line.substr(0, line.find_first_of(" ?", line.find(' ') + 1)));
-            };
             co_await run.give_up(late, describe);
             co_return;
         }
         Response &response = outcome->response;
         if (outcome->failed) head.keep_alive = false;
+        const std::string failed_request = outcome->reason.empty() ? std::string() : describe(); // before buffer lets go of the head
         buffer.erase(0, used);
         if (incoming) {
             incoming->closed = true; // a Body that outlives the handler must not read from the connection
@@ -233,6 +236,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             }
             if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
         }
+        if (response.status == 500) log_failure(failed_request, outcome->reason);
         if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
         if (live.shared.draining) head.keep_alive = false;
         if (!co_await write_response(stream, response, head.keep_alive, head_only, http11, limits.write)) co_return;

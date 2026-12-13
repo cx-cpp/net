@@ -391,6 +391,12 @@ itda::Async<Response> report(Request) {
 | `request.json()`, `param_int`, `query_int`의 해석 실패 | 400 | 유지 |
 | 그 밖의 예외 | 500 | 닫음 |
 
+500을 보낼 때는 원인을 표준 오류에 한 줄 남깁니다. 쿼리는 적지 않고, 예외 메시지의 줄바꿈 같은 제어 문자는 공백으로 바꿉니다. 예외 메시지가 그대로 남으므로 비밀 값을 넣지 마세요.
+
+```text
+itda: 500 GET /report: database is closed
+```
+
 예외를 값으로 받으려면 `itda::attempt`를 사용합니다. `std::exception`이 발생하면 `std::nullopt`를 반환합니다. 반환값이 없는 함수는 `false`를 반환합니다. 함수 안에서 `co_await`는 사용할 수 없습니다.
 
 ```cpp
