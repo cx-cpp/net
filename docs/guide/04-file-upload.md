@@ -63,4 +63,6 @@ hi
 
 ---
 
-[← 3. 채팅](03-websocket-chat.md) · [목차](README.md) · [5. HTTPS와 공개 →](05-https.md)
+- 이전: [3. 채팅](03-websocket-chat.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [5. HTTPS와 공개](05-https.md)

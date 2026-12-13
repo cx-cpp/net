@@ -115,4 +115,6 @@ $ curl http://localhost:8080/todos/1
 
 ---
 
-[← 1. 첫 서버](01-first-server.md) · [목차](README.md) · [3. 채팅 →](03-websocket-chat.md)
+- 이전: [1. 첫 서버](01-first-server.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [3. 채팅](03-websocket-chat.md)

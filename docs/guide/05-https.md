@@ -75,4 +75,6 @@ http::run({.host = "0.0.0.0", .port = 8443, .certificate = "cert.pem", .private_
 
 ---
 
-[← 4. 파일 업로드](04-file-upload.md) · [목차](README.md) · [6. TCP 서버 →](06-tcp-server.md)
+- 이전: [4. 파일 업로드](04-file-upload.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [6. TCP 서버](06-tcp-server.md)

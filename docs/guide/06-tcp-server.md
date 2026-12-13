@@ -56,4 +56,6 @@ hello
 
 ---
 
-[← 5. HTTPS와 공개](05-https.md) · [목차](README.md) · [7. 합친 서버 →](07-all-in-one.md)
+- 이전: [5. HTTPS와 공개](05-https.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [7. 합친 서버](07-all-in-one.md)

@@ -218,4 +218,5 @@ hello
 
 ---
 
-[← 6. TCP 서버](06-tcp-server.md) · [목차](README.md)
+- 이전: [6. TCP 서버](06-tcp-server.md)
+- 목차: [서버 만들기 가이드](README.md)

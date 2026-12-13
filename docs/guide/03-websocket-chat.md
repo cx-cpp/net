@@ -69,4 +69,6 @@ int main() {
 
 ---
 
-[← 2. REST API](02-rest-api.md) · [목차](README.md) · [4. 파일 업로드 →](04-file-upload.md)
+- 이전: [2. REST API](02-rest-api.md)
+- 목차: [서버 만들기 가이드](README.md)
+- 다음: [4. 파일 업로드](04-file-upload.md)
