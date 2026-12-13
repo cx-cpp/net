@@ -4,7 +4,7 @@
 usage: run.py <server binary> <h2spec binary>     (needs openssl and docker; ports 9500 and 9501)
 Exits 1 when a case fails that is not listed in EXPECTED.
 """
-import collections, json, os, socket, subprocess, sys, tempfile, time, traceback
+import collections, json, os, shutil, socket, subprocess, sys, tempfile, time, traceback
 import xml.etree.ElementTree as ET
 
 # itda answers an invalid preface on the plain port as a bad HTTP/1.1 request, so h2spec gets no GOAWAY there.
@@ -37,7 +37,8 @@ def autobahn(work):
 
 def main():
     server, tool = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work: # docker leaves files of root in it
+    work = tempfile.mkdtemp()
+    try:
         cert, key = os.path.join(work, "cert.pem"), os.path.join(work, "key.pem")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1",
                         "-subj", "/CN=localhost"], check=True, capture_output=True)
@@ -53,6 +54,8 @@ def main():
             alive = process.poll() is None
         finally:
             process.kill()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # docker leaves files of root that stay
     bad = not alive
     for name, total, failed, note in results:
         unexpected = [f for f in failed if f not in EXPECTED.get(name, set())]
