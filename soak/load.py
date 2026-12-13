@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Mixed load for the soak server: normal traffic and clients that misbehave. Run: load.py SECONDS"""
+"""Mixed load for the soak server: normal traffic and clients that misbehave. Run: SOAK_CA=www/cert.pem load.py SECONDS"""
 import asyncio, base64, collections, os, random, struct, sys, time
 
 HOST, PORT = "127.0.0.1", 9100
+CA = os.environ.get("SOAK_CA", "www/cert.pem")
 stats = collections.Counter()
 rnd = random.Random(1)
 
@@ -203,6 +204,108 @@ async def ws_idle():  # does nothing: ping, then the server closes it
     ok("ws idle")
 
 
+async def request(r, w, method, path, headers=b"", body=b""):
+    w.write(f"{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {len(body)}\r\n".encode() + headers + b"\r\n" + body)
+    head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 30)
+    lower = head.lower()
+    n = int(lower.split(b"content-length:")[1].split(b"\r\n")[0]) if b"content-length:" in lower else 0
+    return int(head.split(b" ", 2)[1]), lower, await asyncio.wait_for(r.readexactly(n), 30)
+
+
+async def account():  # login (slow on purpose), use the session, log out, or leave it to run out
+    r, w = await connect()
+    try:
+        right = rnd.random() < 0.7
+        status, head, _ = await request(r, w, "POST", "/login", body=b"open sesame" if right else b"open says me")
+        if status == 503: ok("login busy"); return
+        if status != (200 if right else 401): bad(f"login {status}"); return
+        ok("login" if right else "login refused")
+        if not right: return
+        cookie = b"Cookie: " + head.split(b"set-cookie: ")[1].split(b";")[0] + b"\r\n"
+        for _ in range(rnd.randint(1, 30)):
+            status, _, _ = await request(r, w, "GET", "/me", cookie)
+            ok("session") if status == 200 else bad(f"me {status}")
+        if rnd.random() < 0.5:
+            await request(r, w, "POST", "/logout", cookie)
+            status, _, _ = await request(r, w, "GET", "/me", cookie)
+            ok("logout") if status == 401 else bad(f"after logout {status}")
+    finally:
+        drop(w)
+
+
+async def service():  # the gates, CORS, wildcard routes and rate limiting
+    r, w = await connect()
+    try:
+        status, head, body = await request(r, w, "GET", "/w/a/b", b"Cookie: c=1\r\nOrigin: https://app.example\r\n")
+        ok("wildcard") if status == 200 and body == b"a/b 127.0.0.1 1\n" and b"x-around: 1" in head and b"access-control-allow-origin" in head else bad(f"wild {status} {body}")
+        status, _, _ = await request(r, w, "OPTIONS", "/me", b"Origin: https://app.example\r\nAccess-Control-Request-Method: PUT\r\n")
+        ok("preflight") if status == 204 else bad(f"preflight {status}")
+        status, _, _ = await request(r, w, "GET", "/hello/x", b"x-deny: 1\r\n")
+        ok("denied") if status == 403 else bad(f"denied {status}")
+        client = f"x-client: {rnd.randint(0, 5000)}\r\n".encode()
+        codes = collections.Counter([(await request(r, w, "GET", "/limited", client))[0] for _ in range(rnd.choice([3, 80]))])
+        ok("limited") if set(codes) <= {200, 429} and codes[200] else bad(f"limited {dict(codes)}")
+        if codes[429]: ok("429")
+    finally:
+        drop(w)
+
+
+def multipart(sizes):
+    body = b"".join(f'--b0\r\nContent-Disposition: form-data; name="p{i}"; filename="f{i}"\r\n\r\n'.encode() + os.urandom(n) + b"\r\n" for i, n in enumerate(sizes))
+    return body + b"--b0--\r\n"
+
+
+async def forms():
+    r, w = await connect()
+    kind = b"Content-Type: multipart/form-data; boundary=b0\r\n"
+    try:
+        sizes = [rnd.choice([0, 10, 5000, 300000]) for _ in range(rnd.randint(1, 4))]
+        status, _, body = await request(r, w, "POST", "/form", kind, multipart(sizes))
+        ok("form") if status == 200 and body == f"{len(sizes)} {sum(sizes)}\n".encode() else bad(f"form {status} {body[:40]}")
+        status, _, body = await request(r, w, "POST", "/parts", kind, multipart([100, 2000]))
+        ok("parts") if status == 200 and body == b"2\n" else bad(f"parts {status}")
+        how = rnd.random()
+        whole = multipart([300000])
+        head = f"POST /form HTTP/1.1\r\nHost: x\r\nContent-Length: {len(whole)}\r\n".encode() + kind + b"\r\n"
+        if how < 0.3:  # leaves in the middle
+            w.write(head + whole[:rnd.randint(1, len(whole) - 1)])
+            await w.drain()
+            drop(w, reset=how < 0.15)
+            ok("form abandoned")
+        elif how < 0.4:  # not a multipart body after all
+            status, _, _ = await request(r, w, "POST", "/parts", kind, b"nonsense")
+            ok("bad form") if status == 400 else bad(f"bad form {status}")
+    finally:
+        drop(w)
+
+
+async def https():
+    path = rnd.choice(["/hello/a", "/data", "/static/big.bin", "/ticks", "/w/x", "/self"])
+    version = rnd.choice(["--http1.1", "--http2"])
+    p = await asyncio.create_subprocess_exec("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--cacert", CA, version, f"https://localhost:9101{path}", stdout=asyncio.subprocess.PIPE)
+    out, _ = await p.communicate()
+    ok("https") if out == b"200" else bad(f"https {path} {out}")
+    status = None
+    r, w = await connect()
+    try:
+        status, _, body = await request(r, w, "GET", "/self-tls")
+        ok("client over TLS") if status == 200 else bad(f"self-tls {status}")
+    finally:
+        drop(w)
+
+
+async def tls_broken():  # a handshake that never happens, or stops half way
+    r, w = await asyncio.open_connection(HOST, 9101)
+    try:
+        w.write(rnd.choice([b"", b"GET / HTTP/1.1\r\n\r\n", b"\x16\x03\x01\x02\x00\x01\x00", os.urandom(200)]))
+        await w.drain()
+        await asyncio.sleep(rnd.choice([0, 0.1, 3]))
+        drop(w, reset=rnd.random() < 0.5)
+    except OSError:  # the server has hung up already, as it should
+        pass
+    ok("tls broken")
+
+
 async def h2():
     p = await asyncio.create_subprocess_exec("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--http2-prior-knowledge", f"http://{HOST}:{PORT}/data", stdout=asyncio.subprocess.PIPE)
     out, _ = await p.communicate()
@@ -210,7 +313,8 @@ async def h2():
 
 
 WORKERS = [(keepalive, 40), (one_shot, 25), (stuck, 2), (half_request, 20), (slow_client, 1), (uploads, 8),
-           (partial_read, 10), (not_reading, 2), (websocket, 10), (chat, 3), (ws_idle, 1), (h2, 2)]
+           (partial_read, 10), (not_reading, 2), (websocket, 10), (chat, 3), (ws_idle, 1), (h2, 2),
+           (account, 3), (service, 6), (forms, 6), (https, 4), (tls_broken, 2)]
 
 
 async def worker(fn, end):
