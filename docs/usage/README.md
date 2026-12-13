@@ -47,13 +47,14 @@ hello
 | [9. JSON](09-json.md) | `Json` 타입 |
 | [10. WebSocket](10-websocket.md) | 핸들러, 보내기, 제한 |
 | [11. HTTP/2](11-http2.md) | HTTPS 실행, 지원 범위 |
+| [12. 서비스에서 쓰는 기능](12-service.md) | 미들웨어, CORS, 쿠키, 업로드, 종료, 인증서 교체 |
 
 ## 지원 범위
 
 | 영역 | 지원 | 미지원 |
 |---|---|---|
 | 전송 | IPv4, IPv6의 TCP와 UDP, Unix 도메인 소켓(스트림) | UDP 멀티캐스트·브로드캐스트, Unix 데이터그램 |
-| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버와 클라이언트, HTTP/2 서버 | h2c `Upgrade`, 서버 푸시 |
+| HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, 미들웨어, CORS, 쿠키, `multipart/form-data`, WebSocket 서버와 클라이언트, HTTP/2 서버 | h2c `Upgrade`, 서버 푸시 |
 | HTTP 클라이언트 | `http://`, `https://`, 연결 재사용(`http::Client`), 리다이렉트(선택), HTTP/2(선택), HTTP/2 위의 WebSocket(선택) | 파이프라이닝 |
 | TLS | TLS 1.2, TLS 1.3, SNI, 필수·선택 클라이언트 인증서(mTLS), CRL, OCSP stapling, kTLS(선택) | OCSP 서버에 직접 조회, 클라이언트 인증서의 OCSP |
 | 동시성 | 스레드별 이벤트 루프, 스레드 풀로 작업 넘기기, 핸들러 실행 시간 제한, 핸들러의 대기 취소 | 임의 작업의 취소 |

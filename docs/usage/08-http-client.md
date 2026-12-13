@@ -85,6 +85,10 @@ auto response = co_await itda::http::get("http://example.com/", {.max_redirects 
 
 `timeout`은 따라가는 요청 전체에 적용합니다.
 
+## TLS 세션 재사용
+
+같은 서버에 다시 접속하면 이전 TLS 세션을 재사용해 핸드셰이크 비용을 줄입니다. 설정은 필요 없습니다. 인증서나 CA 파일이 바뀌면 새로 시작합니다. 서버가 OCSP 응답을 붙여 주거나 `require_ocsp`를 지정하면 해지 여부를 매번 확인하기 위해 재사용하지 않습니다.
+
 ## 응답 처리
 
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.

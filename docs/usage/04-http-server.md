@@ -78,6 +78,7 @@ itda::Async<Response> slow(Request) {
 | `get`, `post`, `put`, `patch`, `del` | 메서드별로 경로를 등록합니다. 이어서 호출할 수 있습니다. |
 | `websocket(경로, 함수)` | [WebSocket](10-websocket.md) 핸들러를 등록합니다. |
 | `files(접두사, 폴더)` | 폴더의 파일을 제공합니다. |
+| `use(함수)` | 모든 요청 앞에서 실행할 [미들웨어](12-service.md#미들웨어)를 등록합니다. |
 
 | 규칙 | 설명 |
 |---|---|
@@ -87,7 +88,7 @@ itda::Async<Response> slow(Request) {
 | 끝 슬래시 | `/a`와 `/a/`는 다른 경로입니다. |
 | 404, 405 | 일치하는 경로가 없으면 404, 메서드만 다르면 405와 `Allow` 헤더를 보냅니다. |
 | HEAD | `GET` 경로로 처리하고 본문을 보내지 않습니다. |
-| 와일드카드 | 지원하지 않습니다. |
+| 와일드카드 | `/files/*path`는 [나머지 경로 전부](12-service.md#와일드카드-경로)를 받습니다. 다른 경로보다 나중에 비교합니다. |
 
 `run`은 라우터를 복사합니다. `run`을 호출한 뒤에 등록한 경로는 반영되지 않습니다.
 
@@ -101,6 +102,7 @@ itda::Async<Response> slow(Request) {
 | `minor_version` | HTTP/1.1이면 1, HTTP/2면 0 |
 | `client_name` | 검증한 클라이언트 인증서의 CN. [mTLS](07-tls.md#클라이언트-인증서-mtls)를 쓰지 않으면 빈 문자열 |
 | `headers` | 받은 순서대로의 헤더 |
+| `remote_address` | 상대의 IP 주소. [클라이언트 주소](12-service.md#클라이언트-주소) |
 | `body` | 전체 본문. chunked 요청은 이어 붙인 결과입니다. [`http::Body`](#스트리밍-요청-본문)를 받는 핸들러에서는 비어 있습니다. |
 
 | 함수 | 반환 |
@@ -111,7 +113,9 @@ itda::Async<Response> slow(Request) {
 | `query(이름, 기본값)` | 퍼센트 디코딩한 쿼리 값. `+`는 공백으로 바꿉니다. |
 | `query_int(이름, 기본값)` | 쿼리의 정수 값. 없으면 기본값, 정수가 아니면 400 |
 | `json()` | 본문을 해석한 [`Json`](09-json.md). 잘못된 본문이면 400 |
-| `has_header`, `has_param`, `has_query` | 존재 여부 |
+| `cookie(이름, 기본값)` | [쿠키](12-service.md#쿠키) 값 |
+| `multipart()` | [`multipart/form-data`](12-service.md#파일-업로드-multipartform-data) 본문의 파트 |
+| `has_header`, `has_param`, `has_query`, `has_cookie` | 존재 여부 |
 | `path()` | 쿼리를 제외한 경로 |
 
 문자열을 반환하는 함수는 복사본을 반환합니다. `header_view`, `path_view`는 `string_view`를 반환하며 `Request`가 살아 있는 동안만 유효합니다.
@@ -132,6 +136,8 @@ itda::Async<Response> slow(Request) {
 | `Response::redirect(위치, 상태)` | `Location` 헤더. 상태의 기본값은 302 |
 | `Response::file(경로)` | 파일 내용 |
 | `Response::stream(타입, 함수)` | 조각 단위 본문 |
+
+쿠키는 `response.set_cookie(...)`로 [추가합니다](12-service.md#쿠키).
 
 서버는 `Content-Length`와 `Connection`을 설정합니다. `Date`와 `Server`는 설정하지 않습니다. 핸들러가 `Content-Length`, `Transfer-Encoding`, `Connection`을 설정하거나 헤더에 제어 문자를 넣으면 500으로 바꾸고 연결을 닫습니다.
 
@@ -201,7 +207,7 @@ router.post("/upload", upload);
 - 본문은 핸들러가 반환하기 전까지만 읽을 수 있습니다. 반환한 뒤에 `next()`를 호출하면 `std::logic_error`를 던집니다. 따라서 `Response::stream`의 함수에서는 읽을 수 없습니다.
 - `next()`는 한 번에 하나만 호출할 수 있습니다. 앞 호출이 대기 중일 때 호출하면 `std::logic_error`를 던집니다.
 - 따로 띄운 작업이 읽는 중에 핸들러가 반환하면, 서버는 그 읽기가 끝난 뒤(최대 `Timeouts::body`)에 응답을 보냅니다.
-- `Router`나 `http::run`에 등록해야 조각으로 받습니다. `Router`를 다른 함수로 감싸면 본문을 전부(최대 1 MiB) 받은 뒤 한 조각으로 전달합니다.
+- `Router`나 `http::run`에 등록해야 조각으로 받습니다. `Router`를 다른 함수로 감싸면 본문을 전부(최대 `Limits::max_body`) 받은 뒤 한 조각으로 전달합니다.
 
 ### 크기와 시간 제한
 
@@ -293,8 +299,10 @@ http::run({.host = "0.0.0.0", .port = 8080, .threads = 4}, router);
 | `timeouts` | 아래 표 | |
 | `limits` | 아래 표 | |
 | `certificate`, `private_key` | 없음 | PEM 파일 경로. 지정하면 [HTTPS](11-http2.md#https) |
+| `shutdown_timeout` | 10초 | [종료](12-service.md#종료)할 때 처리 중인 요청을 기다리는 시간 |
+| `reload_certificate_on_sighup` | `false` | SIGHUP에 [인증서를 다시 읽습니다](12-service.md#인증서-교체). |
 
-`http::run`은 SIGINT 또는 SIGTERM을 받으면 서버를 멈추고 반환합니다. 한 프로세스에서 `run` 하나만 실행할 수 있습니다.
+`http::run`은 SIGINT 또는 SIGTERM을 받으면 처리 중인 요청을 [마친 뒤](12-service.md#종료) 반환합니다. 한 프로세스에서 `run` 하나만 실행할 수 있습니다.
 
 ## 멀티스레드
 
@@ -365,6 +373,7 @@ itda::Async<Response> report(Request) {
 |---|---|---|
 | `max_connections` | 0 | 동시 연결 수. 0은 `ulimit -n`을 기준으로 정합니다. 초과한 연결에는 503을 보냅니다. `threads`가 2 이상이면 스레드 수로 나눠 스레드마다 적용합니다. |
 | `accept_backoff` | 50ms | fd나 메모리가 부족할 때 `accept`를 쉬는 시간 |
+| `max_body` | 1 MiB | 전부 받는 본문(`request.body`)의 최대 크기 |
 | `max_streamed_body` | 100 MiB | `http::Body`로 받는 본문의 최대 크기 |
 | `min_body_rate` | 1024 | `http::Body`로 받는 본문의 최소 속도(초당 바이트). 0은 검사하지 않음 |
 | `max_message_size` | 1 MiB | 받는 WebSocket 메시지의 최대 크기 |
@@ -372,7 +381,7 @@ itda::Async<Response> report(Request) {
 | `http2` | `true` | [HTTP/2](11-http2.md) 사용 |
 | `min_compress_size` | 1024 | [압축 모듈](#응답-압축)이 있을 때 압축할 응답의 최소 크기. 0은 압축하지 않음 |
 
-헤더는 최대 8 KiB, 전부 받는 본문은 최대 1 MiB입니다.
+헤더는 최대 8 KiB입니다.
 
 ## 오류 응답
 
@@ -395,7 +404,7 @@ if (!number) throw http::Error(400, "not a number");
 |---|---|
 | 잘못된 요청 줄이나 헤더, `Host` 누락 또는 중복 | 400 |
 | 잘못된 `Content-Length`, `Transfer-Encoding`과 `Content-Length` 동시 사용, 잘못된 chunk | 400 |
-| 본문이 1 MiB 초과 (`http::Body`는 `max_streamed_body` 초과) | 413 |
+| 본문이 `max_body` 초과 (`http::Body`는 `max_streamed_body` 초과) | 413 |
 | 헤더 또는 트레일러가 8 KiB 초과 | 431 |
 | chunked가 아닌 `Transfer-Encoding` | 501 |
 | 지원하지 않는 HTTP 버전 | 505 |
