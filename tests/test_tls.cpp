@@ -16,6 +16,7 @@
 #include <string>
 #include <sys/socket.h>
 #include <thread>
+#include <vector>
 #include <unistd.h>
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
@@ -444,6 +445,29 @@ Task<> password_checks(EventLoop &loop) {
     ticks->done = true;
     CHECK(ticks->count > 5); // the loop went on meanwhile
     loop.stop();
+}
+
+// serve_tls reports responses as serve does, over HTTP/1.1 and HTTP/2.
+void test_monitor(const std::filesystem::path &dir) {
+    TlsContext context((dir / "cert.pem").string(), (dir / "key.pem").string());
+    const auto entries = std::make_shared<std::vector<http::LogEntry>>();
+    const http::Metrics metrics;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve_tls(loop, listener, context, [](http::Request) -> Async<http::Response> { co_return http::Response{.body = "ok"}; }, {}, {},
+                               {.log = [entries](const http::LogEntry &e) { entries->push_back(e); }, .metrics = metrics}));
+    loop.spawn([](EventLoop &loop, std::uint16_t port, std::string ca) -> Task<> {
+        for (const bool http2 : {false, true}) {
+            http::ClientOptions options{.ca_file = ca};
+            options.http2 = http2;
+            CHECK((co_await http::get("https://localhost:" + std::to_string(port) + "/a", options)).body == "ok");
+        }
+        co_await sleep_for(std::chrono::milliseconds(50));
+        loop.stop();
+    }(loop, listener.port(), (dir / "cert.pem").string()));
+    loop.run();
+    CHECK(entries->size() == 2 && (*entries)[0].major_version == 1 && (*entries)[1].major_version == 2 && (*entries)[1].path == "/a");
+    CHECK(metrics.text().find("itda_requests_total{status=\"200\"} 2\n") != std::string::npos);
 }
 
 void test_passwords() {
@@ -882,6 +906,7 @@ int main() {
     test_reload_and_resumption(dir);
     test_reload_on_sighup(dir);
     test_passwords();
+    test_monitor(dir);
     test_client_certificate(dir);
     test_optional_certificate_and_revocation(dir);
     test_ktls(dir);

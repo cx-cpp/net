@@ -200,6 +200,92 @@ itda::Async<Response> upload(http::Request request, http::Body body) {
 - 크기 제한은 본문 전체에 적용합니다. `request.multipart()`는 `Limits::max_body`(기본 1 MiB), `http::Multipart`는 `Limits::max_streamed_body`(기본 100 MiB)입니다.
 - 파트 하나의 헤더는 8 KiB까지입니다.
 
+## 접근 로그와 메트릭
+
+`Options::monitor`에 지정합니다. 지정하지 않으면 아무것도 기록하지 않습니다.
+
+```cpp
+#include <ieum/itda/http.hpp>
+
+namespace http = ieum::itda::http;
+
+// /metrics는 같은 컴퓨터에서만 볼 수 있게 합니다.
+std::optional<http::Response> local_only(const http::Request &request) {
+    if (request.path_view() == "/metrics" && request.remote_address != "127.0.0.1") return http::Response{.status = 404};
+    return std::nullopt;
+}
+
+http::Response hello() { return http::Response::text("hello\n"); }
+
+int main() {
+    http::Metrics metrics;
+    http::Router router;
+    router.use(local_only);
+    router.get("/", hello).get("/metrics", metrics);
+    http::run({.host = "0.0.0.0", .monitor = {.log = http::access_log(), .metrics = metrics}}, router);
+}
+```
+
+프록시 뒤에 두면 모든 요청의 주소가 프록시 주소가 됩니다. 그때는 프록시에서 `/metrics`를 막으세요.
+
+### 접근 로그
+
+`http::access_log(fd)`는 응답마다 한 줄을 씁니다. `fd`를 생략하면 표준 출력(1)입니다.
+
+```
+2026-12-14T03:20:00.123Z 203.0.113.7 GET /users/7 200 0.412ms HTTP/1.1
+```
+
+시각(UTC), 클라이언트 주소, 메서드, 경로, 상태, 걸린 시간, 프로토콜 순서입니다. 쿼리는 적지 않습니다. 해석하지 못한 요청은 메서드와 경로가 `-`입니다.
+
+- 별도 스레드가 모아서 씁니다(최대 20 ms 지연). 디스크나 파이프가 느려도 서버는 기다리지 않습니다.
+- 밀린 로그가 4 MB를 넘으면 새 줄을 버리고 버린 수를 표준 오류에 적습니다.
+- 마지막 복사본이 사라질 때 남은 줄을 씁니다. 강제 종료하면 마지막 줄들은 사라질 수 있습니다.
+
+다른 형식이 필요하면 함수를 지정합니다. 이 함수는 이벤트 루프의 스레드에서 실행되므로 블로킹하면 안 되고, `threads`가 2 이상이면 여러 스레드에서 동시에 호출됩니다.
+
+```cpp
+void report_errors(const http::LogEntry &entry) {
+    if (entry.status >= 500) std::fprintf(stderr, "%d %s %s\n", entry.status, entry.method.c_str(), entry.path.c_str());
+}
+```
+
+| `LogEntry` | 내용 |
+|---|---|
+| `method`, `path` | 쿼리를 뺀 경로 |
+| `remote_address` | `Request::remote_address`와 같음 |
+| `status` | 응답 상태. WebSocket 수락은 101(HTTP/2는 200) |
+| `major_version` | 1 또는 2 |
+| `duration` | 요청 헤더를 받은 뒤 응답을 다 쓸 때까지 |
+
+핸들러 시간 초과(503), 예외(500), 본문 크기 초과(413), 잘못된 요청(400, 431)도 기록합니다. 연결 수 제한으로 거절한 연결, 요청을 다 보내기 전에 끊은 연결, WebSocket 메시지는 기록하지 않습니다.
+
+### 메트릭
+
+`http::Metrics`는 핸들러로 등록하면 Prometheus 텍스트 형식을 응답합니다. 복사본과 모든 스레드가 값을 공유합니다.
+
+| 이름 | 종류 | 내용 |
+|---|---|---|
+| `itda_requests_total{status}` | counter | 상태별 응답 수 |
+| `itda_request_duration_seconds` | histogram | 걸린 시간. 1 ms, 5 ms, 10 ms, 50 ms, 100 ms, 500 ms, 1초, 5초 |
+| `itda_connections` | gauge | 열려 있는 연결 |
+| `itda_connections_rejected_total` | counter | `max_connections`를 넘어 거절한 연결 |
+
+경로별 값은 없습니다.
+
+### 비용
+
+서버 스레드 2개에서 작은 응답을 반복했을 때 요청 하나가 쓴 서버 CPU 시간입니다. 2026-12-14, vCPU 6개 가상 머신의 loopback에서 `wrk -c64`로 5초씩 12회 잰 중앙값입니다.
+
+| 설정 | CPU/요청 | 처리량 |
+|---|---|---|
+| 끔 | 13.9 µs | 143,121 req/s |
+| 메트릭 | 14.1 µs | 141,360 req/s |
+| 접근 로그(파일) | 14.9 µs | 133,976 req/s |
+| 둘 다 | 15.2 µs | 130,659 req/s |
+
+가상 머신의 편차가 커서 0.3 µs 안팎의 차이는 구분하지 못합니다.
+
 ## 종료
 
 `http::run`은 SIGINT나 SIGTERM을 받으면 다음 순서로 종료합니다.

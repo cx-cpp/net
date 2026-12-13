@@ -1,5 +1,6 @@
 #include "accept_internal.hpp"
 #include "http1_internal.hpp"
+#include "monitor_internal.hpp"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/eventfd.h>
@@ -63,11 +64,13 @@ Live::Live(Shared &server, int socket) : shared(server), fd(socket) {
     }
     address = text;
     shared.live.insert(this);
+    if (shared.monitor.metrics) MetricsAccess::connection(*shared.monitor.metrics, 1);
 }
 
 Live::~Live() {
     shared.live.erase(this);
     --shared.active;
+    if (shared.monitor.metrics) MetricsAccess::connection(*shared.monitor.metrics, -1);
 }
 
 void Live::drain() noexcept {
@@ -101,7 +104,9 @@ Task<bool> shutdown(std::chrono::milliseconds timeout) {
     co_return true;
 }
 
-Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts, Limits limits) { return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, true, plain_session); }
+Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts, Limits limits, Monitor monitor) {
+    return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, std::move(monitor), true, plain_session);
+}
 
 namespace {
 // What the signal handler reaches. It may only do what is safe there: atomics, write(2) and EventLoop::stop.
@@ -183,7 +188,7 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::vector<EventLoop *> all;
     for (const auto &loop : loops) all.push_back(loop.get());
     for (std::size_t i = 0; i < count; ++i) // each loop gets a copy of the handler
-        loops[i]->spawn(tls ? g_serve_tls(*loops[i], *listeners[i], tls.get(), handler, options.timeouts, limits) : serve(*loops[i], *listeners[i], handler, options.timeouts, limits));
+        loops[i]->spawn(tls ? g_serve_tls(*loops[i], *listeners[i], tls.get(), handler, options.timeouts, limits, options.monitor) : serve(*loops[i], *listeners[i], handler, options.timeouts, limits, options.monitor));
 
     const bool hangup = tls && options.reload_certificate_on_sighup;
     std::function<void()> reload;

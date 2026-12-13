@@ -279,6 +279,7 @@ void H2::header_block() {
     if (draining || tasks.size() + static_cast<std::size_t>(waiting) >= max_streams) return reset(id, refused_stream); // the client may try again elsewhere
     auto stream = std::make_shared<H2Stream>();
     stream->send_window = initial_window_;
+    if (watched(*monitor)) stream->started = Clock::now();
     streams_.emplace(id, stream);
     const bool ended = block_flags_ & end_stream;
     if (too_large) {
@@ -287,6 +288,7 @@ void H2::header_block() {
     }
     std::string protocol;
     if (!make_request(fields, stream->request, stream->expected, protocol)) return reset(id, protocol_error);
+    if (watched(*monitor)) stream->method = stream->request.method, stream->path = stream->request.path();
     if (!protocol.empty()) {
         if (ended) return reset(id, protocol_error);
         if (protocol != "websocket") return start(id, 501);
@@ -305,6 +307,12 @@ void H2::header_block() {
     if (std::exchange(stream->expect_continue, false)) send_continue(id);
     if (stream->expected && *stream->expected > max_body_) return start(id, 413);
     stream->body_deadline = Clock::now() + timeouts_.body;
+}
+
+Report H2::report(const H2Stream &stream) const {
+    Report report(*monitor, remote_address, 2, stream.started);
+    report.request(stream.method, stream.path);
+    return report;
 }
 
 void H2::end_request(std::uint32_t id) {
@@ -402,6 +410,7 @@ Task<> H2::serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std:
     }
     frame(headers_frame, end_headers, id, block);
     frame(window_frame, 0, id, u32(stream_window - default_window));
+    { Report accepted = report(*stream); accepted.status(200); }
     stream->request.upgrade = state;
     stream->socket = state;
     if (draining) state->close(1001, "server shutting down");
@@ -554,6 +563,8 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
 
 Task<> H2::respond(std::uint32_t id, std::shared_ptr<H2Stream> stream, Response response, bool head_only) {
     if (stream->reset || dead) co_return;
+    Report sent_report = report(*stream); // made when this returns
+    sent_report.status(response.status);
     const bool bodiless = response.status == 204 || response.status == 304;
     const auto source = response.body_stream;
     std::optional<std::uint64_t> length = response.body.size();

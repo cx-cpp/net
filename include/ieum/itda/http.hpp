@@ -238,13 +238,50 @@ struct Limits {
     std::size_t min_compress_size = 1024; // with the compression module: smallest text or JSON response body sent gzipped; 0 means none
 };
 
+// One response the server sent.
+struct LogEntry {
+    std::string method = "-", path = "-"; // path without the query; "-" when the request could not be parsed
+    std::string remote_address{};         // as Request::remote_address
+    int status = 0;                       // 101 (200 over HTTP/2) for an accepted WebSocket
+    int major_version = 1;                // 1 or 2
+    std::chrono::microseconds duration{}; // from the end of the request header to the response being written
+};
+
+// Writes one line per response to fd (1: standard output) from a thread of its own, so a slow disk or pipe never holds up
+// a server; lines that cannot keep up are dropped and counted on standard error. What is left is written when the last copy is gone.
+//     2026-12-14T03:20:00.123Z 203.0.113.7 GET /users/7 200 0.412ms HTTP/1.1
+std::function<void(const LogEntry &)> access_log(int fd = 1);
+
+namespace detail { struct MetricsAccess; }
+
+// Counts of what the servers did, in the Prometheus text format. Copies share the counts and any thread may use them.
+//     http::Metrics metrics;  router.get("/metrics", metrics);  http::run({.monitor = {.metrics = metrics}}, router);
+class Metrics {
+public:
+    Metrics();
+    Response operator()() const; // as a handler
+    std::string text() const;    // itda_requests_total{status}, itda_request_duration_seconds, itda_connections, itda_connections_rejected_total
+
+private:
+    friend struct detail::MetricsAccess;
+    struct Store;
+    std::shared_ptr<Store> store_;
+};
+
+// What a server tells about its work; empty costs next to nothing. log runs on the thread of the loop, so it must not block,
+// and from several threads at once when there are several.
+struct Monitor {
+    std::function<void(const LogEntry &)> log{};
+    std::optional<Metrics> metrics{};
+};
+
 // Lets the servers running on this loop finish: they stop accepting, close idle connections, answer what is being served with
 // "Connection: close" (GOAWAY over HTTP/2, a close frame on WebSockets) and wait for the connections to end. False when some are
 // left after timeout; they end when the loop is destroyed. run() does this on SIGINT and SIGTERM.
 Task<bool> shutdown(std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
 // Accepts connections until the loop stops or shutdown() is called.
-Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {});
+Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {}, Monitor monitor = {});
 
 // Client: no redirects, no connection reuse; https:// needs the TLS module (link ieum::itda_tls and include ieum/itda/tls.hpp). The response body is limited to max_body_size.
 // Throws std::invalid_argument for a bad URL, method or header, std::system_error on socket errors or timeout, std::runtime_error for a malformed response.
@@ -312,6 +349,7 @@ struct Options {
     // SIGINT and SIGTERM let requests finish for this long (see shutdown()); a second signal stops at once, and so does 0.
     std::chrono::milliseconds shutdown_timeout{10'000};
     bool reload_certificate_on_sighup = false; // with HTTPS: SIGHUP reads the certificate and key files again (TlsContext::reload)
+    Monitor monitor{};                         // access log and metrics: {.log = http::access_log(), .metrics = metrics}
 };
 
 class Router;
@@ -319,7 +357,7 @@ class Router;
 namespace detail {
 void run_impl(const Options &options, Handler handler);
 using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls, const std::string &ocsp_response);
-using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
+using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits, Monitor monitor);
 using ReloadTls = void (*)(void *context);
 void set_tls_server(MakeTls make, ServeTls serve, ReloadTls reload) noexcept; // called by the TLS module
 

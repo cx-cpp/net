@@ -3,6 +3,7 @@
 #include "coroutine_internal.hpp"
 #include "http2_frames_internal.hpp"
 #include "connection_internal.hpp"
+#include "monitor_internal.hpp"
 #include "http_internal.hpp"
 #include <deque>
 #include <map>
@@ -33,6 +34,8 @@ struct H2Stream {
     bool tunnel = false, timed = false, ended = false; // timed: the deadline of the read passed; ended: END_STREAM was sent
     std::weak_ptr<struct WsState> socket{}; // weak: the state refers back to this stream
     Deadline tunnel_deadline = no_deadline;
+    std::string method{}, path{};           // for the report, kept only by a watched server
+    Deadline started{};
 };
 
 struct WsState;
@@ -51,6 +54,7 @@ public:
     EventLoop &loop;
     int fd; // -1 once the connection is closed
     std::string client_name{}, remote_address{}; // of every request on this connection
+    const Monitor *monitor = nullptr;
     std::string out{};
     std::uint64_t queued = 0, written = 0;
     bool dead = false, closing = false; // closing: GOAWAY is queued or the peer is gone
@@ -60,6 +64,7 @@ public:
 
 private:
     friend struct H2Tunnel;
+    Report report(const H2Stream &stream) const; // of the response to its request
     void start_tunnel(std::uint32_t id, const WebSocketHandler &socket);
     Task<> serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state, const WebSocketHandler &socket);
     void wake_reader_when_done(); // while draining
@@ -127,6 +132,7 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, sizes);
     h2->client_name = client_name(stream);
     h2->remote_address = live.address;
+    h2->monitor = &live.shared.monitor;
     struct Registered { Live &live; ~Registered() { live.h2 = nullptr; } } registered{live};
     live.h2 = h2.get();
     if (live.shared.draining) h2->drain();

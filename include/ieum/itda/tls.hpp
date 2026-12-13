@@ -119,7 +119,7 @@ private:
 
 namespace http {
 // Like serve, but every connection is TLS; Timeouts::handshake limits the handshake and the context must outlive the loop.
-Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts = {}, Limits limits = {});
+Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts = {}, Limits limits = {}, Monitor monitor = {});
 namespace detail {
 void enable_https(); // lets http::get and friends open https:// URLs
 inline const bool https_enabled = (enable_https(), true); // including this header is what turns it on

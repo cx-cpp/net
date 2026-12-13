@@ -647,8 +647,8 @@ std::shared_ptr<void> make_context(const std::string &certificate, const std::st
     return context;
 }
 void reload_context(void *context) { static_cast<TlsContext *>(context)->reload(); }
-Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits) {
-    return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits);
+Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits, Monitor monitor) {
+    return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits, std::move(monitor));
 }
 } // namespace
 
@@ -657,8 +657,8 @@ void detail::enable_https() {
     detail::set_tls_server(&make_context, &serve_context, &reload_context);
 }
 
-Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts, Limits limits) {
-    return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, false, [&context](TcpStream stream, std::shared_ptr<detail::Shared> shared) { return tls_session(std::move(stream), std::move(shared), &context); });
+Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts, Limits limits, Monitor monitor) {
+    return detail::accept_loop(loop, listener, std::move(handler), timeouts, limits, std::move(monitor), false, [&context](TcpStream stream, std::shared_ptr<detail::Shared> shared) { return tls_session(std::move(stream), std::move(shared), &context); });
 }
 
 } // namespace http
