@@ -592,6 +592,9 @@ void test_websocket_streams() {
             c.send(frame(data, 0, 5, "\x81\x01x")); // not masked: 1002, then END_STREAM
             f = c.next();
             CHECK(f.type == data && f.payload == std::string("\x88\x02\x03\xea", 4));
+            const auto sent = Clock::now();
+            f = c.next(); // END_STREAM follows at once, without waiting for this side
+            CHECK(f.type == data && f.stream == 5 && (f.flags & 1) && f.payload.empty() && Clock::now() - sent < 500ms);
             c.send(open_socket(7));
             f = c.next();
             while (f.stream != 7) f = c.next();

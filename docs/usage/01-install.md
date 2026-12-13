@@ -11,14 +11,14 @@ cmake_minimum_required(VERSION 3.22)
 project(app LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.2.0)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG main)
 FetchContent_MakeAvailable(ieum)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE ieum::itda)
 ```
 
-`GIT_TAG`에는 릴리스 태그를 지정합니다. 개발 중인 최신 코드를 받으려면 `main`을 지정합니다.
+이 문서는 `main` 브랜치를 기준으로 합니다. 마지막 릴리스 `v0.2.0`에는 미들웨어, CORS, 쿠키, 세션, 요청 수 제한, 비밀번호 해시, 파일 업로드 폼(multipart), 서버 응답 압축, io_uring이 없습니다. 항상 같은 코드로 빌드하려면 `GIT_TAG`에 `main` 대신 커밋 해시를 지정하세요.
 
 ## add_subdirectory
 

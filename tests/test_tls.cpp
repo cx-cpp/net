@@ -186,8 +186,22 @@ void test_websocket(TlsContext &context) {
         CHECK(SSL_read(ssl, buffer.data(), buffer.size()) == 2);
         CHECK(SSL_read(ssl, buffer.data(), buffer.size()) <= 0);
         SSL_free(ssl);
-        SSL_CTX_free(ctx);
         ::close(fd);
+        // After a violation the server sends a close frame and close_notify without waiting for the client.
+        ssl = SSL_new(ctx);
+        const int bad = open_to(port);
+        const timeval limit{.tv_sec = 5, .tv_usec = 0};
+        ::setsockopt(bad, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        SSL_set_fd(ssl, bad);
+        const std::string unmasked = request + "\x81\x01x";
+        CHECK(SSL_connect(ssl) == 1 && SSL_write(ssl, unmasked.data(), static_cast<int>(unmasked.size())) > 0);
+        in.clear();
+        int n;
+        while ((n = SSL_read(ssl, buffer.data(), buffer.size())) > 0) in.append(buffer.data(), static_cast<std::size_t>(n));
+        CHECK(SSL_get_error(ssl, n) == SSL_ERROR_ZERO_RETURN && in.substr(head_end(in)) == std::string("\x88\x02\x03\xea", 4));
+        SSL_free(ssl);
+        ::close(bad);
+        SSL_CTX_free(ctx);
         loop.stop();
     });
     loop.run();

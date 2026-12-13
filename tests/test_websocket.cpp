@@ -1,4 +1,5 @@
 #include "ieum/itda/http.hpp"
+#include "../src/http_internal.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <cstdio>
@@ -161,6 +162,8 @@ struct Client {
         buffer.erase(0, n);
         return true;
     }
+    // True when the server ended TCP cleanly without waiting for this side: a reset or silence is false.
+    bool eof() { char byte; return buffer.empty() && ::recv(fd, &byte, 1, 0) == 0; }
     // The next frame from the server as {first byte, payload}; {-1, ""} when the connection ended.
     std::pair<int, std::string> frame() {
         std::string start, extra, payload;
@@ -290,11 +293,67 @@ void test_violations() {
             const auto client = open(port, "/echo");
             client->raw(input);
             CHECK(client->frame() == std::pair(close_frame, code_of(code)));
-            ::shutdown(client->fd, SHUT_WR);
-            CHECK(client->frame().first == -1);
+            CHECK(client->eof());
         }
+
+        // What the peer still sends is read, so that no reset takes the close frame with it.
+        const auto late = open(port, "/echo");
+        late->raw(frame(text, "x", false) + std::string(4 * 1024 * 1024, 'z'));
+        late->raw(frame(close_frame, code_of(1002)));
+        CHECK(late->frame() == std::pair(close_frame, code_of(1002)));
+        CHECK(late->eof());
+
+        // But not for long: a peer that goes on sending is cut off.
+        const auto endless = open(port, "/echo");
+        endless->raw(frame(text, "x", false));
+        CHECK(endless->frame() == std::pair(close_frame, code_of(1002)));
+        CHECK(endless->eof());
+        const auto start = Clock::now();
+        while (::send(endless->fd, "more", 4, MSG_NOSIGNAL) > 0 && Clock::now() - start < 4s) std::this_thread::sleep_for(10ms);
+        CHECK(Clock::now() - start < 3s);
     });
-    CHECK(seen->ended == 17);
+    CHECK(seen->ended == 19);
+}
+
+// The client does the same when the server is the one that breaks the protocol.
+void test_client_violation() {
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    socklen_t size = sizeof address;
+    CHECK(::bind(listener, reinterpret_cast<const sockaddr *>(&address), size) == 0 && ::listen(listener, 1) == 0);
+    CHECK(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size) == 0);
+    std::thread server([&] {
+        const int fd = ::accept(listener, nullptr, nullptr);
+        const timeval limit{.tv_sec = 5, .tv_usec = 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        std::string in;
+        std::array<char, 4096> chunk;
+        const auto more = [&] {
+            const auto n = ::recv(fd, chunk.data(), chunk.size(), 0);
+            if (n > 0) in.append(chunk.data(), static_cast<std::size_t>(n));
+            return n;
+        };
+        while (in.find("\r\n\r\n") == std::string::npos) CHECK(more() > 0);
+        const auto at = in.find(": ", in.find("ec-WebSocket-Key")) + 2;
+        const std::string key = in.substr(at, in.find('\r', at) - at);
+        in.clear();
+        const std::string reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+                                  http::detail::websocket_accept(key) + "\r\n\r\n" + frame(text, "x"); // a server must not mask
+        CHECK(::send(fd, reply.data(), reply.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(reply.size()));
+        ssize_t n;
+        while ((n = more()) > 0) {}
+        CHECK(n == 0 && in.size() == 8 && static_cast<unsigned char>(in[0]) == close_frame); // a masked close frame, then the end
+        ::close(fd);
+    });
+    block_on([](std::uint16_t port) -> Task<> {
+        WebSocket ws = co_await http::connect_websocket("ws://127.0.0.1:" + std::to_string(port) + "/");
+        CHECK(!co_await ws.receive() && ws.close_code() == 1002);
+        co_await sleep_for(100ms);
+    }(ntohs(address.sin_port)));
+    server.join();
+    ::close(listener);
 }
 
 void test_endings() {
@@ -600,6 +659,7 @@ int main() {
     test_handshake();
     test_messages();
     test_violations();
+    test_client_violation();
     test_endings();
     test_chat();
     test_limits_and_misuse();

@@ -13,6 +13,7 @@ struct ClientStream {
     std::unique_ptr<detail::Connection> connection;
     Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) { return connection->read_some(buffer, deadline); }
     Task<> write_all(std::span<const std::byte> data, Deadline deadline) { return connection->write_all(data, deadline); }
+    void shutdown_send() noexcept { connection->shutdown_send(); }
     void close() noexcept {}
 };
 

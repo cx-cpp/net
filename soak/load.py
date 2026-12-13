@@ -244,7 +244,7 @@ async def service():  # the gates, CORS, wildcard routes and rate limiting
         ok("denied") if status == 403 else bad(f"denied {status}")
         client = f"x-client: {rnd.randint(0, 5000)}\r\n".encode()
         codes = collections.Counter([(await request(r, w, "GET", "/limited", client))[0] for _ in range(rnd.choice([3, 80]))])
-        ok("limited") if set(codes) <= {200, 429} and codes[200] else bad(f"limited {dict(codes)}")
+        ok("limited") if set(codes) <= {200, 429} else bad(f"limited {dict(codes)}")  # all 429: a client drawn again
         if codes[429]: ok("429")
     finally:
         drop(w)
