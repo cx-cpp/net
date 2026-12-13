@@ -23,6 +23,7 @@ libFuzzer로 itda에 무작위 입력을 넣어 크래시, 메모리 오류, 잘
 | `json` | `Json::parse`와 `dump` | 왕복한 값이 다르면 실패 |
 | `client` | 클라이언트의 URL과 응답 해석 | - |
 | `message` | 클라이언트가 보내는 요청 헤더와 서버가 보내는 응답 헤더 | 받아들인 값 때문에 줄이 늘어나면(헤더 주입) 실패 |
+| `multipart` | `multipart/form-data` 해석기 | 나눠 준 결과가 한 번에 준 결과와 다르면 실패 |
 | `tls` | 소켓 위의 TLS 서버: 핸드셰이크, SNI, ALPN, 클라이언트 인증서, 그 위의 HTTP, 깨뜨린 바이트와 TLS가 아닌 입력 | `client_name`이 인증서의 CN과 다르면 실패 (NUL, CN 없음, 긴 CN 포함) |
 | `fetch` | `connect`, `fetch`, `connect_websocket`: 루프백의 서버가 입력을 응답으로 보냅니다. HTTP/1.1, HTTP/2, WebSocket, http, https, IPv4, IPv6, 시간 초과 | - |
 | `threads` | 루프 2개의 WebSocket에 다른 스레드가 `send`, `post`, `close`, `Group`을 호출. `offload` 사용 | ThreadSanitizer의 데이터 경합 |
@@ -133,9 +134,9 @@ python3 libs/itda/fuzz/seeds.py corpus
 build-fuzz/libs/itda/itda_fuzz_server -max_total_time=3600 -timeout=10 -dict=libs/itda/fuzz/http.dict corpus/server
 ```
 
-- 대상 이름을 바꿔 가며 실행하세요: `server`, `socket`, `files`, `split`, `hpack`, `json`, `client`, `message`, `tls`, `fetch`, `threads`.
+- 대상 이름을 바꿔 가며 실행하세요: `server`, `socket`, `files`, `split`, `hpack`, `json`, `client`, `message`, `multipart`, `tls`, `fetch`, `compress`, `threads`.
 - `threads`는 `-timeout=0`으로 실행하세요. 타이머 신호가 있으면 ThreadSanitizer가 잘못된 경고를 냅니다. `-dict` 옵션은 필요 없습니다.
 - 문제를 찾으면 `crash-...` 파일이 남습니다. 대상 프로그램에 그 파일을 인자로 주면 재현됩니다.
 - 고친 뒤에는 `libs/itda/tests`에 회귀 테스트를 추가하세요.
-- CI는 push마다 대상 11개를 45초씩 실행합니다. 코드를 크게 바꾼 뒤에는 길게 실행하세요.
+- CI는 push마다 대상 12개를 45초씩 실행합니다. 코드를 크게 바꾼 뒤에는 길게 실행하세요.
 - 입력 모음(`corpus`)은 저장소에 넣지 않았습니다. 새로 실행하면 `seeds.py`의 시작 입력부터 다시 늘어납니다.

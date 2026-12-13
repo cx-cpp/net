@@ -55,10 +55,10 @@ S=vendor/ieum/libs/itda/src
 g++ -std=c++20 -O2 -pthread -I vendor/ieum/libs/itda/include main.cpp \
     $S/event_loop.cpp $S/tcp.cpp $S/http_message.cpp $S/http_router.cpp $S/http_server.cpp $S/http_client.cpp \
     $S/http_files.cpp $S/http2.cpp $S/hpack.cpp $S/websocket.cpp $S/websocket_client.cpp $S/http2_client.cpp $S/http2_tunnel.cpp \
-    $S/udp.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
+    $S/udp.cpp $S/multipart.cpp $S/rate_limit.cpp $S/session.cpp $S/encoding.cpp $S/worker.cpp $S/json.cpp -o app
 ```
 
-TLS를 사용하면 `$S/tls.cpp`를 추가하고 `-lssl -lcrypto`를 링크합니다.
+TLS를 사용하면 `$S/tls.cpp $S/password.cpp`를 추가하고 `-lssl -lcrypto`를 링크합니다.
 
 ## CMake 대상
 

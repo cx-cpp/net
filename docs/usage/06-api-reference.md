@@ -77,8 +77,10 @@
 | `Header { name, value }` | 헤더 한 줄 |
 | `Request` | `method`, `target`, `body`, `major_version`, `minor_version`, `headers`, `params`, `client_name` |
 | `Body` | 조각으로 받는 요청 본문. `Async<std::optional<std::string>> next()` |
-| `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `path`, `header_view`, `path_view` |
-| `Response` | `status`, `headers`, `body`, `header(name)` |
+| `Request`의 함수 | `header`, `param`, `param_int`, `query`, `query_int`, `json`, `has_header`, `has_param`, `has_query`, `cookie`, `has_cookie`, `multipart`, `path`, `header_view`, `path_view` |
+| `Response` | `status`, `headers`, `body`, `header(name)`, `set_cookie(cookie)` |
+| `Cookie`, `Part` | [쿠키](12-service.md#쿠키), [업로드](12-service.md#파일-업로드-multipartform-data) |
+| `Multipart(request, body)` | `next`, `read`. [업로드](12-service.md#파일-업로드-multipartform-data) |
 | `Response`의 정적 함수 | `text`, `html`, `json`, `redirect`, `file`, `stream` |
 | `Error(status, message)` | 핸들러에서 던지면 해당 상태로 응답합니다. |
 | `BadRequest` | 400 |
@@ -87,7 +89,11 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files` |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use` |
+| `Next`, `Middleware`, `cors(options)`, `CorsOptions` | [미들웨어](12-service.md#미들웨어) |
+| `Gate rate_limit(RateLimit)` | [요청 수 제한](12-service.md#요청-수-제한) |
+| `Sessions(SessionOptions)` | `start`, `get`, `set`, `end`, `size`. [세션](12-service.md#세션) |
+| `Task<bool> shutdown(timeout)` | 이 루프의 서버를 [마무리합니다](12-service.md#종료). |
 | `WebSocket` | `receive`, `binary`, `protocol`, `send`, `send_binary`, `post`, `post_binary`, `close`, `is_open`, `close_code`. [10장](10-websocket.md) |
 | `connect_websocket(url, options)` | `ws://`, `wss://`에 연결해 `WebSocket`을 돌려줍니다. [10장](10-websocket.md#클라이언트) |
 | `Group` | `add`, `remove`, `post`, `post_binary`, `members`, `size`. 모든 함수는 스레드에 안전합니다. |
@@ -95,9 +101,9 @@
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
 | `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
-| `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key` |
+| `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key`, `ktls`, `ocsp_response`, `shutdown_timeout`, `reload_certificate_on_sighup` |
 | `Timeouts` | `idle`, `header`, `body`, `body_rate_window`, `write`, `handshake`, `handler`, `ping` |
-| `Limits` | `max_connections`, `accept_backoff`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2`, `min_compress_size` |
+| `Limits` | `max_connections`, `accept_backoff`, `max_body`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2`, `min_compress_size` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |
 
 ### 클라이언트
@@ -123,6 +129,9 @@
 | 이름 | 설명 |
 |---|---|
 | `TlsContext(certificate_chain_pem, private_key_pem)` | 서버 설정. 인자는 파일 경로입니다. |
+| `TlsContext::reload()` | 인증서, 키, CA, CRL, OCSP 파일을 다시 읽습니다. |
+| `TlsStream::reuse_session(key)`, `resumed()` | 클라이언트의 TLS 세션 재사용 |
+| `hash_password(password)`, `verify_password(password, stored)` | `<ieum/itda/password.hpp>`. [비밀번호](12-service.md#비밀번호) |
 | `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |

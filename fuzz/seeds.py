@@ -28,6 +28,9 @@ chunked = b"Transfer-Encoding: chunked\r\n"
 write("server", *(bytes([piece]) + data for piece in (0, 7) for data in [
     request(b"GET /a/1?q=%41+b", b"x: y\r\n") + request(b"GET /stream", b"Connection: close\r\n"),
     request(b"POST /json", b"Content-Length: 9\r\n", b'{"a":[1]}'),
+    request(b"GET /w/a/b?v=1", b"Cookie: c=1; d=\"2\"\r\nOrigin: http://ok\r\n") + request(b"OPTIONS /w/a", b"Origin: http://ok\r\nAccess-Control-Request-Method: PUT\r\n"),
+    request(b"POST /form", b"Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 58\r\n", b'--b\r\nContent-Disposition: form-data; name=a\r\n\r\nvalue\r\n--b--'),
+    request(b"POST /parts", b"Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 58\r\n", b'--b\r\nContent-Disposition: form-data; name=a\r\n\r\nvalue\r\n--b--'),
     request(b"POST /json", chunked, b"3;e=1\r\n[1,\r\n2\r\n2]\r\n0\r\nT: v\r\n\r\n"),
     request(b"POST /upload", chunked + b"Expect: 100-continue\r\n", b"3\r\nabc\r\n0\r\n\r\n"),
     upgrade + ws(0x01, b"he") + ws(0x89, b"p") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"),
@@ -54,6 +57,8 @@ write("socket", *(bytes([how]) + data for how in (0, 5, 0x40, 0x80) for data in 
     request(b"GET /static/big.bin") * 3, request(b"POST /", b"Content-Length: 3\r\n", b"abc") + request(b"GET /static/a.txt")]))
 write("files", b"big.bin\nbytes=0-1,5-9,-3", b"a.txt\nbytes=1-3", b"big.bin\nbytes=-70000\nSun, 06 Nov 1994 08:49:37 GMT", b"a.txt\n\n\n*\nSun, 06 Nov 2094 08:49:37 GMT", b"a.txt", b"sub", b"big.bin", b"link.txt", b"up/secret.txt", b"%2e%2e/secret.txt", b"sub/../a.txt")
 write("split", b"\x003\r\nabc\r\n0\r\nT: v\r\n\r\nrest", b"\x01" + ws(0x01, b"he") + ws(0x80, b"llo") + ws(0x88, b"\x03\xe8"))
+form = b"--b\r\nContent-Disposition: form-data; name=\"a\"; filename=\"f%22\"\r\nContent-Type: x/y\r\n\r\n\r\n--\r\n--b \r\nContent-Disposition: form-data; name=n\r\n\r\nv\r\n--b--"
+write("multipart", b"\0" + form, b"\x07pre\r\n" + form + b"rest", b"\x03multipart/form-data; boundary=\"b\"")
 write("message", b"http://a:8/p?q=1\x01GET\x01X-A\x01b", b"https://[::1]/\x01POST\x01Accept\x01*/*")
 
 import zlib

@@ -60,9 +60,32 @@ itda::Task<http::Response> ignore(http::Request, http::Body body) { // answers w
     throw std::runtime_error("handler");
 }
 
+itda::Task<http::Response> form(http::Request request, http::Body body) {
+    http::Multipart parts(request, std::move(body));
+    std::string out;
+    while (auto part = co_await parts.next()) {
+        out += part->name;
+        while (auto piece = co_await parts.read()) out += std::to_string(piece->size());
+    }
+    co_return http::Response::text(out);
+}
+http::Response whole_form(http::Request r) {
+    std::string out;
+    for (const auto &part : r.multipart()) out += part.name + std::to_string(part.data.size());
+    return http::Response::text(out);
+}
+http::Response rest(http::Request r) {
+    http::Response response = http::Response::text(r.param("rest") + r.cookie("c") + r.remote_address);
+    try { response.set_cookie({.name = r.query("n", "c"), .value = r.query("v", r.cookie("c"))}); } catch (const std::invalid_argument &) {}
+    return response;
+}
+
 itda::Task<> session(itda::EventLoop &loop, FakeStream &fake, const http::Handler &handler) {
     const http::Timeouts limits{.write = std::chrono::milliseconds(20), .handler = std::chrono::milliseconds(1), .ping = std::chrono::milliseconds(1000)};
-    try { co_await http::detail::exchange(fake, handler, limits, {.max_streamed_body = 100'000, .max_message_size = 1000, .max_send_queue = 100'000}); }
+    http::detail::Shared shared{handler, limits};
+    shared.active = 1;
+    http::detail::Live live(shared, -1);
+    try { co_await http::detail::exchange(fake, handler, limits, {.max_streamed_body = 100'000, .max_message_size = 1000, .max_send_queue = 100'000}, live); }
     catch (const std::system_error &) {} // as the server does: anything else is a finding
     loop.stop();
 }
@@ -74,6 +97,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         http::Router router;
         router.get("/", hello).get("/a/:id", hello).post("/json", json).get("/stream", stream).post("/upload", upload).websocket("/ws", echo).websocket("/talk", talk).websocket("/shout", shout);
         router.allow_origin("http://ok").files("/static", tree.root);
+        router.use(http::cors({.origins = {"http://ok"}}));
+        router.use([](const http::Request &r) { return r.has_header("x-deny") ? std::optional(http::Response::text("no", 401)) : std::nullopt; });
+        router.post("/form", form).post("/parts", whole_form).get("/w/*rest", rest);
         router.get("/reflect", reflect).get("/n/:id", number).get("/slow", slow).put("/ignore", ignore);
         return http::Handler(router);
     }();

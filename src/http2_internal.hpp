@@ -2,6 +2,7 @@
 #include "hpack.hpp"
 #include "coroutine_internal.hpp"
 #include "http2_frames_internal.hpp"
+#include "connection_internal.hpp"
 #include "http_internal.hpp"
 #include <deque>
 #include <map>
@@ -30,6 +31,7 @@ struct H2Stream {
     Signal arrived{};                       // data, the end of the body, or a read that finished
     // A WebSocket (RFC 8441): DATA frames both ways carry what a TCP connection would.
     bool tunnel = false, timed = false, ended = false; // timed: the deadline of the read passed; ended: END_STREAM was sent
+    std::weak_ptr<struct WsState> socket{}; // weak: the state refers back to this stream
     Deadline tunnel_deadline = no_deadline;
 };
 
@@ -44,20 +46,23 @@ public:
     Deadline next_deadline() const;
     void fail() noexcept;              // the connection broke
     void stop() noexcept;              // nothing more will be read: streams are dropped, running handlers are left to finish
+    void drain() noexcept;             // GOAWAY: what has started is finished, then the connection closes
 
     EventLoop &loop;
     int fd; // -1 once the connection is closed
-    std::string client_name{}; // of every request on this connection
+    std::string client_name{}, remote_address{}; // of every request on this connection
     std::string out{};
     std::uint64_t queued = 0, written = 0;
     bool dead = false, closing = false; // closing: GOAWAY is queued or the peer is gone
+    bool draining = false;              // shutting down: no new streams
     Signal outgoing{}, progress{};      // something to write; a window grew or a write finished
     std::map<std::uint32_t, Task<>> tasks{}; // last member: destroyed first
 
 private:
     friend struct H2Tunnel;
     void start_tunnel(std::uint32_t id, const WebSocketHandler &socket);
-    Task<> serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state);
+    Task<> serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state, const WebSocketHandler &socket);
+    void wake_reader_when_done(); // while draining
     Task<std::size_t> tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<std::byte> buffer, Deadline deadline);
     Task<> tunnel_write(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<const std::byte> data);
     void frame(int type, int flags, std::uint32_t stream, std::string_view payload);
@@ -85,7 +90,7 @@ private:
 
     const Handler &handler_;
     Timeouts timeouts_;
-    std::size_t max_streamed_body_, min_body_rate_, max_message_, max_queue_, min_compress_size_;
+    std::size_t max_body_, max_streamed_body_, min_body_rate_, max_message_, max_queue_, min_compress_size_;
     HpackDecoder decoder_;
     std::map<std::uint32_t, std::shared_ptr<H2Stream>> streams_;
     std::deque<std::pair<std::uint32_t, bool>> closed_; // recently closed streams, true when this side reset them
@@ -118,9 +123,13 @@ template <class Stream> Task<> h2_write(Stream &stream, H2 &h2, std::chrono::mil
 }
 
 // buffer holds what was read already, from the start of the client preface.
-template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes, std::string buffer) {
+template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes, std::string buffer, Live &live) {
     const auto h2 = std::make_unique<H2>(EventLoop::current(), stream.fd(), handler, limits, sizes);
     h2->client_name = client_name(stream);
+    h2->remote_address = live.address;
+    struct Registered { Live &live; ~Registered() { live.h2 = nullptr; } } registered{live};
+    live.h2 = h2.get();
+    if (live.shared.draining) h2->drain();
     Task<> writer = h2_write(stream, *h2, limits.write);
     co_await Start{writer};
     try {

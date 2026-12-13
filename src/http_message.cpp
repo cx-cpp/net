@@ -143,6 +143,50 @@ bool Request::has_param(std::string_view name) const noexcept {
     return std::ranges::any_of(params, [&](const Header &p) { return p.name == name; });
 }
 
+namespace {
+// The value of name among the "a=1; b=2" pairs of the Cookie headers.
+std::optional<std::string_view> find_cookie(const Request &request, std::string_view name) {
+    for (const auto &h : request.headers) {
+        if (!iequals(h.name, "cookie")) continue;
+        for (std::string_view rest = h.value; !rest.empty();) {
+            const auto semicolon = rest.find(';');
+            const auto pair = trim(rest.substr(0, semicolon));
+            rest = semicolon == std::string_view::npos ? std::string_view{} : rest.substr(semicolon + 1);
+            const auto equals = pair.find('=');
+            if (equals == std::string_view::npos || pair.substr(0, equals) != name) continue;
+            auto value = pair.substr(equals + 1);
+            if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+} // namespace
+
+std::string Request::cookie(std::string_view name, std::string fallback) const {
+    const auto found = find_cookie(*this, name);
+    return found ? std::string(*found) : std::move(fallback);
+}
+bool Request::has_cookie(std::string_view name) const { return find_cookie(*this, name).has_value(); }
+
+void Response::set_cookie(const Cookie &c) {
+    // RFC 6265: the value takes no spaces, quotes, commas, semicolons or backslashes; a path or domain no semicolon.
+    const auto plain = [](unsigned char ch) { return ch > 0x20 && ch < 0x7f && ch != '"' && ch != ',' && ch != ';' && ch != '\\'; };
+    const auto attribute = [](unsigned char ch) { return ch >= 0x20 && ch < 0x7f && ch != ';'; };
+    if (!is_token(c.name) || !std::ranges::all_of(c.value, plain)) throw std::invalid_argument("itda: bad cookie name or value (encode other characters)");
+    if (!std::ranges::all_of(c.path, attribute) || !std::ranges::all_of(c.domain, attribute)) throw std::invalid_argument("itda: bad cookie path or domain");
+    if (!c.same_site.empty() && c.same_site != "Lax" && c.same_site != "Strict" && !(c.same_site == "None" && c.secure))
+        throw std::invalid_argument("itda: same_site is Strict, Lax, None (with secure) or empty");
+    std::string out = c.name + "=" + c.value;
+    if (!c.path.empty()) out += "; Path=" + c.path;
+    if (!c.domain.empty()) out += "; Domain=" + c.domain;
+    if (c.max_age) out += "; Max-Age=" + std::to_string(c.max_age->count());
+    if (c.secure) out += "; Secure";
+    if (c.http_only) out += "; HttpOnly";
+    if (!c.same_site.empty()) out += "; SameSite=" + c.same_site;
+    headers.push_back({"Set-Cookie", std::move(out)});
+}
+
 std::string Response::header(std::string_view name, std::string fallback) const {
     for (const auto &h : headers) if (iequals(h.name, name)) return h.value;
     return fallback;

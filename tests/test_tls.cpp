@@ -1,3 +1,4 @@
+#include "ieum/itda/password.hpp"
 #include "ieum/itda/tls.hpp"
 #include <arpa/inet.h>
 #include <array>
@@ -304,6 +305,137 @@ std::pair<std::string, std::string> shown(std::uint16_t port, const std::string 
     SSL_CTX_free(ctx);
     ::close(fd);
     return {common_name, chosen};
+}
+
+// One request over a connection of the given client context; whether it took up an earlier session.
+Task<bool> resumed_request(EventLoop &loop, std::uint16_t port, TlsContext &client, std::string key) {
+    TlsStream stream(co_await connect(loop, "127.0.0.1", port), client, "localhost");
+    stream.reuse_session(key);
+    co_await stream.handshake(Clock::now() + 5s);
+    const std::string request = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    co_await stream.write_all(std::as_bytes(std::span(request)), Clock::now() + 5s);
+    std::array<std::byte, 1024> buffer; // the ticket of TLS 1.3 arrives with the answer
+    while (co_await stream.read_some(buffer, Clock::now() + 5s)) {}
+    co_return stream.resumed();
+}
+
+// The second connection resumes; reload() swaps in new files for later connections and keeps the old on failure.
+void test_reload_and_resumption(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    make_certificate(dir, "before", "live-");
+    make_certificate(dir, "named-before", "named-");
+    TlsContext context(path("live-cert.pem"), path("live-key.pem"));
+    context.add_certificate("named.test", path("named-cert.pem"), path("named-key.pem"));
+    with_server(context, {}, [&](std::uint16_t port) {
+        CHECK(shown(port, "").first == "before" && shown(port, "named.test").first == "named-before");
+        make_certificate(dir, "after", "live-");
+        make_certificate(dir, "named-after", "named-");
+        CHECK(shown(port, "").first == "before"); // not read yet
+        context.reload();
+        CHECK(shown(port, "").first == "after" && shown(port, "named.test").first == "named-after");
+        std::ofstream(path("live-cert.pem")) << "half written";
+        bool refused = false;
+        try { context.reload(); } catch (const std::runtime_error &) { refused = true; }
+        CHECK(refused && shown(port, "").first == "after" && shown(port, "named.test").first == "named-after");
+    });
+
+    TlsContext steady(path("cert.pem"), path("key.pem")); // for localhost, which the client checks
+    with_server(steady, {}, [&](std::uint16_t port) {
+        TlsContext client(TlsContext::client, path("cert.pem"));
+        const auto resumed = [&](const std::string &key) {
+            EventLoop loop;
+            bool result = false;
+            loop.spawn([](EventLoop &loop, std::uint16_t port, TlsContext &client, std::string key, bool &result) -> Task<> {
+                result = co_await resumed_request(loop, port, client, key);
+                loop.stop();
+            }(loop, port, client, key, result));
+            loop.run();
+            return result;
+        };
+        CHECK(!resumed("one") && resumed("one") && resumed("one"));
+        CHECK(!resumed("two")); // another key starts afresh
+    });
+
+    make_certificate(dir, "peer", "peer-"); // a resumed session with a client certificate works too
+    TlsContext asking(path("cert.pem"), path("key.pem"));
+    asking.require_client_certificate(path("peer-cert.pem"));
+    with_server(asking, {}, [&](std::uint16_t port) {
+        TlsContext client(TlsContext::client, path("cert.pem"), path("peer-cert.pem"), path("peer-key.pem"));
+        const auto resumed = [&] {
+            EventLoop loop;
+            bool result = false;
+            loop.spawn([](EventLoop &loop, std::uint16_t port, TlsContext &client, bool &result) -> Task<> {
+                result = co_await resumed_request(loop, port, client, "mutual");
+                loop.stop();
+            }(loop, port, client, result));
+            loop.run();
+            return result;
+        };
+        CHECK(!resumed() && resumed());
+    });
+}
+
+// http::run reads the certificate again on SIGHUP when asked to.
+void test_reload_on_sighup(const std::filesystem::path &dir) {
+    const auto path = [&](const std::string &file) { return (dir / file).string(); };
+    make_certificate(dir, "old", "hup-");
+    std::uint16_t port;
+    { EventLoop loop; TcpListener probe(loop, "127.0.0.1", 0); port = probe.port(); }
+    std::thread client([&] {
+        for (int i = 0; i < 100; ++i) { // until run() is listening
+            const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(port);
+            ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+            const bool up = ::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0;
+            ::close(fd);
+            if (up) break;
+            std::this_thread::sleep_for(10ms);
+        }
+        CHECK(shown(port, "").first == "old");
+        make_certificate(dir, "new", "hup-");
+        ::kill(::getpid(), SIGHUP);
+        std::this_thread::sleep_for(200ms);
+        CHECK(shown(port, "").first == "new");
+        ::kill(::getpid(), SIGINT);
+    });
+    http::Options options{.port = port, .threads = 2, .certificate = path("hup-cert.pem"), .private_key = path("hup-key.pem"), .reload_certificate_on_sighup = true};
+    http::run(options, plain_hello);
+    client.join();
+}
+
+Task<> password_checks(EventLoop &loop) {
+    const std::string stored = co_await hash_password("correct horse");
+    CHECK(stored.starts_with("$scrypt$ln=14,r=8,p=5$") && stored.size() == 22 + 22 + 1 + 43);
+    CHECK(co_await verify_password("correct horse", stored));
+    CHECK(!co_await verify_password("correct horsf", stored));
+    CHECK(!co_await verify_password("", stored));
+    CHECK(co_await hash_password("correct horse") != stored); // a new salt
+    // A line made elsewhere (Python's hashlib.scrypt: password "pleaseletmein", salt "0123456789abcdef", n=16, r=1, p=1).
+    CHECK(co_await verify_password("pleaseletmein", "$scrypt$ln=4,r=1,p=1$MDEyMzQ1Njc4OWFiY2RlZg$ABvWpMhIeWXSymcZMrkOqkRiflnDWviKG+urhSohXcs"));
+    std::string flipped = stored;
+    flipped[flipped.size() - 2] = flipped[flipped.size() - 2] == 'A' ? 'B' : 'A';
+    for (const std::string &bad : {std::string(), flipped, stored.substr(0, stored.size() - 1), std::string("plain"), std::string("$scrypt$ln=40,r=8,p=1$MDEyMzQ1Njc4OWFiY2RlZg$") + std::string(43, 'A'),
+                                   std::string("$scrypt$ln=14,r=999,p=1$x$y")})
+        CHECK(!co_await verify_password("correct horse", bad));
+    CHECK(!co_await verify_password(std::string(1025, 'a'), stored));
+    bool refused = false;
+    try { co_await hash_password(std::string(1025, 'a')); } catch (const http::Error &e) { refused = e.status() == 400; }
+    CHECK(refused);
+    struct Ticks { int count = 0; bool done = false; };
+    const auto ticks = std::make_shared<Ticks>(); // the ticker may wake once more after this function is gone
+    loop.spawn([](std::shared_ptr<Ticks> ticks) -> Task<> { while (!ticks->done) { co_await sleep_for(1ms); ++ticks->count; } }(ticks));
+    co_await verify_password("x", stored);
+    ticks->done = true;
+    CHECK(ticks->count > 5); // the loop went on meanwhile
+    loop.stop();
+}
+
+void test_passwords() {
+    EventLoop loop;
+    loop.spawn(password_checks(loop));
+    loop.run();
 }
 
 // add_certificate picks by SNI name: exact, then a one-label wildcard, else the constructor's certificate.
@@ -733,6 +865,9 @@ int main() {
     test_run_with_certificate(dir);
     test_https_client(context, dir);
     test_sni(dir);
+    test_reload_and_resumption(dir);
+    test_reload_on_sighup(dir);
+    test_passwords();
     test_client_certificate(dir);
     test_optional_certificate_and_revocation(dir);
     test_ktls(dir);

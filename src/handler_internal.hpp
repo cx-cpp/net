@@ -18,7 +18,8 @@ struct Outcome {
 class RunHandler {
 public:
     // cancel: where the handler is told to stop; its own when the caller does not need to reach it.
-    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit, itda::detail::CancelState *cancel = nullptr) : limit_(limit), cancel_(cancel ? cancel : &own_) {
+    // probe: the request only asks the middleware about a WebSocket handshake, so 101 is an answer.
+    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit, itda::detail::CancelState *cancel = nullptr, bool probe = false) : limit_(limit), cancel_(cancel ? cancel : &own_), probe_(probe) {
         try {
             work_.emplace(handler(std::move(request)));
             work_->cancel_with(cancel_);
@@ -48,7 +49,10 @@ public:
         catch (const BadRequest &e) { out.response = Response::json(Json{{"error", e.what()}}, 400); }
         catch (...) { out.response = {.status = 500}; out.failed = true; }
         out.handler_status = out.response.status;
+        const bool switching = probe_ && out.response.status == switching_protocols;
+        if (switching) out.response.status = 200; // only so that the headers are checked
         if (!valid(out.response)) { out.response = {.status = 500}; out.failed = true; }
+        else if (switching) out.response.status = switching_protocols;
         return out;
     }
 
@@ -65,6 +69,7 @@ private:
     std::chrono::milliseconds limit_;
     itda::detail::CancelState own_{}; // before work_: the handler's frames are destroyed first
     itda::detail::CancelState *cancel_;
+    bool probe_;
     std::optional<Task<Response>> work_;
     std::exception_ptr error_;
     std::optional<EventLoop::Sleepers::iterator> timer_;

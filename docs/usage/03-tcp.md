@@ -139,4 +139,3 @@ itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::
 
 - TCP에는 메시지 경계가 없습니다. 구분자나 길이로 경계를 나눠야 합니다. [tcp_line_server.cpp](../../examples/tcp_line_server.cpp)가 줄 단위 처리 예제입니다.
 - `shutdown_send()`는 쓰기만 닫습니다. 상대는 끝(0)을 읽고, 이쪽은 계속 읽을 수 있습니다.
-- UDP, Unix 도메인 소켓을 지원하지 않습니다.

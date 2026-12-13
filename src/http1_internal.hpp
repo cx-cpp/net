@@ -1,5 +1,6 @@
 #pragma once
 #include "body_internal.hpp"
+#include "connection_internal.hpp"
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include "sendfile_internal.hpp"
@@ -65,17 +66,38 @@ template <class Stream> Task<> answer_late(Stream &stream, Response late, bool h
 }
 
 // Answers a WebSocket handshake and runs the connection until it ends; false when it is not a valid handshake, which then gets a normal answer.
-template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes) {
+template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes, Live &live) {
     std::string reply = upgrade_reply(head);
     if (reply.empty()) co_return false;
     if (!origin_allowed(head.request, socket.origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
+    if (handler.target<Router>()) { // its middleware may refuse the handshake, so it runs before the 101
+        Request asked = head.request;
+        asked.probe = &head.request;
+        RunHandler run(handler, std::move(asked), limits.handler, nullptr, true);
+        auto outcome = co_await run;
+        if (!outcome) {
+            const auto late = [&](Response r) { return answer_late(stream, std::move(r), false, limits.write); };
+            const auto describe = [&] { return head.request.method + " " + head.request.path(); };
+            co_await run.give_up(late, describe);
+            co_return true;
+        }
+        if (outcome->response.status != switching_protocols) {
+            co_await send(stream, serialize(outcome->response, false, false), limits.write);
+            stream.close();
+            co_return true;
+        }
+        for (const auto &h : outcome->response.headers) reply.insert(reply.size() - 2, h.name + ": " + h.value + "\r\n"); // a cookie, for one
+    }
     const std::shared_ptr<WsState> state(new WsState{EventLoop::current(), stream.fd(), sizes.max_message_size, sizes.max_send_queue});
     for (const auto &h : negotiate(head.request, socket.protocols.get(), *state))
         reply.insert(reply.size() - 2, (h.name == "sec-websocket-protocol" ? "Sec-WebSocket-Protocol: " : "Sec-WebSocket-Extensions: ") + h.value + "\r\n");
     co_await send(stream, reply, limits.write);
     buffer.erase(0, head_size);
     head.request.upgrade = state;
-    Task<Response> work = handler(std::move(head.request));
+    Task<Response> work = socket(std::move(head.request)); // the route itself: the middleware has run
+    struct Registered { Live &live; ~Registered() { live.ws = nullptr; } } registered{live};
+    live.ws = state.get();
+    if (live.shared.draining) live.drain();
     co_await ws_session(stream, state, std::move(buffer), limits, std::move(work)); // ws_session owns the handler until it ends
     co_return true;
 }
@@ -100,8 +122,8 @@ template <class Stream> Task<bool> receive_body(Stream &stream, Head &head, std:
 
 // Reads a body that the handler gets whole; it starts at buffer[used] (0 for a chunked one), and used moves past it. False when the connection must close.
 // Not a coroutine when the body is in buffer already, as a small one usually is, so that costs no extra frame.
-template <class Stream> Task<bool> read_body(Stream &stream, Head &head, std::string &buffer, std::size_t &used, Timeouts limits) {
-    ChunkedDecoder decoder;
+template <class Stream> Task<bool> read_body(Stream &stream, Head &head, std::string &buffer, std::size_t &used, Timeouts limits, std::size_t max_body) {
+    ChunkedDecoder decoder(max_body);
     auto status = ChunkedDecoder::Status::need_more;
     if (head.chunked) {
         status = decoder.feed(buffer, head.request.body);
@@ -127,29 +149,35 @@ template <class Stream> Task<bool> write_response(Stream &stream, const Response
     return send_stream(stream, response, keep_alive, head_only, chunked, limit);
 }
 
-template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes) {
+template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes, Live &live) {
     bool first = true; // an HTTP/2 preface can only open a connection
     std::string buffer; // may already hold the next pipelined request
     const std::string client = client_name(stream);
     while (true) {
-        if (buffer.empty() && !co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
+        if (buffer.empty()) {
+            if (live.shared.draining) co_return;
+            live.idle = true;
+            if (!co_await fill(stream, buffer, Clock::now() + limits.idle)) co_return;
+        }
+        live.idle = false;
         const auto header_deadline = Clock::now() + limits.header;
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos && buffer.size() <= max_head_size)
             if (!co_await fill(stream, buffer, header_deadline)) co_return;
         if (std::exchange(first, false) && sizes.http2 && buffer.starts_with("PRI * HTTP/2.0\r\n\r\n")) {
-            co_await h2_session(stream, handler, limits, sizes, std::move(buffer));
+            co_await h2_session(stream, handler, limits, sizes, std::move(buffer), live);
             co_return;
         }
         // The size of a Content-Length body is checked after routing, which decides the limit.
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
         head.request.client_name = client;
+        head.request.remote_address = live.address;
         const Handler *special = head.error ? nullptr : special_handler(handler, head.request);
         const bool streaming = special && special->target<StreamingHandler>();
-        if (!head.error && !streaming && head.content_length > max_body_size) head.error = 413;
+        if (!head.error && !streaming && head.content_length > sizes.max_body) head.error = 413;
         if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
         if (const auto *socket = special ? special->target<WebSocketHandler>() : nullptr)
-            if (co_await upgrade(stream, handler, *socket, head, buffer, end + 4, limits, sizes)) co_return;
+            if (co_await upgrade(stream, handler, *socket, head, buffer, end + 4, limits, sizes, live)) co_return;
         // The head stays at the front of buffer for the time limit log; a chunked body needs it gone, so keep a copy then.
         std::size_t used = end + 4; // bytes of buffer this request takes
         std::string chunked_line;
@@ -175,7 +203,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             head.request.body_source->next = [&stream, incoming] { return read_piece(stream, incoming); };
         } else {
             if (wants_continue && (head.chunked ? buffer.empty() : buffer.size() - used < head.content_length)) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
-            if ((head.chunked || head.content_length) && !co_await read_body(stream, head, buffer, used, limits)) co_return;
+            if ((head.chunked || head.content_length) && !co_await read_body(stream, head, buffer, used, limits, sizes.max_body)) co_return;
         }
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
@@ -206,6 +234,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
         }
         if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
+        if (live.shared.draining) head.keep_alive = false;
         if (!co_await write_response(stream, response, head.keep_alive, head_only, http11, limits.write)) co_return;
         if (incoming && !incoming->done) co_await drain(stream, *incoming);
         if (!head.keep_alive) co_return;

@@ -1,6 +1,7 @@
 #pragma once
 #include "ieum/itda/http.hpp"
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,6 +48,10 @@ public:
     // Before use: lets the Linux kernel encrypt what connections send (kTLS), so that files are served with sendfile. Returns false,
     // changing nothing, when OpenSSL was built without it; a connection whose cipher or kernel cannot do it goes on as usual.
     bool enable_ktls() noexcept;
+    // Server side, also while serving and from any thread: reads the certificate, key, CA, revocation list and OCSP files again;
+    // connections from now on use them. Throws std::runtime_error, keeping what was there, when one of them cannot be read.
+    // Settings made through native() are not carried over.
+    void reload();
     ssl_ctx_st *native() const noexcept { return ctx_; }
 
 private:
@@ -56,12 +61,18 @@ private:
     void staple(ssl_ctx_st *ctx, const std::string &response_file);
     void verify_with(const std::string &ca_file, bool required);
     static int select_certificate(ssl_st *ssl, int *alert, void *self) noexcept;
+    ssl_st *new_connection(); // SSL_new, safe against reload()
+    struct Files { std::string certificate, private_key, ocsp_response; };
+    struct Name { std::string name; Files files; ssl_ctx_st *ctx; };
+    ssl_ctx_st *make_server(const Files &files); // a context with every setting made so far
+    std::mutex mutex_; // ctx_ and names_, which reload() swaps
     ssl_ctx_st *ctx_;
     bool client_side_ = false;
     std::string client_ca_; // empty: no client certificate is asked for
     bool client_required_ = true;
     std::vector<std::string> revocation_lists_;
-    std::vector<std::pair<std::string, ssl_ctx_st *>> names_;
+    Files files_; // of the constructor
+    std::vector<Name> names_;
 };
 
 // One TLS connection over a TcpStream; same read/write contract as TcpStream. Do not move it.
@@ -88,6 +99,10 @@ public:
     void close() noexcept; // sends close_notify once if the connection is healthy, then closes the socket
     // After the handshake: whether the kernel encrypts what is sent, which send_file needs.
     bool sends_files() const noexcept;
+    // Client side, before the handshake: takes up the session of an earlier connection with the same key, which makes the handshake
+    // cheaper, and keeps the new one. The key has to name the server and everything its certificate is checked against.
+    void reuse_session(std::string key);
+    bool resumed() const noexcept; // after the handshake: whether it took up an earlier session
     Task<bool> send_file(int file, std::size_t count, Deadline deadline = no_deadline); // the next count bytes; false when the file ends first
 
 private:
@@ -98,6 +113,7 @@ private:
     bool established_ = false, broken_ = false, hold_ = false, require_ocsp_ = false;
     void check_ocsp(); // client side
     bool kernel_ = false; // OpenSSL's own socket BIO, which kTLS needs
+    std::string session_key_; // see reuse_session
     void shut() noexcept; // SSL_shutdown
 };
 

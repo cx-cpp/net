@@ -4,6 +4,7 @@
 #include "http1_internal.hpp"
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cstring>
@@ -76,6 +77,37 @@ int select_protocol(SSL *ssl, const unsigned char **out, unsigned char *out_leng
                 return SSL_TLSEXT_ERR_OK;
             }
     return SSL_TLSEXT_ERR_NOACK;
+}
+
+// Sessions of earlier client connections, for reuse_session(); shared by all contexts, so the key says which settings it needs.
+struct Sessions {
+    static constexpr std::size_t most = 256;
+    std::mutex mutex;
+    std::unordered_map<std::string, SSL_SESSION *> kept;
+    ~Sessions() { for (const auto &[key, session] : kept) SSL_SESSION_free(session); }
+};
+Sessions &sessions() { static Sessions all; return all; }
+int session_key_index() { static const int index = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr); return index; }
+
+// OpenSSL hands over each new session; with TLS 1.3 that is some time after the handshake.
+int keep_session(SSL *ssl, SSL_SESSION *session) noexcept {
+    const auto *key = static_cast<const std::string *>(SSL_get_ex_data(ssl, session_key_index()));
+    if (!key) return 0;
+    // A resumed handshake carries no OCSP response, so a server that staples gets a full one each time: a revocation shows.
+    const unsigned char *staple = nullptr;
+    if (SSL_get_tlsext_status_ocsp_resp(ssl, &staple) > 0) return 0;
+    try {
+        Sessions &all = sessions();
+        const std::lock_guard lock(all.mutex);
+        if (all.kept.size() >= Sessions::most && !all.kept.contains(*key)) { // room is made at random
+            SSL_SESSION_free(all.kept.begin()->second);
+            all.kept.erase(all.kept.begin());
+        }
+        auto &slot = all.kept[*key];
+        SSL_SESSION_free(slot);
+        slot = session;
+        return 1; // it is ours now
+    } catch (const std::exception &) { return 0; }
 }
 
 } // namespace
@@ -210,13 +242,51 @@ SSL_CTX *new_server_context(const std::string &certificate_chain_pem, const std:
 
 } // namespace
 
-TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_server_context(certificate_chain_pem, private_key_pem)) {
+TlsContext::TlsContext(const std::string &certificate_chain_pem, const std::string &private_key_pem)
+    : ctx_(new_server_context(certificate_chain_pem, private_key_pem)), files_{certificate_chain_pem, private_key_pem, {}} {
     SSL_CTX_set_tlsext_servername_callback(ctx_, &TlsContext::select_certificate);
     SSL_CTX_set_tlsext_servername_arg(ctx_, this);
 }
 
+SSL_CTX *TlsContext::make_server(const Files &files) {
+    SSL_CTX *ctx = new_server_context(files.certificate, files.private_key);
+    try {
+        if (!client_ca_.empty() && !verify_clients(ctx, client_ca_, client_required_)) fail_with_queue("loading the client CA certificates");
+        for (const auto &list : revocation_lists_)
+            if (!revoke_with(ctx, list)) fail_with_queue("loading the revocation list");
+        if (!files.ocsp_response.empty()) staple(ctx, files.ocsp_response);
+    } catch (...) { SSL_CTX_free(ctx); throw; }
+    return ctx;
+}
+
+void TlsContext::reload() {
+    if (client_side_) throw std::runtime_error("itda: reload is for server contexts");
+    const std::lock_guard lock(mutex_); // handshakes that are starting wait for the few files to be read
+    std::vector<SSL_CTX *> fresh;
+    fresh.reserve(names_.size() + 1);
+    try {
+        fresh.push_back(make_server(files_));
+        for (const auto &entry : names_) fresh.push_back(make_server(entry.files));
+    } catch (...) {
+        for (SSL_CTX *ctx : fresh) SSL_CTX_free(ctx);
+        throw;
+    }
+    SSL_CTX_set_tlsext_servername_callback(fresh[0], &TlsContext::select_certificate);
+    SSL_CTX_set_tlsext_servername_arg(fresh[0], this);
+    // Connections that use an old one hold it until they end.
+    SSL_CTX_free(std::exchange(ctx_, fresh[0]));
+    for (std::size_t i = 0; i < names_.size(); ++i) SSL_CTX_free(std::exchange(names_[i].ctx, fresh[i + 1]));
+}
+
+SSL *TlsContext::new_connection() {
+    const std::lock_guard lock(mutex_);
+    return SSL_new(ctx_);
+}
+
 TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string &certificate_chain_pem, const std::string &private_key_pem) : ctx_(new_context(TLS_client_method())), client_side_(true) {
     SSL_CTX_set_verify(ctx_, SSL_VERIFY_PEER, nullptr);
+    SSL_CTX_set_session_cache_mode(ctx_, SSL_SESS_CACHE_CLIENT | SSL_SESS_CACHE_NO_INTERNAL_STORE);
+    SSL_CTX_sess_set_new_cb(ctx_, keep_session);
     if ((ca_file.empty() ? SSL_CTX_set_default_verify_paths(ctx_) : SSL_CTX_load_verify_locations(ctx_, ca_file.c_str(), nullptr)) != 1) {
         SSL_CTX_free(ctx_);
         fail_with_queue("loading the trusted certificates");
@@ -227,8 +297,8 @@ TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string 
 void TlsContext::verify_with(const std::string &ca_file, bool required) {
     if (client_side_) throw std::runtime_error("itda: client certificates are asked for by server contexts");
     if (!verify_clients(ctx_, ca_file, required)) fail_with_queue("loading the client CA certificates");
-    for (const auto &[name, ctx] : names_)
-        if (!verify_clients(ctx, ca_file, required)) fail_with_queue("loading the client CA certificates");
+    for (const auto &entry : names_)
+        if (!verify_clients(entry.ctx, ca_file, required)) fail_with_queue("loading the client CA certificates");
     client_ca_ = ca_file;
     client_required_ = required;
 }
@@ -240,28 +310,38 @@ void TlsContext::add_revocation_list(const std::string &crl_file) {
     revocation_lists_.reserve(revocation_lists_.size() + 1);
     std::string stored = crl_file;
     if (!revoke_with(ctx_, crl_file)) fail_with_queue("loading the revocation list");
-    for (const auto &[name, ctx] : names_)
-        if (!revoke_with(ctx, crl_file)) fail_with_queue("loading the revocation list");
+    for (const auto &entry : names_)
+        if (!revoke_with(entry.ctx, crl_file)) fail_with_queue("loading the revocation list");
     revocation_lists_.push_back(std::move(stored));
 }
 
 void TlsContext::staple(ssl_ctx_st *ctx, const std::string &response_file) {
-    auto entry = std::make_unique<detail::OcspStaple>();
-    entry->path = response_file;
-    entry->looked = Clock::now();
-    if (!entry->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+    detail::OcspStaple *entry = nullptr;
+    for (const auto &kept : staples_) // one per file: reload() would otherwise add one each time
+        if (kept->path == response_file) entry = kept.get();
+    if (!entry) {
+        auto added = std::make_unique<detail::OcspStaple>();
+        added->path = response_file;
+        added->looked = Clock::now();
+        if (!added->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+        entry = added.get();
+        staples_.push_back(std::move(added));
+    } else {
+        const std::lock_guard lock(entry->mutex);
+        if (!entry->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+    }
     SSL_CTX_set_tlsext_status_cb(ctx, send_staple);
-    SSL_CTX_set_tlsext_status_arg(ctx, entry.get());
-    staples_.push_back(std::move(entry));
+    SSL_CTX_set_tlsext_status_arg(ctx, entry);
 }
 
 void TlsContext::staple_ocsp(const std::string &response_file) {
     if (client_side_) throw std::runtime_error("itda: staple_ocsp is for server contexts");
     staple(ctx_, response_file);
+    files_.ocsp_response = response_file;
 }
 
 TlsContext::~TlsContext() {
-    for (const auto &[name, ctx] : names_) SSL_CTX_free(ctx);
+    for (const auto &entry : names_) SSL_CTX_free(entry.ctx);
     SSL_CTX_free(ctx_);
 }
 
@@ -269,32 +349,28 @@ void TlsContext::add_certificate(const std::string &name, const std::string &cer
     if (client_side_) throw std::runtime_error("itda: add_certificate is for server contexts");
     if (name.empty()) throw std::runtime_error("itda: add_certificate needs a server name");
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
-    std::string stored = name;
-    SSL_CTX *ctx = new_server_context(certificate_chain_pem, private_key_pem);
-    if (!client_ca_.empty() && !verify_clients(ctx, client_ca_, client_required_)) {
-        SSL_CTX_free(ctx);
-        fail_with_queue("loading the client CA certificates");
-    }
-    for (const auto &list : revocation_lists_)
-        if (!revoke_with(ctx, list)) { SSL_CTX_free(ctx); fail_with_queue("loading the revocation list"); }
-    if (!ocsp_response.empty()) {
-        try { staple(ctx, ocsp_response); }
-        catch (...) { SSL_CTX_free(ctx); throw; }
-    }
-    for (auto &[existing, old] : names_)
-        if (::strcasecmp(existing.c_str(), stored.c_str()) == 0) { SSL_CTX_free(std::exchange(old, ctx)); return; } // the same name again replaces it
-    names_.emplace_back(std::move(stored), ctx);
+    Name added{name, {certificate_chain_pem, private_key_pem, ocsp_response}, nullptr};
+    added.ctx = make_server(added.files);
+    for (auto &existing : names_)
+        if (::strcasecmp(existing.name.c_str(), added.name.c_str()) == 0) { // the same name again replaces it
+            SSL_CTX_free(existing.ctx);
+            existing = std::move(added);
+            return;
+        }
+    names_.push_back(std::move(added));
 }
 
 // An exact name wins over a wildcard, and "*." stands for exactly one label. It does not allocate, as OpenSSL calls it.
 int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
     const char *wanted = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
     if (!wanted) return SSL_TLSEXT_ERR_NOACK;
-    const auto &names = static_cast<TlsContext *>(self)->names_;
+    auto &context = *static_cast<TlsContext *>(self);
+    const std::lock_guard lock(context.mutex_);
+    const auto &names = context.names_;
     const char *dot = std::strchr(wanted, '.');
     for (const bool wildcard : {false, true}) {
         if (wildcard && (!dot || dot == wanted)) break;
-        for (const auto &[name, ctx] : names) {
+        for (const auto &[name, files, ctx] : names) {
             const bool match = wildcard ? name.starts_with("*.") && ::strcasecmp(name.c_str() + 1, dot) == 0 : ::strcasecmp(name.c_str(), wanted) == 0;
             if (match) { SSL_set_SSL_CTX(ssl, ctx); return SSL_TLSEXT_ERR_OK; }
         }
@@ -302,7 +378,7 @@ int TlsContext::select_certificate(ssl_st *ssl, int *, void *self) noexcept {
     return SSL_TLSEXT_ERR_NOACK;
 }
 
-TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(SSL_new(context.native())) {
+TlsStream::TlsStream(TcpStream tcp, TlsContext &context) : tcp_(std::move(tcp)), ssl_(context.new_connection()) {
     kernel_ = context.ktls_;
     BIO *bio = !ssl_ ? nullptr : kernel_ ? BIO_new_socket(tcp_.fd(), BIO_NOCLOSE) : BIO_new(bio_method());
     if (!bio) { SSL_free(ssl_); throw std::bad_alloc(); }
@@ -324,6 +400,16 @@ TlsStream::TlsStream(TcpStream tcp, TlsContext &context, const std::string &serv
     if (numeric) { if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl_), server_name.c_str()) != 1) fail_with_queue("setting the expected address"); } // an address is no SNI name
     else if (SSL_set_tlsext_host_name(ssl_, server_name.c_str()) != 1 || SSL_set1_host(ssl_, server_name.c_str()) != 1) fail_with_queue("setting the expected host name");
 }
+
+void TlsStream::reuse_session(std::string key) {
+    session_key_ = std::move(key);
+    SSL_set_ex_data(ssl_, session_key_index(), &session_key_);
+    Sessions &all = sessions();
+    const std::lock_guard lock(all.mutex);
+    if (const auto it = all.kept.find(session_key_); it != all.kept.end()) SSL_set_session(ssl_, it->second); // takes a reference
+}
+
+bool TlsStream::resumed() const noexcept { return SSL_session_reused(ssl_) == 1; }
 
 bool TlsContext::enable_ktls() noexcept {
 #if defined(SSL_OP_ENABLE_KTLS) && !defined(OPENSSL_NO_KTLS)
@@ -501,13 +587,13 @@ namespace http {
 namespace {
 // Timeouts, resets and TLS failures just end the connection without logging.
 Task<> tls_session(TcpStream tcp, std::shared_ptr<detail::Shared> shared, TlsContext *context) {
-    struct Active { detail::Shared &s; ~Active() { --s.active; } } active{*shared}; // the caller already counted this connection
+    detail::Live live(*shared, tcp.fd());
     try {
         TlsStream stream(std::move(tcp), *context);
         if (shared->limits.http2) stream.offer_http2();
         co_await stream.handshake(Clock::now() + shared->timeouts.handshake);
-        if (stream.negotiated_http2()) co_await detail::h2_session(stream, shared->handler, shared->timeouts, shared->limits, {});
-        else co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits);
+        if (stream.negotiated_http2()) co_await detail::h2_session(stream, shared->handler, shared->timeouts, shared->limits, {}, live);
+        else co_await detail::exchange(stream, shared->handler, shared->timeouts, shared->limits, live);
     } catch (const std::system_error &) {}
 }
 } // namespace
@@ -535,6 +621,17 @@ Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint
         if (options.require_ocsp) context->require_ocsp_staple();
     }
     auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
+    // A session is reused only where the same files, unchanged, would check the same server. With require_ocsp every
+    // handshake has to bring a fresh response, so there is nothing to reuse.
+    if (!options.require_ocsp) {
+        std::string key = host + '\0' + std::to_string(port) + '\0' + options.unix_socket;
+        for (const std::string &file : {options.ca_file, options.certificate, options.private_key, options.crl_file}) {
+            struct stat info{};
+            key += '\0' + file;
+            if (!file.empty() && ::stat(file.c_str(), &info) == 0) key += '\0' + std::to_string(info.st_mtim.tv_sec) + '.' + std::to_string(info.st_mtim.tv_nsec);
+        }
+        connection->stream.reuse_session(std::move(key));
+    }
     if (options.http2) connection->stream.offer_protocols();
     co_await connection->stream.handshake(deadline);
     co_return connection;
@@ -548,6 +645,7 @@ std::shared_ptr<void> make_context(const std::string &certificate, const std::st
     if (ktls) context->enable_ktls(); // without support the server runs as usual
     return context;
 }
+void reload_context(void *context) { static_cast<TlsContext *>(context)->reload(); }
 Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits) {
     return serve_tls(loop, listener, *static_cast<TlsContext *>(context), std::move(handler), timeouts, limits);
 }
@@ -555,7 +653,7 @@ Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Hand
 
 void detail::enable_https() {
     detail::set_https_open(&https_open);
-    detail::set_tls_server(&make_context, &serve_context);
+    detail::set_tls_server(&make_context, &serve_context, &reload_context);
 }
 
 Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Handler handler, Timeouts timeouts, Limits limits) {

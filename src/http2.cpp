@@ -1,6 +1,7 @@
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
 #include "websocket_internal.hpp"
+#include <sys/socket.h>
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -55,7 +56,7 @@ bool make_request(std::vector<Header> &fields, Request &request, std::optional<s
 } // namespace
 
 H2::H2(EventLoop &loop, int fd, const Handler &handler, Timeouts timeouts, const Limits &sizes)
-    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate), max_message_(sizes.max_message_size), max_queue_(sizes.max_send_queue), min_compress_size_(sizes.min_compress_size) {
+    : loop(loop), fd(fd), handler_(handler), timeouts_(timeouts), max_body_(sizes.max_body), max_streamed_body_(sizes.max_streamed_body), min_body_rate_(sizes.min_body_rate), max_message_(sizes.max_message_size), max_queue_(sizes.max_send_queue), min_compress_size_(sizes.min_compress_size) {
     const std::string settings = std::string("\0\3", 2) + u32(max_streams) + std::string("\0\6", 2) + u32(max_head_size) + std::string("\0\10", 2) + u32(1); // 8: WebSockets
     frame(settings_frame, 0, 0, settings);
     frame(window_frame, 0, 0, u32(connection_window - default_window));
@@ -90,6 +91,20 @@ void H2::stop() noexcept {
     progress.notify(loop);
 }
 
+void H2::drain() noexcept {
+    if (draining || closing || dead) return;
+    draining = true;
+    frame(goaway_frame, 0, 0, u32(last_stream_) + u32(no_error));
+    for (auto &[id, stream] : streams_)
+        if (const auto socket = stream->socket.lock()) socket->close(1001, "server shutting down");
+    wake_reader_when_done();
+}
+
+// The reader may be waiting for a peer that has nothing to say: ending its direction brings it back to close the connection.
+void H2::wake_reader_when_done() {
+    if (draining && streams_.empty() && !closing && fd >= 0) ::shutdown(fd, SHUT_RD);
+}
+
 void H2::cancel_handler(const std::shared_ptr<H2Stream> &stream) {
     if (stream->running) loop.remote().call([stream] { stream->cancel.cancel(); });
 }
@@ -108,6 +123,7 @@ void H2::close_stream(std::uint32_t id, bool by_us) {
         streams_.erase(it);
         if (streams_.empty()) idle_since_ = Clock::now();
         progress.notify(loop);
+        wake_reader_when_done();
     }
     closed_.emplace_back(id, by_us);
     if (closed_.size() > 2 * max_streams) closed_.pop_front();
@@ -130,6 +146,7 @@ void H2::process(std::string &buffer) {
     }
     buffer.erase(0, at);
     reap();
+    if (draining && streams_.empty() && tasks.empty()) closing = true; // the GOAWAY is out already
 }
 
 void H2::handle(int type, int flags, std::uint32_t id, std::string_view payload) {
@@ -214,7 +231,7 @@ void H2::data(int flags, std::uint32_t id, std::string_view payload) {
         return wake(stream);
     }
     if (tasks.contains(id)) return; // answered already (413)
-    if (stream.request.body.size() + payload.size() > max_body_size) return start(id, 413);
+    if (stream.request.body.size() + payload.size() > max_body_) return start(id, 413);
     stream.request.body += payload;
     if (flags & end_stream) return end_request(id);
     if (size) frame(window_frame, 0, id, u32(size));
@@ -259,7 +276,7 @@ void H2::header_block() {
     reap();
     // A reset stream still counts while its handler runs.
     const auto waiting = std::ranges::count_if(streams_, [this](const auto &s) { return !tasks.contains(s.first); });
-    if (tasks.size() + static_cast<std::size_t>(waiting) >= max_streams) return reset(id, refused_stream);
+    if (draining || tasks.size() + static_cast<std::size_t>(waiting) >= max_streams) return reset(id, refused_stream); // the client may try again elsewhere
     auto stream = std::make_shared<H2Stream>();
     stream->send_window = initial_window_;
     streams_.emplace(id, stream);
@@ -286,7 +303,7 @@ void H2::header_block() {
     if (special && special->target<StreamingHandler>()) return start_streaming(id, ended);
     if (ended) return end_request(id);
     if (std::exchange(stream->expect_continue, false)) send_continue(id);
-    if (stream->expected && *stream->expected > max_body_size) return start(id, 413);
+    if (stream->expected && *stream->expected > max_body_) return start(id, 413);
     stream->body_deadline = Clock::now() + timeouts_.body;
 }
 
@@ -341,21 +358,52 @@ void H2::start_tunnel(std::uint32_t id, const WebSocketHandler &socket) {
     stream->tunnel = true;
     stream->recv_window = stream_window;
     stream->request.client_name = client_name;
+    stream->request.remote_address = remote_address;
     const std::shared_ptr<WsState> state(new WsState{loop, -1, max_message_, max_queue_});
     state->interrupt = [this, id, stream] { if (!stream->reset) reset(id, cancel); };
-    std::string block;
-    hpack_encode(block, ":status", "200");
-    for (const auto &h : negotiate(stream->request, socket.protocols.get(), *state)) hpack_encode(block, h.name, h.value);
-    frame(headers_frame, end_headers, id, block);
-    frame(window_frame, 0, id, u32(stream_window - default_window));
-    stream->request.upgrade = state;
-    auto [it, added] = tasks.emplace(id, serve_tunnel(id, stream, state));
+    auto [it, added] = tasks.emplace(id, serve_tunnel(id, stream, state, socket));
     if (added) it->second.await_suspend(std::noop_coroutine());
 }
 
-Task<> H2::serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state) {
+Task<> H2::serve_tunnel(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::shared_ptr<WsState> state, const WebSocketHandler &socket) {
     H2Tunnel tunnel{*this, id, stream};
-    Task<Response> work = handler_(std::move(stream->request));
+    std::vector<Header> added;
+    if (handler_.target<Router>()) { // its middleware may refuse the handshake
+        Request asked = stream->request;
+        asked.probe = &stream->request;
+        RunHandler run(handler_, std::move(asked), timeouts_.handler, &stream->cancel, true);
+        stream->running = true;
+        auto outcome = co_await run;
+        if (!outcome) {
+            const auto late = [&](Response r) { return respond(id, stream, std::move(r), false); };
+            const auto describe = [&] { return stream->request.method + " " + stream->request.path(); };
+            co_await run.give_up(late, describe);
+            stream->running = false;
+            co_return;
+        }
+        stream->running = false;
+        if (stream->reset || dead) co_return;
+        if (outcome->response.status != switching_protocols) {
+            Response refusal = std::move(outcome->response);
+            if (refusal.status < 300) refusal = {.status = 403}; // a 2xx would tell the client that the tunnel is open
+            co_return co_await respond(id, stream, std::move(refusal), false);
+        }
+        added = std::move(outcome->response.headers);
+    }
+    std::string block;
+    hpack_encode(block, ":status", "200");
+    for (const auto &h : negotiate(stream->request, socket.protocols.get(), *state)) hpack_encode(block, h.name, h.value);
+    for (const auto &h : added) {
+        std::string name = h.name;
+        for (char &c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        hpack_encode(block, name, h.value);
+    }
+    frame(headers_frame, end_headers, id, block);
+    frame(window_frame, 0, id, u32(stream_window - default_window));
+    stream->request.upgrade = state;
+    stream->socket = state;
+    if (draining) state->close(1001, "server shutting down");
+    Task<Response> work = socket(std::move(stream->request));
     co_await ws_session(tunnel, state, {}, timeouts_, std::move(work));
     if (stream->reset || dead) co_return;
     tunnel.close();
@@ -475,6 +523,7 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
     const std::string accepted = zip ? stream->request.header("accept-encoding") : std::string();
     if (!status) {
         stream->request.client_name = client_name;
+        stream->request.remote_address = remote_address;
         const std::string line = stream->request.method + " " + stream->request.path(); // for the time limit log
         // Only this request fails on a timeout; the connection goes on.
         RunHandler run(handler_, std::move(stream->request), streaming ? std::chrono::milliseconds(0) : timeouts_.handler, &stream->cancel);
@@ -575,7 +624,8 @@ void H2::tick() {
     }
     for (const auto id : late) reset(id, cancel);
     reap();
-    if (streams_.empty() && tasks.empty() && now >= idle_since_ + timeouts_.idle) error(no_error);
+    if (draining && streams_.empty() && tasks.empty()) closing = true;
+    else if (streams_.empty() && tasks.empty() && now >= idle_since_ + timeouts_.idle) error(no_error);
 }
 
 Deadline H2::next_deadline() const {

@@ -14,7 +14,8 @@ std::string serialize_head(const Response &r, bool keep_alive, std::optional<std
 std::string chunk_frame(std::string_view data);
 Response file_under(const std::string &root, std::string_view encoded, const Request &request, const std::string &cache_control = {}); // a file below root, honouring Range and the validators, or 404
 Head failed(int status);
-const Handler *special_handler(const Handler &handler, const Request &request); // the handler for this request if it takes http::Body or a WebSocket
+const Handler *special_handler(const Handler &handler, Request &request); // the handler for this request if it takes http::Body or a WebSocket
+inline constexpr int switching_protocols = 101; // what a WebSocket route answers to a probe
 std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket handshake, empty when it is not a valid one
 std::string websocket_accept(std::string_view key);
 
