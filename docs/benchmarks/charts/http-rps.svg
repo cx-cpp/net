@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="198" viewBox="0 0 840 198" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">HTTP/1.1 처리량 (req/s)</text>
+<text x="100" y="46" fill="#52514e">연결 64개</text>
+<line x1="100" y1="54" x2="100" y2="190" stroke="#c3c2b7"/>
+<text x="94" y="71" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M100 58h237.4q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 106,780 req/s</title></path>
+<text x="347.4" y="71" fill="#52514e">106,780</text>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
+<path d="M100 84h232.5q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Rust hyper: 104,639 req/s</title></path>
+<text x="342.5" y="97" fill="#52514e">104,639</text>
+<text x="94" y="123" text-anchor="end" fill="#0b0b0b">Drogon</text>
+<path d="M100 110h196.2q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Drogon: 88,588 req/s</title></path>
+<text x="306.2" y="123" fill="#52514e">88,588</text>
+<text x="94" y="149" text-anchor="end" fill="#0b0b0b">Boost.Beast</text>
+<path d="M100 136h154.0q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Boost.Beast: 69,916 req/s</title></path>
+<text x="264.0" y="149" fill="#52514e">69,916</text>
+<text x="94" y="175" text-anchor="end" fill="#0b0b0b">Go net/http</text>
+<path d="M100 162h99.3q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Go net/http: 45,712 req/s</title></path>
+<text x="209.3" y="175" fill="#52514e">45,712</text>
+<text x="520" y="46" fill="#52514e">연결 512개</text>
+<line x1="520" y1="54" x2="520" y2="190" stroke="#c3c2b7"/>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M520 58h246.0q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 110,606 req/s</title></path>
+<text x="776.0" y="71" fill="#52514e">110,606</text>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
+<path d="M520 84h238.3q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Rust hyper: 107,220 req/s</title></path>
+<text x="768.3" y="97" fill="#52514e">107,220</text>
+<text x="514" y="123" text-anchor="end" fill="#0b0b0b">Drogon</text>
+<path d="M520 110h170.8q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Drogon: 77,346 req/s</title></path>
+<text x="700.8" y="123" fill="#52514e">77,346</text>
+<text x="514" y="149" text-anchor="end" fill="#0b0b0b">Boost.Beast</text>
+<path d="M520 136h134.4q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Boost.Beast: 61,215 req/s</title></path>
+<text x="664.4" y="149" fill="#52514e">61,215</text>
+<text x="514" y="175" text-anchor="end" fill="#0b0b0b">Go net/http</text>
+<path d="M520 162h89.6q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Go net/http: 41,404 req/s</title></path>
+<text x="619.6" y="175" fill="#52514e">41,404</text>
+</svg>

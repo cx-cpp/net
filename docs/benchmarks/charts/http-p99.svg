@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="198" viewBox="0 0 840 198" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">HTTP/1.1 p99 지연 (ms)</text>
+<text x="100" y="46" fill="#52514e">연결 64개</text>
+<line x1="100" y1="54" x2="100" y2="190" stroke="#c3c2b7"/>
+<text x="94" y="71" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
+<path d="M100 58h4.7q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Rust hyper: 0.74 ms</title></path>
+<text x="114.7" y="71" fill="#52514e">0.74</text>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M100 84h4.8q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 0.75 ms</title></path>
+<text x="114.8" y="97" fill="#52514e">0.75</text>
+<text x="94" y="123" text-anchor="end" fill="#0b0b0b">Boost.Beast</text>
+<path d="M100 110h10.2q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Boost.Beast: 1.21 ms</title></path>
+<text x="120.2" y="123" fill="#52514e">1.21</text>
+<text x="94" y="149" text-anchor="end" fill="#0b0b0b">Drogon</text>
+<path d="M100 136h12.3q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Drogon: 1.39 ms</title></path>
+<text x="122.3" y="149" fill="#52514e">1.39</text>
+<text x="94" y="175" text-anchor="end" fill="#0b0b0b">Go net/http</text>
+<path d="M100 162h30.2q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Go net/http: 2.91 ms</title></path>
+<text x="140.2" y="175" fill="#52514e">2.91</text>
+<text x="520" y="46" fill="#52514e">연결 512개</text>
+<line x1="520" y1="54" x2="520" y2="190" stroke="#c3c2b7"/>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M520 58h62.7q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 5.68 ms</title></path>
+<text x="592.7" y="71" fill="#52514e">5.68</text>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
+<path d="M520 84h63.3q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Rust hyper: 5.73 ms</title></path>
+<text x="593.3" y="97" fill="#52514e">5.73</text>
+<text x="514" y="123" text-anchor="end" fill="#0b0b0b">Drogon</text>
+<path d="M520 110h99.0q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Drogon: 8.77 ms</title></path>
+<text x="629.0" y="123" fill="#52514e">8.77</text>
+<text x="514" y="149" text-anchor="end" fill="#0b0b0b">Boost.Beast</text>
+<path d="M520 136h114.6q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Boost.Beast: 10.10 ms</title></path>
+<text x="644.6" y="149" fill="#52514e">10.10</text>
+<text x="514" y="175" text-anchor="end" fill="#0b0b0b">Go net/http</text>
+<path d="M520 162h246.0q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Go net/http: 21.29 ms</title></path>
+<text x="776.0" y="175" fill="#52514e">21.29</text>
+</svg>
