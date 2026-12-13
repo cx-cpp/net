@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -329,20 +330,44 @@ struct WebSocketHandler {
     Task<Response> operator()(Request &&request) const;
 };
 
-// f(request, socket, args...) or f(socket, args...), returning Task<>.
-template <class F, class... Args> WebSocketHandler websocket(F f, Args... args) {
-    if constexpr (std::is_invocable_v<const F &, Request, WebSocket, const Args &...>)
-        return {[f = std::move(f), ... args = std::move(args)](Request &&request, WebSocket &&socket) { return f(std::move(request), std::move(socket), args...); }};
-    else {
-        static_assert(std::is_invocable_v<const F &, WebSocket, const Args &...>,
-                      "itda: a WebSocket handler must be callable as handler(Request, WebSocket, args...) or handler(WebSocket, args...)");
-        return {[f = std::move(f), ... args = std::move(args)](Request &&, WebSocket &&socket) { return f(std::move(socket), args...); }};
-    }
+template <class...> inline constexpr bool never = false; // for a static_assert that only a chosen branch reaches
+
+// Whether f would be callable after Lead... if it were not const and took the extra Args by plain reference.
+template <class F, class... Lead, class... Args> constexpr bool callable_if_changed(std::tuple<Args...> *) {
+    return std::disjunction_v<std::is_invocable<F &, Lead..., const Args &...>, std::is_invocable<F &, Lead..., Args &...>>;
 }
 
+// f(request, socket, args...) or f(socket, args...), returning Task<>.
+template <class F, class... Args> WebSocketHandler websocket(F f, Args... args) {
+    if constexpr (std::is_invocable_v<const F &, Request, WebSocket, const Args &...>) {
+        if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request, WebSocket, const Args &...>, Task<>>)
+            return {[f = std::move(f), ... args = std::move(args)](Request &&request, WebSocket &&socket) { return f(std::move(request), std::move(socket), args...); }};
+        else static_assert(never<F>, "itda: a WebSocket handler must be a coroutine returning itda::Async<>: use co_await in it, or end it with co_return");
+    } else if constexpr (std::is_invocable_v<const F &, WebSocket, const Args &...>) {
+        if constexpr (std::is_same_v<std::invoke_result_t<const F &, WebSocket, const Args &...>, Task<>>)
+            return {[f = std::move(f), ... args = std::move(args)](Request &&, WebSocket &&socket) { return f(std::move(socket), args...); }};
+        else static_assert(never<F>, "itda: a WebSocket handler must be a coroutine returning itda::Async<>: use co_await in it, or end it with co_return");
+    } else if constexpr (callable_if_changed<F, Request, WebSocket>(static_cast<std::tuple<Args...> *>(nullptr)) ||
+                         callable_if_changed<F, WebSocket>(static_cast<std::tuple<Args...> *>(nullptr))) {
+        static_assert(never<F>, "itda: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in itda::State<T>");
+    } else {
+        static_assert(never<F>, "itda: a WebSocket handler must be callable as handler(Request, WebSocket, args...) or handler(WebSocket, args...)");
+    }
+    return {};
+}
+
+template <class R> inline constexpr bool is_reply = std::is_same_v<R, Task<Response>> || std::is_convertible_v<R, Response>;
+#define ITDA_REPLY_MESSAGE "itda: a handler must return http::Response or itda::Async<http::Response>: wrap the value, as in http::Response::text(string) or http::Response::json(value)"
+
 template <class F> Handler streaming(F call) {
-    if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request &&, Body &&>, Task<Response>>) return StreamingHandler{std::move(call)};
-    else return StreamingHandler{[call = std::move(call)](Request &&request, Body &&body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
+    using R = std::invoke_result_t<const F &, Request &&, Body &&>;
+    if constexpr (std::is_same_v<R, Task<Response>>) return StreamingHandler{std::move(call)};
+    else if constexpr (is_reply<R>)
+        return StreamingHandler{[call = std::move(call)](Request &&request, Body &&body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
+    else {
+        static_assert(never<F>, ITDA_REPLY_MESSAGE);
+        return {};
+    }
 }
 
 // Accepts f(), f(request) or f(loop, request), returning Response or Task<Response>; request may be taken by value or const reference.
@@ -353,9 +378,15 @@ template <class F> Handler buffered(F f) {
         else if constexpr (std::is_invocable_v<const F &, Request>) return f(std::move(request));
         else return f();
     };
-    if constexpr (std::is_same_v<std::invoke_result_t<decltype(call) &, Request>, Task<Response>>) return call;
-    else return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
+    using R = std::invoke_result_t<decltype(call) &, Request>;
+    if constexpr (std::is_same_v<R, Task<Response>>) return call;
+    else if constexpr (is_reply<R>) return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
+    else {
+        static_assert(never<F>, ITDA_REPLY_MESSAGE);
+        return {};
+    }
 }
+#undef ITDA_REPLY_MESSAGE
 
 template <class F> Handler adapt(F f) {
     if constexpr (std::is_same_v<F, Router>) return f; // not wrapped, so the server can ask it about each route
@@ -365,22 +396,39 @@ template <class F> Handler adapt(F f) {
         return streaming([f = std::move(f)](Request &&request, Body &&body) { return f(std::move(request), std::move(body)); });
     else if constexpr (std::is_invocable_v<const F &, EventLoop &, Request> || std::is_invocable_v<const F &, Request> || std::is_invocable_v<const F &>)
         return buffered(std::move(f));
-    else return streaming([f = std::move(f)](Request &&, Body &&body) { return f(std::move(body)); });
+    else if constexpr (std::is_invocable_v<const F &, Body>)
+        return streaming([f = std::move(f)](Request &&, Body &&body) { return f(std::move(body)); });
+    else {
+        if constexpr (std::disjunction_v<std::is_invocable<F &>, std::is_invocable<F &, Request>, std::is_invocable<F &, Request, Body>, std::is_invocable<F &, Body>>)
+            static_assert(never<F>, "itda: a handler is called as const: remove mutable, and keep what changes in itda::State<T>");
+        else if constexpr (std::is_invocable_v<F &, Request &>)
+            static_assert(never<F>, "itda: a handler takes the request as http::Request or const http::Request &, not Request &");
+        else
+            static_assert(never<F>, "itda: a handler must be callable as handler(), handler(Request), handler(Request, Body) or handler(Body); "
+                                    "read a path parameter with request.param(\"id\") or request.param_int(\"id\")");
+        return {};
+    }
 }
 
 // handler(request, args...) or handler(args...) as a handler without the args; with http::Body, handler(request, body, args...) or handler(body, args...). The args are stored once and copied into by-value parameters per request.
 template <class F, class... Args> auto bind(F f, Args... args) {
-    if constexpr (sizeof...(Args) == 0) return f;
+    if constexpr (std::is_member_function_pointer_v<F>) static_assert(never<F>, "itda: a member function cannot be a handler: use a lambda that calls it");
+    else if constexpr (sizeof...(Args) == 0) return f;
     else if constexpr (std::is_invocable_v<const F &, Request, Body, const Args &...>)
         return [f = std::move(f), ... args = std::move(args)](Request &&request, Body &&body) { return f(std::move(request), std::move(body), args...); };
     else if constexpr (std::is_invocable_v<const F &, Body, const Args &...>)
         return [f = std::move(f), ... args = std::move(args)](Request &&, Body &&body) { return f(std::move(body), args...); };
+    else if constexpr (std::is_invocable_v<const F &, Request, const Args &...>)
+        return [f = std::move(f), ... args = std::move(args)](Request &&request) { return f(std::move(request), args...); }; // by reference: a coroutine may keep const Request&
+    else if constexpr (std::is_invocable_v<const F &, const Args &...>)
+        return [f = std::move(f), ... args = std::move(args)](Request &&) { return f(args...); };
     else {
-        static_assert(std::is_invocable_v<const F &, Request, const Args &...> || std::is_invocable_v<const F &, const Args &...>,
-                      "itda: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
-        if constexpr (std::is_invocable_v<const F &, Request, const Args &...>)
-            return [f = std::move(f), ... args = std::move(args)](Request &&request) { return f(std::move(request), args...); }; // by reference: a coroutine may keep const Request&
-        else return [f = std::move(f), ... args = std::move(args)](Request &&) { return f(args...); };
+        constexpr auto *values = static_cast<std::tuple<Args...> *>(nullptr);
+        if constexpr (callable_if_changed<F>(values) || callable_if_changed<F, Request>(values) || callable_if_changed<F, Request, Body>(values) || callable_if_changed<F, Body>(values))
+            static_assert(never<F>, "itda: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in itda::State<T>");
+        else
+            static_assert(never<F>, "itda: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
+        return [](Request &&) { return Response{}; };
     }
 }
 } // namespace detail
@@ -468,6 +516,10 @@ public:
     // or, to let a request through or answer it instead:
     //     std::optional<Response> auth(Request request);   // std::nullopt lets it through
     template <class F> Router &use(F middleware);
+    template <class F, class Value, class... Values> Router &use(F, Value, Values...) {
+        static_assert(detail::never<F>, "itda: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
+        return *this;
+    }
     // A GET route that upgrades to WebSocket: handler(socket, args...) or handler(request, socket, args...) returning Async<>.
     // The connection is closed when the handler returns.
     template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) {
