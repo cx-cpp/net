@@ -24,7 +24,7 @@ libFuzzer로 itda에 무작위 입력을 넣어 크래시, 메모리 오류, 잘
 | `client` | 클라이언트의 URL과 응답 해석 | - |
 | `message` | 클라이언트가 보내는 요청 헤더와 서버가 보내는 응답 헤더 | 받아들인 값 때문에 줄이 늘어나면(헤더 주입) 실패 |
 | `tls` | 소켓 위의 TLS 서버: 핸드셰이크, SNI, ALPN, 클라이언트 인증서, 그 위의 HTTP, 깨뜨린 바이트와 TLS가 아닌 입력 | `client_name`이 인증서의 CN과 다르면 실패 (NUL, CN 없음, 긴 CN 포함) |
-| `fetch` | `connect`와 `fetch`: 루프백의 서버가 입력을 응답으로 보냅니다. http, https, IPv4, IPv6, 시간 초과 | - |
+| `fetch` | `connect`, `fetch`, `connect_websocket`: 루프백의 서버가 입력을 응답으로 보냅니다. HTTP/1.1, HTTP/2, WebSocket, http, https, IPv4, IPv6, 시간 초과 | - |
 | `threads` | 루프 2개의 WebSocket에 다른 스레드가 `send`, `post`, `close`, `Group`을 호출. `offload` 사용 | ThreadSanitizer의 데이터 경합 |
 
 `threads`는 ThreadSanitizer로, 나머지는 AddressSanitizer(누수 검사 포함)와 UBSan으로 빌드합니다. `server`는 입력 크기를 300KB까지 늘린 설정(`-max_len=300000`)으로도 실행했습니다.
@@ -86,6 +86,29 @@ CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 처음 8�
 ### 퍼저의 검사 조건이 틀렸던 경우
 
 `server` 대상에 "보낸 응답에 특정 문자열이 있으면 실패"하는 검사를 넣었더니 두 번 실패했습니다. 요청 값을 본문에 그대로 돌려주는 핸들러 때문이었고, 라이브러리 문제는 아니었습니다. 검사를 `message`와 `files` 대상으로 옮겼습니다.
+
+## 2026-12-13 추가 실행
+
+HTTP/2 클라이언트, HTTP/2 위의 WebSocket, kTLS, 압축이 들어간 뒤 다시 실행했습니다. 위 1시간 실행보다 훨씬 짧습니다.
+
+| 대상 | 실행 횟수 | 시간 | 발견 |
+|---|---|---|---|
+| `server` | 1,155,988 | 5분 | 없음 |
+| `socket` | 19,110 | 5분 | 없음 |
+| `files` | 3,503,221 | 5분 | 없음 |
+| `split` | 4,340,935 | 5분 | 없음 |
+| `hpack` | 1,232,516 | 5분 | 없음 |
+| `json` | 2,148,327 | 5분 | 없음 |
+| `client` | 661,390 | 5분 | 없음 |
+| `message` | 4,510,629 | 5분 | 없음 |
+| `tls` | 32,001 | 5분 | 없음 |
+| `fetch` | 94,756 | 5분 | 없음 |
+| `compress` | 3,749,501 | 5분 | 없음 |
+| `fetch` (HTTP/2·WebSocket 클라이언트 추가) | 328,530 | 10분 | 없음 |
+
+- 커밋은 `1af8224`입니다. 마지막 줄은 그 뒤 `f1e4960`에 `fetch` 대상을 넓혀 실행했습니다.
+- `fetch`는 이제 `http::Client`와 같은 HTTP/2 연결 코드, `connect_websocket`의 프레임 수신까지 지나갑니다. 연결 재사용과 동시 요청은 지나가지 않습니다.
+- `threads` 대상은 다시 실행하지 않았습니다.
 
 ## 퍼징하지 않은 범위
 
