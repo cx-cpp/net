@@ -51,7 +51,7 @@ int main() {
 
 | 문서 | 내용 |
 |---|---|
-| [서버 만들기 가이드](docs/guide/README.md) | 첫 서버, REST API, 채팅, 파일 업로드, HTTPS, TCP |
+| [서버 만들기 가이드](docs/guide/README.md) | 첫 서버, REST API, 채팅, 파일 업로드, HTTPS, TCP, 합친 서버 |
 | [사용법](docs/usage/README.md) | 설치, 서버, 클라이언트, TLS, JSON |
 | [API 레퍼런스](docs/usage/06-api-reference.md) | 공개 타입과 함수 |
 | [벤치마크](docs/benchmarks/README.md) | 비교 결과와 측정 방법 |

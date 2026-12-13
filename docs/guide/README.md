@@ -10,7 +10,8 @@ itda로 서버를 처음부터 만드는 문서입니다. 먼저 1번을 따라 
 | [4. 파일 업로드](04-file-upload.md) | 큰 파일 받기와 내려주기 |
 | [5. HTTPS와 공개](05-https.md) | 인증서, HTTP/2, 다른 컴퓨터의 접속 |
 | [6. TCP 서버](06-tcp-server.md) | HTTP가 아닌 줄 단위 프로토콜 |
+| [7. 합친 서버](07-all-in-one.md) | 2–6번을 프로그램 하나로 |
 
-필요한 것: Linux, C++20 컴파일러(GCC 13 또는 clang 18에서 확인), CMake 3.22 이상, git. 5번은 OpenSSL 3 개발 패키지가 더 필요합니다.
+필요한 것: Linux, C++20 컴파일러(GCC 13 또는 clang 18에서 확인), CMake 3.22 이상, git. 5번과 7번은 OpenSSL 3 개발 패키지가 더 필요합니다.
 
 함수와 옵션의 자세한 설명은 [사용법](../usage/README.md)에 있습니다.
