@@ -52,7 +52,7 @@ hello
 
 | 영역 | 지원 | 미지원 |
 |---|---|---|
-| 전송 | IPv4, IPv6 TCP, Unix 도메인 소켓(스트림) | UDP |
+| 전송 | IPv4, IPv6의 TCP와 UDP, Unix 도메인 소켓(스트림) | UDP 멀티캐스트·브로드캐스트, Unix 데이터그램 |
 | HTTP 서버 | HTTP/1.0, HTTP/1.1, keep-alive, pipelining, chunked 요청, 스트리밍 요청 본문과 응답, 파일 서빙, WebSocket 서버와 클라이언트, HTTP/2 서버 | `connect_websocket`의 HTTP/2 |
 | HTTP 클라이언트 | `http://`, `https://`, 연결 재사용(`http::Client`), 리다이렉트(선택), HTTP/2(선택) | 파이프라이닝 |
 | TLS | TLS 1.2, TLS 1.3, SNI, 필수·선택 클라이언트 인증서(mTLS), CRL, kTLS(선택) | OCSP |

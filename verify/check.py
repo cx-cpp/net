@@ -296,6 +296,19 @@ def checks(restart, certs, public, content):
     status, _, body = curl("/get?" + urllib.parse.urlencode({"url": "http://localhost/hello", "unix": f"{certs}/itda.sock"}))
     check("itda 클라이언트 -> 소켓 파일", "http://localhost/hello, ClientOptions::unix_socket", body.decode(), b"status=200 bytes=6" in body)
 
+    section("UDP (상대: 파이썬 소켓)")
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        with socket.socket(family, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(3)
+            sizes = (1, 0, 1200, 60000)
+            right = 0
+            for size in sizes:
+                data = os.urandom(size)
+                udp.sendto(data, (address, PORT))
+                try: right += udp.recvfrom(70000)[0] == data
+                except socket.timeout: pass
+        check(f"데이터그램 되돌려 받기 ({address})", f"{', '.join(map(str, sizes))}바이트", f"{right}/{len(sizes)}개가 같음", right == len(sizes))
+
     section("파일 서빙: 범위 요청, Cache-Control (상대: curl)")
     before = threads()
     fd = os.open(f"{public}/data.txt", os.O_RDONLY)

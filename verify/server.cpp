@@ -100,6 +100,14 @@ Async<Response> half_close(Request request) {
     co_return Response::text("answer=" + answer);
 }
 
+// Answers each datagram with the same bytes.
+Task<> udp_echo(UdpSocket &socket) {
+    while (true) {
+        const Datagram in = co_await socket.receive();
+        co_await socket.send_to(in.data, in.host, in.port);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) return std::fputs("usage: itda_verify_server <port> <certificate dir> <public dir>\n", stderr), 2;
     const auto port = static_cast<std::uint16_t>(std::stoi(argv[1]));
@@ -129,6 +137,8 @@ int main(int argc, char **argv) {
     loop.spawn(http::serve_tls(loop, ktls, kernel, router));
     TcpListener local(loop, "unix:" + certs + "itda.sock", 0);
     loop.spawn(http::serve(loop, local, router));
+    UdpSocket datagrams(loop, "::", port);
+    loop.spawn(udp_echo(datagrams));
     std::printf("listening on 127.0.0.1:%d (http), :%d and :%d (https)\n", port, port + 1, port + 2);
     std::fflush(stdout);
     loop.run();

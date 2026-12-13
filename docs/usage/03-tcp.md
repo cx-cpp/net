@@ -58,6 +58,32 @@ auto reply = co_await itda::http::get("http://localhost/hello", {.unix_socket = 
 - 아무도 받지 않는 소켓 파일이 남아 있으면 새 것으로 바꿉니다. 사용 중인 소켓이나 일반 파일이 있으면 실패합니다. 리스너가 사라질 때 파일을 지웁니다.
 - 접근 권한은 디렉터리 권한과 `umask`로 정합니다.
 
+## UDP
+
+`UdpSocket`은 헤더 `<ieum/itda/udp.hpp>`에 있습니다(`<ieum/itda.hpp>`에 포함).
+
+```cpp
+itda::Async<> echo(itda::EventLoop &loop) {
+    itda::UdpSocket socket(loop, "::", 9000);           // IPv4와 IPv6를 모두 받음
+    while (true) {
+        const itda::Datagram in = co_await socket.receive();
+        co_await socket.send_to(in.data, in.host, in.port);
+    }
+}
+```
+
+| 함수 | 설명 |
+|---|---|
+| `UdpSocket(loop, 주소, 포트)` | 소켓을 엽니다. 클라이언트는 포트 0을 씁니다. |
+| `co_await socket.receive(마감)` | 데이터그램 하나를 `{data, host, port}`로 받습니다. |
+| `co_await socket.send_to(데이터, 주소, 포트, 마감)` | 데이터그램 하나를 보냅니다. |
+| `socket.port()` | 열린 포트를 반환합니다. |
+
+- 주소는 숫자 형식만 받습니다. 이름은 조회하지 않습니다.
+- UDP는 도착과 순서를 보장하지 않습니다. 잃어버릴 수 있으므로 `receive`에 마감을 주세요.
+- 약 65,500바이트를 넘으면 `std::system_error`(`std::errc::message_size`)를 던집니다.
+- 멀티캐스트와 브로드캐스트는 지원하지 않습니다.
+
 ## TcpStream
 
 | 함수 | 설명 |
