@@ -19,6 +19,23 @@ std::vector<std::string_view> split_path(std::string_view path) {
     }
 }
 
+bool under_prefix(std::string_view path, std::string_view prefix) noexcept {
+    return path.starts_with(prefix) && (path.size() == prefix.size() || path[prefix.size()] == '/');
+}
+
+// The path as a file path would be read: decoded, without empty, "." and ".." segments.
+std::string plain_path(std::string_view path) {
+    const std::string decoded = url_decode(path);
+    std::vector<std::string_view> kept;
+    for (const auto part : split_path(decoded)) {
+        if (part == "..") { if (!kept.empty()) kept.pop_back(); }
+        else if (!part.empty() && part != ".") kept.push_back(part);
+    }
+    std::string out;
+    for (const auto part : kept) (out += '/') += part;
+    return out;
+}
+
 bool match(const std::vector<std::string> &pattern, const std::vector<std::string_view> &parts, std::vector<Header> &params) {
     const bool rest = pattern.back().starts_with('*');
     if (rest ? parts.size() < pattern.size() : parts.size() != pattern.size()) return false;
@@ -52,6 +69,23 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     // Routes with "*" stay at the end, so that they are tried after all others whatever the order of registration.
     if (!wild) std::ranges::stable_partition(routes_, [](const Route &route) { return !route.segments.back().starts_with('*'); });
     return *this;
+}
+
+bool Router::Step::covers(const Request &request) const {
+    if (under.empty()) return true;
+    const std::string_view path = request.path_view();
+    if (under_prefix(path, under)) return true; // as routes compare it
+    const bool plain = path.find('%') == std::string_view::npos && path.find("//") == std::string_view::npos && path.find("/.") == std::string_view::npos;
+    return !plain && under_prefix(plain_path(path), under);
+}
+
+std::string Router::scope(std::string prefix) {
+    if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("itda: a middleware prefix must start with '/': " + prefix);
+    if (prefix.back() == '/') prefix.pop_back();
+    bool fixed = prefix.find('?') == std::string::npos && prefix.find('%') == std::string::npos && (prefix.empty() || plain_path(prefix) == prefix);
+    for (const auto part : split_path(prefix)) fixed = fixed && !part.starts_with(':') && !part.starts_with('*');
+    if (!fixed) throw std::invalid_argument("itda: a middleware prefix must be a plain path such as \"/admin\": " + prefix);
+    return prefix;
 }
 
 Router &Router::subprotocol(std::string name) {
@@ -100,8 +134,12 @@ Task<Response> Next::operator()(Request request) const { return Router::run(rout
 
 // The frame keeps the request and the Next of the step after, so a middleware may take either by reference.
 Task<Response> Router::run(const Router *router, std::size_t at, Request request) {
-    for (; at < router->steps_.size() && router->steps_[at].gate; ++at)
-        if (auto answer = router->steps_[at].gate(request)) co_return std::move(*answer);
+    for (; at < router->steps_.size(); ++at) {
+        const Step &step = router->steps_[at];
+        if (!step.covers(request)) continue;
+        if (!step.gate) break;
+        if (auto answer = step.gate(request)) co_return std::move(*answer);
+    }
     if (at == router->steps_.size()) co_return co_await router->dispatch(std::move(request));
     const Next next(*router, at + 1);
     co_return co_await router->steps_[at].around(std::move(request), next);
@@ -109,8 +147,12 @@ Task<Response> Router::run(const Router *router, std::size_t at, Request request
 
 Task<Response> Router::operator()(Request &&request) const {
     std::size_t at = 0; // gates in front run here, so a router with only those costs no coroutine
-    for (; at < steps_.size() && steps_[at].gate; ++at)
-        if (auto answer = steps_[at].gate(request)) return Task<Response>::ready(std::move(*answer));
+    for (; at < steps_.size(); ++at) {
+        const Step &step = steps_[at];
+        if (!step.covers(request)) continue;
+        if (!step.gate) break;
+        if (auto answer = step.gate(request)) return Task<Response>::ready(std::move(*answer));
+    }
     return at == steps_.size() ? dispatch(std::move(request)) : run(this, at, std::move(request));
 }
 

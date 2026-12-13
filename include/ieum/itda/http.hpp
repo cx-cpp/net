@@ -523,7 +523,15 @@ public:
     // or, to let a request through or answer it instead:
     //     std::optional<Response> auth(Request request);   // std::nullopt lets it through
     template <class F> Router &use(F middleware);
-    template <class F, class Value, class... Values> Router &use(F, Value, Values...) {
+    // The same for the paths at and under prefix only: use("/admin", auth) covers /admin and /admin/users, not /administrator.
+    // A path also counts when it leads there once decoded and without "//", "." and "..", as a file path is read.
+    // Throws std::invalid_argument unless prefix is such a plain path, without ":name" or "*name".
+    template <class F> Router &use(std::string prefix, F middleware);
+    template <class F, class Value, class... Values> Router &use(std::string, F, Value, Values...) {
+        static_assert(detail::never<F>, "itda: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
+        return *this;
+    }
+    template <class F, class Value, class... Values> requires(!std::is_convertible_v<F, std::string>) Router &use(F, Value, Values...) {
         static_assert(detail::never<F>, "itda: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
         return *this;
     }
@@ -556,7 +564,10 @@ private:
     struct Step { // one use(): a gate, which needs no coroutine, or a middleware around what follows
         std::function<std::optional<Response>(const Request &)> gate{};
         Middleware around{};
+        std::string under{}; // the prefix without a final '/', empty for every path
+        bool covers(const Request &request) const;
     };
+    static std::string scope(std::string prefix); // checks a prefix of use()
     std::vector<Step> steps_;
     bool special_ = false; // some route takes http::Body or a WebSocket; without one, requests are not matched twice
     struct Mount { std::string prefix, root, cache_control; };
@@ -577,6 +588,13 @@ template <class F> Router &Router::use(F middleware) {
             else return (*f)(Request(request));
         }});
     }
+    return *this;
+}
+
+template <class F> Router &Router::use(std::string prefix, F middleware) {
+    std::string under = scope(std::move(prefix));
+    use(std::move(middleware));
+    steps_.back().under = std::move(under);
     return *this;
 }
 

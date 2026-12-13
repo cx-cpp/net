@@ -10,8 +10,7 @@
 
 ```cpp
 std::optional<Response> require_login(http::Request request) {
-    if (request.path().starts_with("/private") && request.cookie("session") != "secret")
-        return Response::text("login first\n", 401);
+    if (request.cookie("session") != "secret") return Response::text("login first\n", 401);
     return std::nullopt;
 }
 ```
@@ -28,9 +27,21 @@ itda::Async<Response> log(http::Request request, http::Next next) {
     co_return response;
 }
 
-router.use(log);
-router.use(require_login);
+router.use(log);                        // 모든 요청
+router.use("/private", require_login);  // /private와 그 아래만
 ```
+
+### 경로를 정해서 적용
+
+`use(경로, 함수)`는 그 경로와 아래 경로의 요청에만 함수를 실행합니다. 경로를 직접 비교하지 말고 이 형태를 쓰세요.
+
+| 항목 | 동작 |
+|---|---|
+| 범위 | `use("/private", f)`는 `/private`, `/private/`, `/private/a/b`에 적용하고 `/privately`에는 적용하지 않습니다. 메서드는 가리지 않습니다. |
+| 다르게 쓴 주소 | `%XX`를 풀고 `//`, `.`, `..`을 정리했을 때 그 아래가 되는 주소에도 적용합니다. 파일 서빙이 주소를 그렇게 읽기 때문입니다. |
+| 순서 | 경로를 정하지 않은 것과 함께 `use`를 부른 순서대로 실행합니다. |
+| 적는 법 | `/`로 시작하는 고정된 경로만 됩니다. `:id`, `*name`, `?`, `%`는 `std::invalid_argument`입니다. |
+| 파일 | 같은 파일에 다른 주소로도 갈 수 있으면(심볼릭 링크, `files`를 두 번 등록) 그 주소에는 적용되지 않습니다. |
 
 | 항목 | 동작 |
 |---|---|

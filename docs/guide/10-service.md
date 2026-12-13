@@ -115,8 +115,8 @@ int main() {
         return r.path() == "/login" || r.path() == "/signup" ? r.remote_address : std::string();
     }}));
     // /files 아래는 로그인한 사람만
-    router.use([sessions](const http::Request &request) -> std::optional<Response> {
-        if (request.path().starts_with("/files") && !sessions.get(request)) return Response::text("login first\n", 401);
+    router.use("/files", [sessions](const http::Request &request) -> std::optional<Response> {
+        if (!sessions.get(request)) return Response::text("login first\n", 401);
         return std::nullopt;
     });
     router.get("/", page);

@@ -79,6 +79,7 @@ itda::Async<Response> slow(Request) {
 | `websocket(경로, 함수)` | [WebSocket](10-websocket.md) 핸들러를 등록합니다. |
 | `files(접두사, 폴더)` | 폴더의 파일을 제공합니다. |
 | `use(함수)` | 모든 요청 앞에서 실행할 [미들웨어](12-service.md#미들웨어)를 등록합니다. |
+| `use(경로, 함수)` | [그 경로와 아래 경로](12-service.md#경로를-정해서-적용)에만 적용합니다. |
 
 | 규칙 | 설명 |
 |---|---|
