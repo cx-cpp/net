@@ -19,6 +19,7 @@ struct Shared {
     int listener = -1;        // -1 once nothing is accepted any more
     bool draining = false;    // shutdown() was called
     std::unordered_set<Live *> live{};
+    Monitor monitor{};
 };
 
 // One connection, counted in Shared::active while it lives.

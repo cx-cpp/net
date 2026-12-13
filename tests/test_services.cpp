@@ -5,9 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace ieum::itda;
 using namespace std::chrono_literals;
@@ -376,6 +378,171 @@ void test_run_signal() {
     }
 }
 
+using Entries = std::shared_ptr<std::vector<http::LogEntry>>;
+
+Async<http::Response> crash() {
+    throw std::runtime_error("broken");
+    co_return http::Response{};
+}
+Async<http::Response> take(http::Body body) {
+    std::size_t n = 0;
+    while (const auto piece = co_await body.next()) n += piece->size();
+    co_return text(std::to_string(n));
+}
+std::optional<http::Response> closed_door(const http::Request &request) {
+    if (request.path() == "/ws/closed") return http::Response{.status = 403};
+    return std::nullopt;
+}
+
+Task<std::string> raw(std::uint16_t port, std::string send) {
+    TcpStream stream = co_await connect("127.0.0.1", port);
+    co_await stream.write_all(std::as_bytes(std::span(send)));
+    std::string reply;
+    char chunk[4096];
+    while (const auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), Clock::now() + 5s)) reply.append(chunk, n);
+    co_return reply;
+}
+
+// The entry for a response follows it by a moment at most.
+Task<http::LogEntry> entry(Entries entries, std::size_t at) {
+    for (int i = 0; i < 200 && entries->size() <= at; ++i) co_await sleep_for(5ms);
+    CHECK(entries->size() == at + 1);
+    co_return (*entries)[at];
+}
+
+Task<> monitor_checks(EventLoop &loop, std::uint16_t port, bool http2, Entries entries, http::Metrics metrics) {
+    http::ClientOptions plain;
+    plain.http2 = http2;
+    const http::Client client(plain);
+    const std::string base = "http://127.0.0.1:" + std::to_string(port);
+    std::size_t at = 0;
+    const auto expect = [&](std::string method, std::string path, int status) -> Task<> {
+        const http::LogEntry got = co_await entry(entries, at++);
+        if (got.method != method || got.path != path || got.status != status) std::fprintf(stdout, "got %s %s %d\n", got.method.c_str(), got.path.c_str(), got.status);
+        CHECK(got.method == method && got.path == path && got.status == status);
+        CHECK(got.remote_address == "127.0.0.1" && got.duration >= 0us && got.duration < 5s);
+    };
+    co_await client.get(base + "/quick?token=secret");
+    co_await expect("GET", "/quick", 200);
+    CHECK((*entries)[0].major_version == (http2 ? 2 : 1));
+    co_await client.fetch("HEAD", base + "/quick");
+    co_await expect("HEAD", "/quick", 200);
+    co_await client.get(base + "/missing");
+    co_await expect("GET", "/missing", 404);
+    co_await client.get(base + "/crash");
+    co_await expect("GET", "/crash", 500);
+    co_await client.post(base + "/length", std::string(3001, 'a'));
+    co_await expect("POST", "/length", 413);
+    CHECK((co_await client.post(base + "/take", std::string(70000, 'a'))).body == "70000");
+    co_await expect("POST", "/take", 200);
+    co_await client.get(base + "/slow");
+    co_await expect("GET", "/slow", 200);
+    CHECK((*entries)[at - 1].duration >= 300ms);
+    CHECK((co_await client.get(base + "/stuck")).status == 503);
+    co_await expect("GET", "/stuck", 503);
+    {
+        const std::string socket = "ws://127.0.0.1:" + std::to_string(port);
+        auto room = co_await http::connect_websocket(socket + "/ws/lobby", plain);
+        co_await expect("GET", "/ws/lobby", http2 ? 200 : 101); // at the handshake, not when it closes
+        room.close();
+        co_await expect_refused(socket + "/ws/closed", plain);
+        co_await expect("GET", "/ws/closed", 403);
+    }
+    if (!http2) {
+        CHECK((co_await raw(port, "nonsense\r\n\r\n")).starts_with("HTTP/1.1 400"));
+        co_await expect("-", "-", 400);
+        co_await raw(port, "GET / HTTP/1.1\r\nHost: x\r\nX: " + std::string(9000, 'a') + "\r\n\r\n");
+        co_await expect("-", "-", 431);
+        co_await raw(port, "POST /length HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
+        co_await expect("POST", "/length", 400);
+    }
+    const std::string text = (co_await client.get(base + "/metrics")).body;
+    co_await expect("GET", "/metrics", 200);
+    const auto has = [&](const std::string &line) { return text.find(line + "\n") != std::string::npos; };
+    CHECK(has("itda_requests_total{status=\"404\"} 1") && has("itda_requests_total{status=\"503\"} 1") && has("itda_requests_total{status=\"500\"} 1"));
+    CHECK(has("itda_request_duration_seconds_count " + std::to_string(at - 1))); // without the scrape itself
+    CHECK(has("itda_request_duration_seconds_bucket{le=\"+Inf\"} " + std::to_string(at - 1)));
+    CHECK(text.find("\nitda_connections ") != std::string::npos && !has("itda_connections 0") && has("itda_connections_rejected_total 0"));
+    co_await sleep_for(400ms); // for the handler behind /stuck to end
+    loop.stop();
+}
+
+Task<> rejected_checks(EventLoop &loop, std::uint16_t port, http::Metrics metrics) {
+    TcpStream held = co_await connect("127.0.0.1", port);
+    co_await sleep_for(20ms);
+    CHECK((co_await raw(port, "")).starts_with("HTTP/1.1 503"));
+    CHECK(metrics.text().find("itda_connections_rejected_total 1\n") != std::string::npos);
+    CHECK(metrics.text().find("itda_connections 1\n") != std::string::npos);
+    held.close();
+    co_await sleep_for(50ms);
+    CHECK(metrics.text().find("itda_connections 0\n") != std::string::npos);
+    loop.stop();
+}
+
+Async<http::Response> stuck() {
+    co_await sleep_for(600ms);
+    co_return text("late");
+}
+
+void test_monitor() {
+    for (const bool http2 : {false, true}) {
+        const auto entries = std::make_shared<std::vector<http::LogEntry>>();
+        const http::Metrics metrics;
+        http::Router router;
+        router.use(closed_door);
+        router.get("/quick", fixed).get("/slow", slowly).get("/stuck", stuck).get("/crash", crash).get("/metrics", metrics);
+        router.post("/length", length).post("/take", take);
+        router.websocket("/ws/:room", echo);
+        EventLoop loop;
+        TcpListener listener(loop, "127.0.0.1", 0);
+        http::Monitor monitor{.log = [entries](const http::LogEntry &e) { entries->push_back(e); }, .metrics = metrics};
+        http::Timeouts timeouts;
+        timeouts.handler = 350ms; // /slow takes 300
+        loop.spawn(http::serve(loop, listener, std::move(router), timeouts, {.max_body = 3000}, monitor));
+        loop.spawn(monitor_checks(loop, listener.port(), http2, entries, metrics));
+        loop.run();
+    }
+    const http::Metrics metrics;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, [](http::Request) { return fixed(); }, {}, {.max_connections = 1}, {.metrics = metrics}));
+    loop.spawn(rejected_checks(loop, listener.port(), metrics));
+    loop.run();
+}
+
+void test_access_log() {
+    int ends[2];
+    CHECK(::pipe(ends) == 0);
+    {
+        const auto log = http::access_log(ends[1]);
+        log({.method = "GET", .path = "/a b\nc", .remote_address = "10.0.0.1", .status = 200, .major_version = 2, .duration = 1500us});
+        log({.status = 400});
+    } // the last copy writes what is left
+    ::close(ends[1]);
+    std::string out;
+    char chunk[1024];
+    for (ssize_t n; (n = ::read(ends[0], chunk, sizeof chunk)) > 0;) out.append(chunk, static_cast<std::size_t>(n));
+    ::close(ends[0]);
+    CHECK(out.find("Z 10.0.0.1 GET /a?b?c 200 1.500ms HTTP/2\n") != std::string::npos);
+    CHECK(out.find("Z - - - 400 0.000ms HTTP/1.1\n") != std::string::npos);
+    CHECK(std::count(out.begin(), out.end(), '\n') == 2);
+
+    // A reader that is gone, or one that does not read, neither ends nor hangs the program.
+    CHECK(::pipe(ends) == 0);
+    ::close(ends[0]);
+    http::access_log(ends[1])({.status = 200});
+    ::close(ends[1]);
+    CHECK(::pipe(ends) == 0);
+    const auto started = Clock::now();
+    {
+        const auto log = http::access_log(ends[1]);
+        for (int i = 0; i < 20000; ++i) log({.path = std::string(200, 'x'), .status = 200});
+    }
+    CHECK(Clock::now() - started < 5s);
+    ::close(ends[0]);
+    ::close(ends[1]);
+}
+
 } // namespace
 
 int main() {
@@ -387,5 +554,7 @@ int main() {
     test_service();
     test_shutdown();
     test_run_signal();
+    test_monitor();
+    test_access_log();
     std::puts("all service tests passed");
 }

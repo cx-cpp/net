@@ -3,6 +3,7 @@
 #include "connection_internal.hpp"
 #include "handler_internal.hpp"
 #include "http2_internal.hpp"
+#include "monitor_internal.hpp"
 #include "sendfile_internal.hpp"
 #include "worker_internal.hpp"
 #include <unistd.h>
@@ -66,23 +67,24 @@ template <class Stream> Task<> answer_late(Stream &stream, Response late, bool h
 }
 
 // Answers a WebSocket handshake and runs the connection until it ends; false when it is not a valid handshake, which then gets a normal answer.
-template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes, Live &live) {
+template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handler, const WebSocketHandler &socket, Head &head, std::string &buffer, std::size_t head_size, Timeouts limits, Limits sizes, Live &live, Report &report) {
     std::string reply = upgrade_reply(head);
     if (reply.empty()) co_return false;
-    if (!origin_allowed(head.request, socket.origins.get())) { co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
+    if (!origin_allowed(head.request, socket.origins.get())) { report.status(403); co_await send(stream, serialize({.status = 403}, false, false), limits.write); co_return true; }
     if (handler.target<Router>()) { // its middleware may refuse the handshake, so it runs before the 101
         Request asked = head.request;
         asked.probe = &head.request;
         RunHandler run(handler, std::move(asked), limits.handler, nullptr, true);
         auto outcome = co_await run;
         if (!outcome) {
-            const auto late = [&](Response r) { return answer_late(stream, std::move(r), false, limits.write); };
+            const auto late = [&](Response r) { report.status(r.status); return answer_late(stream, std::move(r), false, limits.write); };
             const auto describe = [&] { return head.request.method + " " + head.request.path(); };
             co_await run.give_up(late, describe);
             co_return true;
         }
         if (outcome->response.status != switching_protocols) {
             log_failure(head.request.method + " " + head.request.path(), outcome->reason);
+            report.status(outcome->response.status);
             co_await send(stream, serialize(outcome->response, false, false), limits.write);
             stream.close();
             co_return true;
@@ -93,6 +95,8 @@ template <class Stream> Task<bool> upgrade(Stream &stream, const Handler &handle
     for (const auto &h : negotiate(head.request, socket.protocols.get(), *state))
         reply.insert(reply.size() - 2, (h.name == "sec-websocket-protocol" ? "Sec-WebSocket-Protocol: " : "Sec-WebSocket-Extensions: ") + h.value + "\r\n");
     co_await send(stream, reply, limits.write);
+    report.status(switching_protocols);
+    report.finish(); // the handshake, not the life of the connection
     buffer.erase(0, head_size);
     head.request.upgrade = state;
     Task<Response> work = socket(std::move(head.request)); // the route itself: the middleware has run
@@ -111,7 +115,7 @@ template <class Stream> Task<bool> receive_body(Stream &stream, Head &head, std:
             if (!co_await fill(stream, buffer, deadline)) co_return false;
             status = decoder.feed(buffer, head.request.body);
         }
-        if (status == ChunkedDecoder::Status::error) { co_await send(stream, serialize({.status = decoder.error()}, false, false), limits.write); co_return false; }
+        if (status == ChunkedDecoder::Status::error) { head.error = decoder.error(); co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return false; }
         co_return true;
     }
     while (buffer.size() - used < head.content_length)
@@ -173,12 +177,14 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         Head head = end == std::string::npos || end + 4 > max_head_size ? failed(431) : parse_head(std::string_view(buffer).substr(0, end + 4), static_cast<std::size_t>(-1));
         head.request.client_name = client;
         head.request.remote_address = live.address;
+        Report report(live.shared.monitor, live.address, 1);
+        report.request(head.request.method, head.request.path_view());
         const Handler *special = head.error ? nullptr : special_handler(handler, head.request);
         const bool streaming = special && special->target<StreamingHandler>();
         if (!head.error && !streaming && head.content_length > sizes.max_body) head.error = 413;
-        if (head.error) { co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
+        if (head.error) { report.status(head.error); co_await send(stream, serialize({.status = head.error}, false, false), limits.write); co_return; }
         if (const auto *socket = special ? special->target<WebSocketHandler>() : nullptr)
-            if (co_await upgrade(stream, handler, *socket, head, buffer, end + 4, limits, sizes, live)) co_return;
+            if (co_await upgrade(stream, handler, *socket, head, buffer, end + 4, limits, sizes, live, report)) co_return;
         // The head stays at the front of buffer for the logs; where the body needs it gone, the request line is kept.
         std::size_t used = end + 4; // bytes of buffer this request takes
         std::string request_line;
@@ -197,6 +203,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             incoming = std::make_shared<Incoming>(Incoming{buffer, limits, head.chunked, wants_continue, head.content_length, ChunkedDecoder(sizes.max_streamed_body)});
             incoming->pace = {sizes.min_body_rate, limits.body_rate_window, limits.body_rate_window};
             if (head.content_length > sizes.max_streamed_body) {
+                report.status(413);
                 co_await send(stream, serialize({.status = 413}, false, false), limits.write);
                 co_await drain(stream, *incoming);
                 co_return;
@@ -205,7 +212,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             head.request.body_source->next = [&stream, incoming] { return read_piece(stream, incoming); };
         } else {
             if (wants_continue && (head.chunked ? buffer.empty() : buffer.size() - used < head.content_length)) co_await send(stream, "HTTP/1.1 100 Continue\r\n\r\n", limits.write);
-            if ((head.chunked || head.content_length) && !co_await read_body(stream, head, buffer, used, limits, sizes.max_body)) co_return;
+            if ((head.chunked || head.content_length) && !co_await read_body(stream, head, buffer, used, limits, sizes.max_body)) { report.status(head.error); co_return; } // 0 when the client left
         }
 
         const bool head_only = head.request.method == "HEAD"; // the handler may move the request away
@@ -219,7 +226,7 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             return std::string(line.substr(0, line.find_first_of(" ?", line.find(' ') + 1)));
         };
         if (!outcome) {
-            const auto late = [&](Response r) { return answer_late(stream, std::move(r), head_only, limits.write); };
+            const auto late = [&](Response r) { report.status(r.status); return answer_late(stream, std::move(r), head_only, limits.write); };
             co_await run.give_up(late, describe);
             co_return;
         }
@@ -239,7 +246,9 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
         if (response.status == 500) log_failure(failed_request, outcome->reason);
         if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
         if (live.shared.draining) head.keep_alive = false;
+        report.status(response.status);
         if (!co_await write_response(stream, response, head.keep_alive, head_only, http11, limits.write)) co_return;
+        report.finish();
         if (incoming && !incoming->done) co_await drain(stream, *incoming);
         if (!head.keep_alive) co_return;
     }

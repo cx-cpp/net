@@ -99,9 +99,10 @@
 | `Group` | `add`, `remove`, `post`, `post_binary`, `members`, `size`. 모든 함수는 스레드에 안전합니다. |
 | `run(port, handler, args...)` | 서버 실행. SIGINT, SIGTERM에서 반환합니다. |
 | `run(options, handler, args...)` | 설정을 지정해 실행 |
-| `Async<> serve(loop, listener, handler, timeouts, limits)` | 지정한 루프에서 연결을 처리합니다. |
+| `Async<> serve(loop, listener, handler, timeouts, limits, monitor)` | 지정한 루프에서 연결을 처리합니다. |
 | `Handler` | `std::function<Task<Response>(Request &&)>` |
-| `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key`, `ktls`, `ocsp_response`, `shutdown_timeout`, `reload_certificate_on_sighup` |
+| `Options` | `host`, `port`, `threads`, `timeouts`, `limits`, `certificate`, `private_key`, `ktls`, `ocsp_response`, `shutdown_timeout`, `reload_certificate_on_sighup`, `monitor` |
+| `Monitor`, `LogEntry`, `access_log(fd)`, `Metrics` | `log`, `metrics`. [접근 로그와 메트릭](12-service.md#접근-로그와-메트릭) |
 | `Timeouts` | `idle`, `header`, `body`, `body_rate_window`, `write`, `handshake`, `handler`, `ping` |
 | `Limits` | `max_connections`, `accept_backoff`, `max_body`, `max_streamed_body`, `min_body_rate`, `max_message_size`, `max_send_queue`, `http2`, `min_compress_size` |
 | `max_head_size`, `max_body_size` | 8 KiB, 1 MiB |

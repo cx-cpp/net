@@ -18,7 +18,6 @@ target_link_libraries(app PRIVATE ieum::itda_tls)
 #include <ieum/itda/http.hpp>
 #include <ieum/itda/password.hpp>
 #include <chrono>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -29,15 +28,6 @@ target_link_libraries(app PRIVATE ieum::itda_tls)
 namespace itda = ieum::itda;
 namespace http = ieum::itda::http;
 using http::Response;
-
-// 모든 요청의 결과를 한 줄씩 남깁니다.
-itda::Async<Response> log(http::Request request, http::Next next) {
-    const std::string line = request.remote_address + " " + request.method + " " + request.path();
-    auto response = co_await next(std::move(request));
-    std::printf("%s %d\n", line.c_str(), response.status);
-    std::fflush(stdout);
-    co_return response;
-}
 
 // 가입한 사용자. 실제 서비스에서는 데이터베이스에 저장하세요.
 struct Users {
@@ -118,7 +108,6 @@ int main() {
     const http::Sessions sessions({.secure = false}); // https로 서비스할 때는 이 줄의 옵션을 지우세요
 
     http::Router router;
-    router.use(log);
     // 가입과 로그인은 주소마다 1분에 10번까지
     router.use(http::rate_limit({.requests = 10, .per = std::chrono::minutes(1), .key = [](const http::Request &r) {
         return r.path() == "/login" || r.path() == "/signup" ? r.remote_address : std::string();
@@ -134,7 +123,7 @@ int main() {
     router.post("/logout", logout, sessions);
     router.post("/files", upload);
     router.get("/files/*name", download);
-    http::run({.port = 8080, .threads = 4}, router);
+    http::run({.port = 8080, .threads = 4, .monitor = {.log = http::access_log()}}, router); // 요청마다 한 줄
 }
 ```
 
@@ -156,6 +145,14 @@ hello
 $ curl -b jar -c jar -X POST localhost:8080/logout
 bye
 ```
+
+서버를 실행한 터미널에는 요청마다 한 줄이 남습니다.
+
+```
+2026-12-14T03:20:00.123Z 127.0.0.1 POST /login 200 182.031ms HTTP/1.1
+```
+
+요청 수와 지연을 모니터링하려면 [메트릭](../usage/12-service.md#메트릭)을 함께 지정하세요.
 
 틀린 비밀번호로 여러 번 시도하면 `{"error":"too many requests"}`(429)가 옵니다.
 
