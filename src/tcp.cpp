@@ -2,6 +2,9 @@
 #include "worker_internal.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <netdb.h>
 #include <memory>
 #include <netinet/in.h>
@@ -22,6 +25,41 @@ bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABO
 [[noreturn]] void timed_out(const char *what) { throw std::system_error(std::make_error_code(std::errc::timed_out), what); }
 // Every write is a whole piece of a message, so Nagle's algorithm would only hold the last part back until the peer's delayed ACK.
 void no_delay(int fd) noexcept { const int yes = 1; (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
+constexpr std::string_view unix_prefix = "unix:";
+
+sockaddr_un unix_address(const std::string &host) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    const std::string path = host.substr(unix_prefix.size());
+    if (path.empty() || path.size() >= sizeof address.sun_path) throw std::invalid_argument("itda: a Unix socket path must have 1 to 107 bytes: " + host);
+    path.copy(address.sun_path, path.size());
+    return address;
+}
+
+// Whether a socket file is left over: nothing accepts on it.
+bool stale_socket(const sockaddr_un &address) noexcept {
+    struct stat info{};
+    if (::stat(address.sun_path, &info) != 0 || !S_ISSOCK(info.st_mode)) return false;
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    const bool refused = ::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) != 0 && errno == ECONNREFUSED;
+    ::close(fd);
+    return refused;
+}
+
+Task<TcpStream> connect_unix(EventLoop &loop, std::string host, Deadline deadline) {
+    const sockaddr_un address = unix_address(host);
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) fail("socket");
+    TcpStream stream{loop, fd};
+    // A full backlog answers EAGAIN, and nothing becomes ready when it drains, so try again shortly.
+    while (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof address) != 0) {
+        if (errno != EAGAIN && errno != EINTR) fail("connect");
+        if (Clock::now() >= deadline) timed_out("connect");
+        co_await sleep_for(std::chrono::milliseconds(1));
+    }
+    co_return std::move(stream);
+}
 } // namespace
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
@@ -63,6 +101,7 @@ void TcpStream::park() noexcept {
 
 // Tries each address of the name in turn, IPv6 and IPv4, until one connects.
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline) {
+    if (host.starts_with(unix_prefix)) co_return co_await connect_unix(loop, std::move(host), deadline);
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -105,6 +144,22 @@ Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, D
 }
 
 TcpListener::TcpListener(EventLoop &loop, const std::string &host, std::uint16_t port, int backlog, bool reuse_port) : loop_(&loop) {
+    if (host.starts_with(unix_prefix)) {
+        const sockaddr_un address = unix_address(host);
+        const auto *sa = reinterpret_cast<const sockaddr *>(&address);
+        fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd_ < 0) fail("socket");
+        bool bound = ::bind(fd_, sa, sizeof address) == 0;
+        if (!bound && errno == EADDRINUSE && stale_socket(address)) bound = ::unlink(address.sun_path) == 0 && ::bind(fd_, sa, sizeof address) == 0;
+        if (!bound || ::listen(fd_, backlog) != 0) {
+            const int error = errno;
+            if (bound) ::unlink(address.sun_path);
+            ::close(fd_);
+            throw std::system_error(error, std::system_category(), "listen " + host);
+        }
+        path_ = address.sun_path;
+        return;
+    }
     sockaddr_storage storage{};
     auto &v4 = reinterpret_cast<sockaddr_in &>(storage);
     auto &v6 = reinterpret_cast<sockaddr_in6 &>(storage);
@@ -125,9 +180,14 @@ TcpListener::TcpListener(EventLoop &loop, const std::string &host, std::uint16_t
     port_ = ntohs(storage.ss_family == AF_INET ? v4.sin_port : v6.sin6_port);
 }
 
+TcpListener::TcpListener(EventLoop &loop, const TcpListener &first) : loop_(&loop), fd_(::fcntl(first.fd_, F_DUPFD_CLOEXEC, 0)), port_(first.port_) {
+    if (fd_ < 0) fail("dup");
+}
+
 TcpListener::~TcpListener() {
     loop_->forget(fd_);
     ::close(fd_);
+    if (!path_.empty()) ::unlink(path_.c_str());
 }
 
 Task<TcpStream> TcpListener::accept() {

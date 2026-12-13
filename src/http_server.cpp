@@ -59,7 +59,9 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::uint16_t port = options.port;
     for (std::size_t i = 0; i < count; ++i) {
         loops.push_back(std::make_unique<EventLoop>());
-        listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
+        const bool local = options.host.starts_with("unix:"); // one socket for every loop: a path cannot be bound twice
+        if (local && i) listeners.push_back(std::make_unique<TcpListener>(*loops.back(), *listeners.front()));
+        else listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
         port = listeners.front()->port(); // with port 0 the first listener picks it and the rest join it
     }
     std::vector<EventLoop *> all;

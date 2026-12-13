@@ -287,6 +287,15 @@ def checks(restart, certs, public, content):
         status, _, body = curl("/orders", "-d", wrong)
         check("맞지 않는 본문은 400과 위치", wrong, f"{status} {body.decode()}", status == 400 and where in body.decode())
 
+    section("Unix 도메인 소켓 (상대: curl)")
+    local = ("--unix-socket", f"{certs}/itda.sock")
+    status, _, body = curl("/hello", *local)
+    check("소켓 파일로 요청", "curl --unix-socket itda.sock /hello", f"{status} {body!r}", status == 200 and body == b"hello\n")
+    status, _, body = curl("/static/data.txt", *local)
+    check("파일 전송", "GET /static/data.txt", f"{status}, {len(body)}바이트, 원본과 {'같음' if body == content else '다름'}", status == 200 and body == content)
+    status, _, body = curl("/get?" + urllib.parse.urlencode({"url": "http://localhost/hello", "unix": f"{certs}/itda.sock"}))
+    check("itda 클라이언트 -> 소켓 파일", "http://localhost/hello, ClientOptions::unix_socket", body.decode(), b"status=200 bytes=6" in body)
+
     section("파일 서빙: 범위 요청, Cache-Control (상대: curl)")
     before = threads()
     fd = os.open(f"{public}/data.txt", os.O_RDONLY)

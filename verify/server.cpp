@@ -38,6 +38,7 @@ Async<Response> get(Request request) {
     options.ca_file = request.query("ca");
     options.crl_file = request.query("crl");
     options.http2 = request.query_int("http2") != 0;
+    options.unix_socket = request.query("unix");
     options.timeout = std::chrono::milliseconds(request.query_int("timeout", 5000));
     options.headers = {{"X-Token", "abc"}};
     const std::string body(static_cast<std::size_t>(request.query_int("send")), 'u');
@@ -126,6 +127,8 @@ int main(int argc, char **argv) {
     loop.spawn(http::serve_tls(loop, tls, asking, router));
     loop.spawn(http::serve_tls(loop, bad, revoked, router));
     loop.spawn(http::serve_tls(loop, ktls, kernel, router));
+    TcpListener local(loop, "unix:" + certs + "itda.sock", 0);
+    loop.spawn(http::serve(loop, local, router));
     std::printf("listening on 127.0.0.1:%d (http), :%d and :%d (https)\n", port, port + 1, port + 2);
     std::fflush(stdout);
     loop.run();

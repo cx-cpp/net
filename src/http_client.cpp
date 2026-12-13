@@ -179,7 +179,7 @@ struct PlainConnection : detail::Connection {
 } // namespace
 
 Task<std::unique_ptr<detail::Connection>> detail::open_connection(const Url &url, const ClientOptions &options, Deadline deadline) {
-    if (!url.tls) co_return std::make_unique<PlainConnection>(co_await connect(url.host, url.port, deadline));
+    if (!url.tls) co_return std::make_unique<PlainConnection>(co_await connect(options.unix_socket.empty() ? url.host : "unix:" + options.unix_socket, url.port, deadline));
     const auto https = g_https.load();
     if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
     co_return co_await https(url.host, url.port, options, deadline);
@@ -190,7 +190,8 @@ namespace {
 // One request and its response, on a kept connection when there is one.
 Task<Response> send_one(std::string method, detail::Url target, const std::string &body, const ClientOptions &options, std::shared_ptr<detail::Pool> pool, Deadline deadline) {
     const std::string request = detail::build_request(method, target, body, options, pool != nullptr);
-    const std::string key = (target.tls ? "https://" : "http://") + target.host + ':' + std::to_string(target.port);
+    std::string key = (target.tls ? "https://" : "http://") + target.host + ':' + std::to_string(target.port);
+    if (!options.unix_socket.empty()) key += " unix:" + options.unix_socket;
     const bool repeatable = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE";
     while (true) {
         std::shared_ptr<detail::H2Client> h2 = options.http2 && pool ? pool->take_shared(key) : nullptr;

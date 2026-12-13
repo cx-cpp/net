@@ -413,7 +413,7 @@ struct TlsConnection : detail::Connection {
 };
 
 Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline) {
-    TcpStream tcp = co_await connect(host, port, deadline);
+    TcpStream tcp = co_await connect(options.unix_socket.empty() ? host : "unix:" + options.unix_socket, port, deadline);
     static const auto shared = std::make_shared<TlsContext>(TlsContext::client); // the system trust store, built on first use
     auto context = shared;
     if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty() || !options.crl_file.empty()) {
