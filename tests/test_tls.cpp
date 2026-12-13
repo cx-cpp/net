@@ -119,6 +119,9 @@ Task<> https_checks(EventLoop &loop, std::uint16_t tls_port, std::uint16_t plain
     CHECK(posted.body == "POST /p 5");
     const auto head = co_await http::fetch("HEAD", base + "/h", "", trusted);
     CHECK(head.status == 200 && head.body.empty());
+    const http::Client client(trusted); // the second request goes over the kept TLS connection
+    CHECK((co_await client.get(base + "/1")).body == "GET /1 0");
+    CHECK((co_await client.post(base + "/2", "abc")).body == "POST /2 3");
     CHECK(co_await fails_with(http::get(base + "/"), "verification failed")); // the self-signed certificate is not in the system store
     CHECK(co_await fails_with(http::get("https://127.0.0.1:" + std::to_string(tls_port) + "/", trusted), "verification failed")); // the certificate names localhost, not the address
     CHECK(co_await fails_with(http::get(base + "/", missing_ca), "trusted certificates"));

@@ -63,6 +63,7 @@
 | `hold(bool)` | `true`면 곧 더 보낼 것이므로 덜 찬 패킷을 잠시 붙잡아 합칩니다. 응답을 여러 번에 나눠 쓸 때 사용합니다. |
 | `loop()`, `fd()` | 소속 루프, 소켓 번호. TLS처럼 직접 입출력하는 계층용 |
 | `close()` | 닫기 |
+| `park()`, `resume(loop)` | 유휴 연결을 루프에서 떼었다가 다시 붙입니다. 루프가 끝난 뒤에도 보관할 때 씁니다. |
 | `Async<TcpStream> connect(host, port, Deadline)` | 접속. `EventLoop &`를 첫 인자로 받는 형태도 있습니다. |
 
 ## `<ieum/itda/http.hpp>`
@@ -103,7 +104,8 @@
 | `Async<Response> get(url, options)` | `GET` |
 | `Async<Response> post(url, body, options)` | `POST` |
 | `Async<Response> fetch(method, url, body, options)` | 지정한 메서드 |
-| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key` |
+| `ClientOptions` | `timeout`, `headers`, `ca_file`, `certificate`, `private_key`, `max_redirects` |
+| `Client(options)` | 연결을 재사용하는 클라이언트. `get`, `post`, `fetch`. [8장](08-http-client.md#연결-재사용-httpclient) |
 
 ### 해석기
 

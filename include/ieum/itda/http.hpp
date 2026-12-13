@@ -192,15 +192,33 @@ struct ClientOptions {
     std::vector<Header> headers{};             // Host, Content-Length, Transfer-Encoding and Connection are set by the client
     std::string ca_file{};                     // https only: PEM file of trusted CAs; empty uses the system store
     std::string certificate{}, private_key{};          // https only: PEM files of a client certificate, for servers that require one
+    // Redirects (301, 302, 303, 307, 308) followed before the response is returned; 0 returns the first one. Never from https to http,
+    // and Authorization, Cookie and the client certificate are dropped when the scheme, host or port changes.
+    int max_redirects = 0;
 };
 Task<Response> fetch(std::string method, std::string url, std::string body = {}, ClientOptions options = {});
 inline Task<Response> get(std::string url, ClientOptions options = {}) { return fetch("GET", std::move(url), {}, std::move(options)); }
 inline Task<Response> post(std::string url, std::string body, ClientOptions options = {}) { return fetch("POST", std::move(url), std::move(body), std::move(options)); }
 
 namespace detail {
-using HttpsFetch = Task<Response> (*)(std::string method, std::string url, std::string body, ClientOptions options);
-void set_https_fetch(HttpsFetch fetch) noexcept; // called by the TLS module
+struct Connection; // one connection of the client, plain or TLS
+struct Pool;
+using HttpsOpen = Task<std::unique_ptr<Connection>> (*)(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline);
+void set_https_open(HttpsOpen open) noexcept; // called by the TLS module
 } // namespace detail
+
+// A client that keeps connections open and uses them again, up to 8 idle ones per server for 30 seconds. Copies share them,
+// and any thread that runs a loop may use it. A GET, HEAD, PUT, DELETE or OPTIONS is sent again when a kept connection turns out to be closed.
+class Client {
+public:
+    explicit Client(ClientOptions options = {});
+    Task<Response> get(std::string url) const { return fetch("GET", std::move(url)); }
+    Task<Response> post(std::string url, std::string body) const { return fetch("POST", std::move(url), std::move(body)); }
+    Task<Response> fetch(std::string method, std::string url, std::string body = {}) const;
+
+private:
+    std::shared_ptr<detail::Pool> pool_;
+};
 
 // One-call server: owns the loop and listener, stops on SIGINT/SIGTERM, then returns.
 struct Options {

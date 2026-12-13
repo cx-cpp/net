@@ -24,6 +24,9 @@ public:
     void hold(bool more) noexcept { hold_ = more; } // true: more follows at once, so a partly filled packet may wait for it
     EventLoop &loop() const noexcept { return *loop_; }
     int fd() const noexcept { return fd_; } // for layers such as TLS that do their own I/O
+    // For an idle connection that is kept: park() leaves the loop, which may then be destroyed; resume() joins one again.
+    void park() noexcept;
+    void resume(EventLoop &loop) noexcept { loop_ = &loop, drained_ = false, budget_ = {}; }
     EventLoop::TurnAwaiter turn() noexcept { return loop_->turn(budget_); } // likewise: co_await once per operation
 
 private:

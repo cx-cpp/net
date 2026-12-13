@@ -16,6 +16,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
+#include <future>
 #include <tuple>
 #include <unistd.h>
 
@@ -872,6 +873,91 @@ Task<> client_checks(EventLoop &loop, std::string base, std::vector<std::string>
     loop.stop();
 }
 
+// Answers every request on each connection with its number; close_after > 0 closes a connection after that many, without saying so.
+Task<> numbered(EventLoop &loop, TcpListener &listener, int close_after) {
+    const auto session = [](TcpStream stream, int number, int close_after) -> Task<> {
+        std::array<std::byte, 4096> buffer;
+        const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n" + std::to_string(number);
+        try {
+            for (int i = 0; close_after == 0 || i < close_after; ++i) {
+                if (co_await stream.read_some(buffer) == 0) co_return;
+                co_await stream.write_all(std::as_bytes(std::span(reply)));
+            }
+        } catch (const std::system_error &) {}
+    };
+    for (int number = 1;; ++number) loop.spawn(session(co_await listener.accept(), number, close_after));
+}
+
+std::string fetched(const http::Client &client, const std::string &url, const std::string &method = "GET") {
+    return block_on([](http::Client client, std::string method, std::string url) -> Task<std::string> {
+        const auto response = co_await client.fetch(method, url);
+        co_return response.body;
+    }(client, method, url));
+}
+
+// Each call below runs on a loop of its own, so a kept connection outlives the loop it was made on.
+void test_client_reuse() {
+    std::promise<std::pair<std::uint16_t, std::uint16_t>> ports;
+    EventLoop loop;
+    std::thread server([&] {
+        TcpListener keeps(loop, "127.0.0.1", 0), drops(loop, "127.0.0.1", 0);
+        loop.spawn(numbered(loop, keeps, 0));
+        loop.spawn(numbered(loop, drops, 1));
+        ports.set_value({keeps.port(), drops.port()});
+        loop.run();
+    });
+    const auto [keeps, drops] = ports.get_future().get();
+    const std::string kept = "http://127.0.0.1:" + std::to_string(keeps) + "/", dropped = "http://127.0.0.1:" + std::to_string(drops) + "/";
+    {
+        const http::Client client;
+        CHECK(fetched(client, kept) == "1" && fetched(client, kept) == "1" && fetched(client, kept, "POST") == "1");
+        CHECK(block_on(http::get(kept)).body == "2"); // the one-call functions keep nothing
+        CHECK(fetched(client, dropped) == "1");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(fetched(client, dropped) == "2"); // the closed connection is noticed and replaced
+        CHECK(fetched(client, kept) == "1");
+    }
+    loop.remote().call([&] { loop.stop(); });
+    server.join();
+}
+
+http::Response redirect_to(http::Request request) {
+    return http::Response::redirect(request.query("to"), static_cast<int>(request.query_int("status", 302)));
+}
+
+http::Response seen(http::Request request) {
+    return http::Response::text(request.method + " " + request.target + " [" + request.body + "] " + request.header("authorization", "-") + " " + request.header("content-type", "-"));
+}
+
+Task<> redirect_checks(EventLoop &loop, std::string base, std::string other) {
+    http::ClientOptions options;
+    options.headers = {{"Authorization", "secret"}, {"Content-Type", "text/plain"}};
+    CHECK((co_await http::post(base + "/go?to=/seen", "data", options)).status == 302); // not followed unless asked
+    options.max_redirects = 3;
+    const http::Client client(options);
+    const auto ask = [&](std::string method, std::string url) -> Task<std::string> { co_return (co_await client.fetch(method, url, "data")).body; };
+    for (const char *status : {"301", "302", "303"}) CHECK(co_await ask("POST", base + "/go?to=/seen&status=" + status) == "GET /seen [] secret -");
+    for (const char *status : {"307", "308"}) CHECK(co_await ask("POST", base + "/go?to=/seen&status=" + status) == "POST /seen [data] secret text/plain");
+    CHECK(co_await ask("PUT", base + "/go?to=seen%3Fa%3D1") == "PUT /seen?a=1 [data] secret text/plain"); // relative
+    CHECK(co_await ask("GET", base + "/go?to=" + other + "/seen") == "GET /seen [data] - text/plain"); // another port
+    CHECK((co_await client.get(base + "/loop")).status == 302);                                         // gives up and returns it
+    CHECK((co_await client.get(base + "/go?to=ftp://x/")).status == 302);
+    loop.stop();
+}
+
+void test_client_redirects() {
+    EventLoop loop;
+    TcpListener first(loop, "127.0.0.1", 0), second(loop, "127.0.0.1", 0);
+    http::Router router;
+    router.get("/go", redirect_to).post("/go", redirect_to).put("/go", redirect_to).get("/seen", seen).post("/seen", seen).put("/seen", seen)
+          .get("/loop", [](http::Request) { return http::Response::redirect("/loop"); });
+    loop.spawn(http::serve(loop, first, router));
+    loop.spawn(http::serve(loop, second, router));
+    const auto url = [](const TcpListener &l) { return "http://127.0.0.1:" + std::to_string(l.port()); };
+    loop.spawn(redirect_checks(loop, url(first), url(second)));
+    loop.run();
+}
+
 void test_threads() {
     std::uint16_t port;
     { EventLoop probe; TcpListener listener(probe, "127.0.0.1", 0); port = listener.port(); }
@@ -1250,6 +1336,8 @@ int main() {
     test_threads();
     test_client();
     test_ipv6_client();
+    test_client_reuse();
+    test_client_redirects();
     test_parser_mutations();
     test_chunked_decoder();
     test_chunked_decoder_mutations();

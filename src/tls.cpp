@@ -305,19 +305,25 @@ Task<> tls_session(TcpStream tcp, std::shared_ptr<detail::Shared> shared, TlsCon
 } // namespace
 
 namespace {
-Task<Response> https_fetch(std::string method, std::string url, std::string body, ClientOptions options) {
-    const Deadline deadline = Clock::now() + options.timeout;
-    const detail::Url target = detail::parse_url(url);
-    detail::check_request(method, options);
-    const std::string request = detail::build_request(method, target, body, options);
-    TcpStream tcp = co_await connect(target.host, target.port, deadline);
-    static TlsContext shared(TlsContext::client); // the system trust store, built on first use
-    std::optional<TlsContext> own;
-    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty()) own.emplace(TlsContext::client, options.ca_file, options.certificate, options.private_key);
-    TlsStream stream(std::move(tcp), own ? *own : shared, target.host);
-    co_await stream.handshake(deadline);
-    co_await stream.write_all(std::as_bytes(std::span(request)), deadline);
-    co_return co_await detail::read_response(stream, method == "HEAD", deadline);
+struct TlsConnection : detail::Connection {
+    std::shared_ptr<TlsContext> context; // before stream: it has to outlive it
+    TlsStream stream;
+    TlsConnection(TcpStream tcp, std::shared_ptr<TlsContext> settings, const std::string &host) : context(std::move(settings)), stream(std::move(tcp), *context, host) {}
+    Task<std::size_t> read_some(std::span<std::byte> buffer, Deadline deadline) override { return stream.read_some(buffer, deadline); }
+    Task<> write_all(std::span<const std::byte> data, Deadline deadline) override { return stream.write_all(data, deadline); }
+    int fd() const noexcept override { return stream.fd(); }
+    void park() noexcept override { stream.park(); }
+    void resume(EventLoop &loop) noexcept override { stream.resume(loop); }
+};
+
+Task<std::unique_ptr<detail::Connection>> https_open(std::string host, std::uint16_t port, ClientOptions options, Deadline deadline) {
+    TcpStream tcp = co_await connect(host, port, deadline);
+    static const auto shared = std::make_shared<TlsContext>(TlsContext::client); // the system trust store, built on first use
+    auto context = shared;
+    if (!options.ca_file.empty() || !options.certificate.empty() || !options.private_key.empty()) context = std::make_shared<TlsContext>(TlsContext::client, options.ca_file, options.certificate, options.private_key);
+    auto connection = std::make_unique<TlsConnection>(std::move(tcp), std::move(context), host);
+    co_await connection->stream.handshake(deadline);
+    co_return connection;
 }
 } // namespace
 
@@ -329,7 +335,7 @@ Task<> serve_context(EventLoop &loop, TcpListener &listener, void *context, Hand
 } // namespace
 
 void detail::enable_https() {
-    detail::set_https_fetch(&https_fetch);
+    detail::set_https_open(&https_open);
     detail::set_tls_server(&make_context, &serve_context);
 }
 

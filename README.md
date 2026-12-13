@@ -35,7 +35,7 @@ int main() {
 | HTTP 서버 | HTTP/1.1, 라우터, 스트리밍 요청 본문과 응답, 파일 서빙, 타임아웃, 요청 크기와 연결 수 제한, 멀티스레드 |
 | HTTP/2 서버 | 기본으로 사용. HTTPS(ALPN)와 평문, 파일과 스트리밍 포함 ([지원 범위](docs/usage/11-http2.md)) |
 | WebSocket 서버 | `ws://`, `wss://`, ping/pong, `Group`으로 여러 명에게 보내기, Origin 확인, 크기 제한 |
-| HTTP 클라이언트 | `http://`, `https://` |
+| HTTP 클라이언트 | `http://`, `https://`, 연결 재사용, 리다이렉트 |
 | TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS) (선택, OpenSSL 3) |
 | JSON | 외부 의존성이 없는 `Json` 타입 |
 
@@ -86,7 +86,7 @@ int main() {
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`itda::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 대신 조각마다의 시간 제한과 [최소 전송 속도](docs/usage/04-http-server.md#크기와-시간-제한)를 적용합니다.
 - WebSocket 클라이언트, 압축, 하위 프로토콜은 지원하지 않습니다.
-- HTTP 클라이언트는 연결 재사용과 리다이렉트를 지원하지 않습니다.
+- HTTP 클라이언트의 응답 본문은 최대 1 MiB이며 HTTP/1.1만 지원합니다.
 - 이름 조회(`getaddrinfo`)와 파일 읽기는 이벤트 루프를 블로킹합니다. 평문 HTTP/1.1에서 64KB 이상 파일은 `sendfile`로 보내 읽기 복사는 없지만, 디스크를 기다리는 시간은 루프에서 발생합니다.
 - 파일 서빙의 `Range`는 범위 하나만 처리하며 `Cache-Control`은 설정하지 않습니다.
 - 오류 응답을 보낸 직후 연결을 닫는 경우, 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.
