@@ -13,6 +13,19 @@ using http::Request, http::Response;
 Response hello() { return Response::text("hello\n"); }
 Response whoami(Request request) { return Response::text("client=[" + request.client_name + "]\n"); }
 
+struct Line { std::string item; int count = 0; std::optional<std::string> note; };
+ITDA_JSON(Line, item, count, note)
+struct Order { std::string customer; std::vector<Line> lines; };
+ITDA_JSON(Order, customer, lines)
+
+// Reads an Order from the body and answers it back with the count added up.
+Response order(Request request) {
+    const Order received = request.json<Order>();
+    int total = 0;
+    for (const Line &line : received.lines) total += line.count;
+    return Response::json(Json{{"order", received}, {"total", total}});
+}
+
 Async<> echo(http::WebSocket socket) {
     while (auto message = co_await socket.receive()) co_await socket.send(*message);
 }
@@ -96,6 +109,7 @@ int main(int argc, char **argv) {
     shared->client.emplace(http::ClientOptions{.ca_file = certs + "ca.pem", .http2 = true});
     router.get("/burst", burst, shared);
     router.get("/hello", hello).get("/whoami", whoami).get("/get", get).get("/ws-client", ws_client).get("/half", half_close);
+    router.post("/orders", order);
     router.subprotocol("chat").websocket("/ws", echo);
     router.files("/static", argv[3], "max-age=60");
 

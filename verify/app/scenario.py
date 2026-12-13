@@ -197,7 +197,8 @@ def main():
             time.sleep(12)  # past the HTTP/2 client's last reads
             end = service.usage()
             section("자원")
-            check("끝난 뒤의 파일 핸들", "시작과 비교", f"fd {start[1]} -> {end[1]}, 메모리 {start[0]} -> {end[0]} MB, .part {leftovers(service)}", end[1] <= start[1] + 6 and not leftovers(service))
+            # The app's HTTP client keeps the connections its first 10 requests at once opened to itself: two descriptors each.
+            check("끝난 뒤의 파일 핸들", "시작과 비교", f"fd {start[1]} -> {end[1]}, 메모리 {start[0]} -> {end[0]} MB, .part {leftovers(service)}", end[1] <= start[1] + 24 and not leftovers(service))
         check("서버가 끝까지 살아 있음", "-", f"종료 코드 {service.process.poll()}", service.process.poll() is None)
         print(f"\n결과: {results.count(True)}개 통과, {results.count(False)}개 실패")
         return 1 if results.count(False) else 0

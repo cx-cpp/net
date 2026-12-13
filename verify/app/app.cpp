@@ -12,6 +12,11 @@ using namespace ieum::itda;
 using http::Request, http::Response, http::Error;
 namespace fs = std::filesystem;
 
+struct Note { int id = 0; std::string text; };
+ITDA_JSON(Note, id, text)
+struct NewNote { std::string text; };
+ITDA_JSON(NewNote, text)
+
 struct App {
     fs::path files;
     std::string self; // https://localhost:port
@@ -43,12 +48,12 @@ Async<> chat(Request request, http::WebSocket socket, State<App> app) {
 }
 
 Response list_notes(State<App> app) {
-    Json notes = Json::array();
-    for (const auto &[id, text] : app->notes) notes.push_back(Json{{"id", id}, {"text", text}});
+    std::vector<Note> notes;
+    for (const auto &[id, text] : app->notes) notes.push_back({id, text});
     return Response::json(notes);
 }
 Response add_note(Request request, State<App> app) {
-    const std::string text = request.json()["text"].as_string();
+    const std::string text = request.json<NewNote>().text;
     if (text.empty()) throw Error(400, "text is required");
     app->notes[app->next_note] = text;
     return Response::json(Json{{"id", app->next_note++}}, 201);

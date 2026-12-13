@@ -82,6 +82,12 @@ struct Request {
     bool has_query(std::string_view name) const;
     std::string path() const { return std::string(path_view()); } // target without the query string
     Json json() const; // throws BadRequest when the body is not valid JSON
+    // The body as a struct named in ITDA_JSON (see Json::as); throws BadRequest when it does not fit.
+    template <class T> T json() const {
+        const Json value = json();
+        try { return value.template as<T>(); }
+        catch (const std::invalid_argument &e) { throw BadRequest(e.what()); }
+    }
     std::int64_t param_int(std::string_view name) const;                             // throws BadRequest unless it is a whole number
     std::int64_t query_int(std::string_view name, std::int64_t fallback = 0) const;  // fallback when missing, BadRequest when not a number
 
@@ -113,6 +119,7 @@ struct Response {
     static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
     static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
     static Response json(const Json &value, int status = 200) { return make("application/json", value.dump(), status); }
+    template <::ieum::itda::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
     static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
 
 private:

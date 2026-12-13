@@ -278,6 +278,15 @@ def checks(restart, certs, public, content):
         for line in open(f"/proc/{server.pid}/status"):
             if line.startswith("Threads:"): return int(line.split()[1])
 
+    section("JSON과 구조체 변환 (상대: curl)")
+    sent = '{"customer":"amy","lines":[{"item":"tea","count":2},{"item":"cake","count":1,"note":"no nuts"}]}'
+    status, _, body = curl("/orders", "-d", sent)
+    got = json.loads(body) if status == 200 else {}
+    check("구조체로 받아 다시 JSON으로", sent, f"{status} {body.decode()}", got == {"order": json.loads(sent), "total": 3})
+    for wrong, where in (('{"customer":"amy","lines":[{"item":"tea","count":"2"}]}', ".lines[0].count: expected a whole number"), ('{"lines":[]}', ".customer: is missing")):
+        status, _, body = curl("/orders", "-d", wrong)
+        check("맞지 않는 본문은 400과 위치", wrong, f"{status} {body.decode()}", status == 400 and where in body.decode())
+
     section("파일 서빙: 범위 요청, Cache-Control (상대: curl)")
     before = threads()
     fd = os.open(f"{public}/data.txt", os.O_RDONLY)
