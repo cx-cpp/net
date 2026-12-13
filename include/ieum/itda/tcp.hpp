@@ -51,6 +51,7 @@ public:
 
     Task<TcpStream> accept();
     std::uint16_t port() const noexcept { return port_; }
+    int fd() const noexcept { return fd_; }
 
 private:
     EventLoop *loop_;

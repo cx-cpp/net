@@ -14,12 +14,13 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace ieum::itda::http {
 
 inline constexpr std::size_t max_head_size = 8 * 1024;
-inline constexpr std::size_t max_body_size = 1024 * 1024; // of a body received whole; Limits::max_streamed_body is for http::Body
+inline constexpr std::size_t max_body_size = 1024 * 1024; // the default of Limits::max_body, and of a client's response
 
 struct Header { std::string name, value; };
 
@@ -47,6 +48,14 @@ struct BodyStream {
 };
 } // namespace detail
 
+// One part of a multipart/form-data body, as an HTML form with enctype="multipart/form-data" sends it.
+struct Part {
+    std::string name;         // of the form field
+    std::string filename{};   // of a file field, as the client gave it: never use it as a path without checking it
+    std::string content_type{};
+    std::string data{};       // empty from Multipart, which hands the data out piece by piece
+};
+
 // A request body received piece by piece: a handler with a parameter of this type is called as soon as the header has arrived.
 // It reads from the connection only until the handler returns; one next() at a time.
 class Body {
@@ -72,6 +81,8 @@ struct Request {
     std::shared_ptr<detail::WsState> upgrade{};        // set by the server for a WebSocket handshake
     int major_version = 1;                             // 2 over HTTP/2, where minor_version is 0
     std::string client_name{};                         // CN of the verified client certificate (TlsContext::require_client_certificate), else empty
+    std::string remote_address{};                      // IP address of the peer (a proxy's, behind one), empty on a Unix socket
+    Request *probe = nullptr;                          // set by the server: run the middleware of a WebSocket handshake, leave the request there
 
     // Lookups return copies (fallback when missing), so nothing here can dangle.
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
@@ -80,6 +91,9 @@ struct Request {
     bool has_header(std::string_view name) const noexcept;
     bool has_param(std::string_view name) const noexcept;
     bool has_query(std::string_view name) const;
+    std::string cookie(std::string_view name, std::string fallback = {}) const; // of the Cookie header, as sent
+    bool has_cookie(std::string_view name) const;
+    std::vector<Part> multipart() const; // the parts of a multipart/form-data body; throws BadRequest when it is not one
     std::string path() const { return std::string(path_view()); } // target without the query string
     Json json() const; // throws BadRequest when the body is not valid JSON
     // The body as a struct named in ITDA_JSON (see Json::as); throws BadRequest when it does not fit.
@@ -99,6 +113,15 @@ struct Request {
 // Decodes %XX escapes; a malformed escape is kept as is. In query strings '+' also means a space.
 std::string url_decode(std::string_view text, bool plus_as_space = false);
 
+// A Set-Cookie header. The defaults suit a session cookie; set secure when the site is on https.
+struct Cookie {
+    std::string name, value{};
+    std::string path = "/", domain{};
+    std::optional<std::chrono::seconds> max_age{}; // none: until the browser closes; 0: delete it
+    bool secure = false, http_only = true;
+    std::string same_site = "Lax";                 // "Strict", "Lax", "None" (needs secure) or empty
+};
+
 struct Response {
     int status = 200;
     std::vector<Header> headers{}; // Content-Length, Connection and Transfer-Encoding are set by the server
@@ -106,6 +129,8 @@ struct Response {
     std::shared_ptr<detail::BodyStream> body_stream{}; // set by stream() and file(); body is not sent then
 
     std::string header(std::string_view name, std::string fallback = {}) const; // case-insensitive, first match
+    // Adds a Set-Cookie header. Throws std::invalid_argument for a name or value that a cookie cannot carry.
+    void set_cookie(const Cookie &cookie);
 
     // Sends the body piece by piece: next() returns std::optional<std::string> or a Task of it, std::nullopt ends it.
     // It is called after the previous piece was written. HTTP/1.1 gets chunked encoding, HTTP/1.0 a closed connection.
@@ -167,6 +192,24 @@ private:
 // The server moves each request in, so a handler may take it by value (Request), by const reference or by rvalue reference.
 using Handler = std::function<Task<Response>(Request &&)>;
 
+// The parts of a multipart/form-data body as they arrive, for uploads that should not be held in memory:
+//     http::Multipart form(request, std::move(body));
+//     while (auto part = co_await form.next())
+//         while (auto piece = co_await form.read()) ...
+// Both throw Error (400) for a body that is not valid, besides what Body::next() throws.
+class Multipart {
+public:
+    Multipart(const Request &request, Body body); // throws Error (400) unless the Content-Type is multipart/form-data
+    Multipart(Multipart &&) noexcept;
+    ~Multipart();
+    Task<std::optional<Part>> next();        // the next part, skipping what is left of the one before; data is empty
+    Task<std::optional<std::string>> read(); // the next piece of its data, std::nullopt at its end
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 // Connections are closed when a limit passes.
 struct Timeouts {
     std::chrono::milliseconds idle{60'000};   // waiting for the first byte of a request
@@ -182,6 +225,7 @@ struct Timeouts {
 struct Limits {
     std::size_t max_connections = 0; // 0 means RLIMIT_NOFILE minus a reserve; extra connections get 503 and are closed
     std::chrono::milliseconds accept_backoff{50}; // pause after accept fails for lack of fds or memory
+    std::size_t max_body = max_body_size;               // of a body received whole; larger gets 413
     std::size_t max_streamed_body = 100 * 1024 * 1024; // of a body received through http::Body; larger gets 413
     std::size_t min_body_rate = 1024; // bytes per second a body read through http::Body must keep up, see Timeouts::body_rate_window; 0 means none
     std::size_t max_message_size = 1024 * 1024;   // a received WebSocket message; larger closes with 1009
@@ -190,7 +234,12 @@ struct Limits {
     std::size_t min_compress_size = 1024; // with the compression module: smallest text or JSON response body sent gzipped; 0 means none
 };
 
-// Accepts connections until the loop stops.
+// Lets the servers running on this loop finish: they stop accepting, close idle connections, answer what is being served with
+// "Connection: close" (GOAWAY over HTTP/2, a close frame on WebSockets) and wait for the connections to end. False when some are
+// left after timeout; they end when the loop is destroyed. run() does this on SIGINT and SIGTERM.
+Task<bool> shutdown(std::chrono::milliseconds timeout = std::chrono::seconds(10));
+
+// Accepts connections until the loop stops or shutdown() is called.
 Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {});
 
 // Client: no redirects, no connection reuse; https:// needs the TLS module (link ieum::itda_tls and include ieum/itda/tls.hpp). The response body is limited to max_body_size.
@@ -252,6 +301,9 @@ struct Options {
     std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
     bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
     std::string ocsp_response{};              // with HTTPS: TlsContext::staple_ocsp
+    // SIGINT and SIGTERM let requests finish for this long (see shutdown()); a second signal stops at once, and so does 0.
+    std::chrono::milliseconds shutdown_timeout{10'000};
+    bool reload_certificate_on_sighup = false; // with HTTPS: SIGHUP reads the certificate and key files again (TlsContext::reload)
 };
 
 class Router;
@@ -260,7 +312,8 @@ namespace detail {
 void run_impl(const Options &options, Handler handler);
 using MakeTls = std::shared_ptr<void> (*)(const std::string &certificate, const std::string &private_key, bool ktls, const std::string &ocsp_response);
 using ServeTls = Task<> (*)(EventLoop &loop, TcpListener &listener, void *context, Handler handler, Timeouts timeouts, Limits limits);
-void set_tls_server(MakeTls make, ServeTls serve) noexcept; // called by the TLS module
+using ReloadTls = void (*)(void *context);
+void set_tls_server(MakeTls make, ServeTls serve, ReloadTls reload) noexcept; // called by the TLS module
 
 // What a Handler holds for a function that takes http::Body; the server looks for this type before it reads a body.
 struct StreamingHandler {
@@ -332,7 +385,35 @@ template <class F, class... Args> auto bind(F f, Args... args) {
 }
 } // namespace detail
 
-// Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each).
+class Next;
+// What Router::use() holds.
+using Middleware = std::function<Task<Response>(Request &&, const Next &)>;
+
+// Hands the request on to the rest of the middleware and then to the route: auto response = co_await next(std::move(request));
+class Next {
+public:
+    Task<Response> operator()(Request request) const;
+
+private:
+    friend class Router;
+    Next(const Router &router, std::size_t at) noexcept : router_(&router), at_(at) {}
+    const Router *router_;
+    std::size_t at_;
+};
+
+// Which pages on other origins may call the server from a browser.
+struct CorsOptions {
+    std::vector<std::string> origins{};  // such as "https://app.example.com", or "*" for any
+    std::vector<std::string> methods{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"};
+    std::vector<std::string> headers{"Content-Type", "Authorization"}; // that a request may carry
+    bool credentials = false;            // cookies and Authorization; not with "*"
+    std::chrono::seconds max_age{600};   // how long a browser may remember the answer to a preflight
+};
+Middleware cors(CorsOptions options); // for Router::use(); throws std::invalid_argument for "*" with credentials
+
+// Maps method and path to handlers. Patterns are exact paths or have ":name" segments (one non-empty segment each), and may
+// end in "*name", which takes the rest of the path, slashes included, unless it has a "." or ".." segment. Parameters are as sent
+// (not percent-decoded). Routes with "*" are tried after all others.
 // A path that matches only under another method gets 405 with Allow; no match gets 404. HEAD uses the GET route.
 // Handlers take the same shapes as for run(), and a Router can be passed to run() itself.
 // Extra arguments are handed to the handler after the request: router.get("/todos", list_todos, app) calls list_todos(request, app).
@@ -343,6 +424,11 @@ public:
     template <class F, class... Args> Router &put(std::string pattern, F handler, Args... args) { return add("PUT", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &patch(std::string pattern, F handler, Args... args) { return add("PATCH", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
     template <class F, class... Args> Router &del(std::string pattern, F handler, Args... args) { return add("DELETE", std::move(pattern), detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
+    // Runs before every request of this router, in the order added, also for 404, files and WebSocket handshakes:
+    //     Async<Response> log(Request request, Next next) { auto response = co_await next(std::move(request)); ...; co_return response; }
+    // or, to let a request through or answer it instead:
+    //     std::optional<Response> auth(Request request);   // std::nullopt lets it through
+    template <class F> Router &use(F middleware);
     // A GET route that upgrades to WebSocket: handler(socket, args...) or handler(request, socket, args...) returning Async<>.
     // The connection is closed when the handler returns.
     template <class F, class... Args> Router &websocket(std::string pattern, F handler, Args... args) {
@@ -360,12 +446,20 @@ public:
     // cache_control, such as "public, max-age=3600", is sent as Cache-Control with the file and with 304; empty sends none.
     Router &files(std::string prefix, const std::string &directory, std::string cache_control = {});
     Task<Response> operator()(Request &&request) const; // routes and hands the same request to the handler, without copying it
-    const Handler *special_handler(const Request &request) const; // the matching handler if it takes http::Body or a WebSocket
+    const Handler *special_handler(Request &request) const; // the matching handler if it takes http::Body or a WebSocket; sets params
 
 private:
     struct Route { std::string method, pattern; std::vector<std::string> segments; bool dynamic; Handler handler; }; // static routes compare whole paths
     Router &add(std::string method, std::string pattern, Handler handler);
     const Route *find(const Request &request, std::vector<Header> &params, std::string *allowed) const;
+    static Task<Response> run(const Router *router, std::size_t at, Request request); // the middleware from at on, then the route
+    Task<Response> dispatch(Request &&request) const;
+    friend class Next;
+    struct Step { // one use(): a gate, which needs no coroutine, or a middleware around what follows
+        std::function<std::optional<Response>(const Request &)> gate{};
+        Middleware around{};
+    };
+    std::vector<Step> steps_;
     bool special_ = false; // some route takes http::Body or a WebSocket; without one, requests are not matched twice
     struct Mount { std::string prefix, root, cache_control; };
     std::vector<Route> routes_;
@@ -373,6 +467,20 @@ private:
     std::shared_ptr<std::vector<std::string>> origins_ = std::make_shared<std::vector<std::string>>(); // shared with the WebSocket routes
     std::shared_ptr<std::vector<std::string>> protocols_ = std::make_shared<std::vector<std::string>>(); // the same
 };
+
+template <class F> Router &Router::use(F middleware) {
+    if constexpr (std::is_invocable_r_v<Task<Response>, F &, Request &&, Next> && !std::is_invocable_v<F &, Request>) {
+        steps_.push_back({.around = [f = std::make_shared<F>(std::move(middleware))](Request &&request, const Next &next) { return (*f)(std::move(request), next); }});
+    } else {
+        static_assert(std::is_invocable_r_v<std::optional<Response>, F &, Request>,
+                      "itda: middleware is Async<Response>(Request, Next) or std::optional<Response>(Request)");
+        steps_.push_back({.gate = [f = std::make_shared<F>(std::move(middleware))](const Request &request) -> std::optional<Response> {
+            if constexpr (std::is_invocable_v<F &, const Request &>) return (*f)(request);
+            else return (*f)(Request(request));
+        }});
+    }
+    return *this;
+}
 
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
 template <class F, class... Args> void run(std::uint16_t port, F handler, Args... args) { run(Options{.port = port}, std::move(handler), std::move(args)...); }

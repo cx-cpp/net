@@ -12,7 +12,10 @@ namespace http = ieum::itda::http;
 
 namespace {
 itda::Task<> serve(itda::TcpStream stream, const http::Handler &handler) {
-    try { co_await http::detail::exchange(stream, handler, {.write = std::chrono::milliseconds(20), .handler = std::chrono::milliseconds(0)}, {}); }
+    http::detail::Shared shared{handler, {}};
+    shared.active = 1;
+    http::detail::Live live(shared, stream.fd());
+    try { co_await http::detail::exchange(stream, handler, {.write = std::chrono::milliseconds(20), .handler = std::chrono::milliseconds(0)}, {}, live); }
     catch (const std::system_error &) {}
 }
 

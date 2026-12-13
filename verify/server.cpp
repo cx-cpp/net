@@ -1,6 +1,7 @@
 // A server with the features to check switched on; check.py starts it and talks to it with other programs.
 // It listens on 127.0.0.1 only. usage: itda_verify_server <port> <certificate dir> <public dir>
-// port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS.
+// port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS,
+// port+4: HTTPS whose certificate is read again by /reload.
 #include <ieum/itda.hpp>
 #include <ieum/itda/compress.hpp>
 #include <ieum/itda/tls.hpp>
@@ -109,6 +110,56 @@ Async<Response> half_close(Request request) {
     co_return Response::text("answer=" + answer);
 }
 
+// What a service needs: a login cookie, a path behind it, a wildcard route, uploads and shutdown.
+std::optional<Response> require_login(Request request) {
+    if (request.path().starts_with("/private") && request.cookie("session") != "ok") return Response::text("login first\n", 401);
+    return std::nullopt;
+}
+Response login() {
+    Response response = Response::text("ok\n");
+    response.set_cookie({.name = "session", .value = "ok", .max_age = std::chrono::hours(1), .secure = true});
+    return response;
+}
+Response mine() { return Response::text("yours\n"); }
+Response rest(Request request) { return Response::text("path=[" + request.param("path") + "]\n"); }
+Response address(Request request) { return Response::text(request.remote_address); }
+
+// For every part: its field, file name, length and the sum of its bytes.
+Async<Response> upload(Request request, http::Body body) {
+    http::Multipart form(request, std::move(body));
+    std::string out;
+    while (const auto part = co_await form.next()) {
+        std::size_t length = 0, sum = 0;
+        while (const auto piece = co_await form.read()) {
+            length += piece->size();
+            for (const char c : *piece) sum += static_cast<unsigned char>(c);
+        }
+        out += part->name + "|" + part->filename + "|" + std::to_string(length) + "|" + std::to_string(sum) + "\n";
+    }
+    co_return Response::text(out);
+}
+
+Async<Response> slowly() {
+    co_await sleep_for(std::chrono::milliseconds(500));
+    co_return Response::text("finished\n");
+}
+Async<> finish() {
+    const bool all = co_await http::shutdown(std::chrono::seconds(3));
+    std::printf("shutdown %s\n", all ? "complete" : "timed out");
+    std::fflush(stdout);
+    EventLoop::current().stop();
+}
+Response drain() {
+    EventLoop::current().spawn(finish());
+    return Response::text("draining\n");
+}
+struct Certificate { std::optional<std::shared_ptr<TlsContext>> context; };
+Response reload(State<Certificate> live) {
+    try { (*live->context)->reload(); }
+    catch (const std::exception &error) { return Response::text(std::string("error=") + error.what()); }
+    return Response::text("reloaded");
+}
+
 // Answers each datagram with the same bytes.
 Task<> udp_echo(UdpSocket &socket) {
     while (true) {
@@ -125,6 +176,12 @@ int main(int argc, char **argv) {
     http::Router router;
     const State<Shared> shared;
     shared->client.emplace(http::ClientOptions{.ca_file = certs + "ca.pem", .http2 = true});
+    const State<Certificate> live;
+    live->context = std::make_shared<TlsContext>(certs + "live.pem", certs + "live.key");
+    router.use(http::cors({.origins = {"https://app.example"}, .credentials = true}));
+    router.use(require_login);
+    router.post("/login", login).get("/private/me", mine).get("/files/*path", rest).get("/address", address).post("/upload", upload);
+    router.get("/slow", slowly).get("/drain", drain).get("/reload", reload, live);
     router.get("/burst", burst, shared);
     router.get("/hello", hello).get("/whoami", whoami).get("/get", get).get("/ws-client", ws_client).get("/half", half_close).get("/report", report);
     router.post("/orders", order);
@@ -146,6 +203,8 @@ int main(int argc, char **argv) {
     loop.spawn(http::serve_tls(loop, tls, asking, router));
     loop.spawn(http::serve_tls(loop, bad, revoked, router));
     loop.spawn(http::serve_tls(loop, ktls, kernel, router));
+    TcpListener renewed(loop, "127.0.0.1", port + 4);
+    loop.spawn(http::serve_tls(loop, renewed, **live->context, router));
     TcpListener local(loop, "unix:" + certs + "itda.sock", 0);
     loop.spawn(http::serve(loop, local, router));
     UdpSocket datagrams(loop, "::", port);

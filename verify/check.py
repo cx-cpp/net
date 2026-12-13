@@ -39,6 +39,8 @@ def make_certificates(d):
         openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x" + serial, "-days", "2", "-out", f"{name}.pem", *extra)
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "mallory.key", "-out", "mallory.pem", "-days", "2", "-subj", "/CN=mallory")
     openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-valid", "server.pem")
+    shutil.copy(f"{d}/server.pem", f"{d}/live.pem")
+    shutil.copy(f"{d}/server.key", f"{d}/live.key")
     for name in ("bob", "revoked"):
         openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-revoke", f"{name}.pem")
     openssl("ca", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.pem", "-gencrl", "-out", "ca.crl")
@@ -167,10 +169,13 @@ def main():
         servers.append(subprocess.Popen([binary, str(PORT), certs, public], stdout=subprocess.PIPE, text=True))
         global ktls_built
         ktls_built = servers[-1].stdout.readline().strip() == "ktls yes"
-        if "listening" not in servers[-1].stdout.readline(): sys.exit("the server did not start (ports 9300-9303 in use?)")
+        if "listening" not in servers[-1].stdout.readline(): sys.exit("the server did not start (ports 9300-9304 in use?)")
         return servers[-1]
     try:
         checks(restart, certs, public, content)
+        restart()
+        service_checks(restart, certs, content, work)
+        if "--serve" in sys.argv: restart()
         failed, unknown = results.count(False), results.count(None)
         print(f"\n결과: {results.count(True)}개 통과, {failed}개 실패, {unknown}개 확인 불가")
         print("""
@@ -192,6 +197,94 @@ def main():
             server.terminate()
             server.wait()
         shutil.rmtree(work)
+
+class ResumedPeer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = f"reused={self.connection.session_reused}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+
+def service_checks(restart, certs, content, work):
+    section("경로, 쿠키, 미들웨어, CORS (상대: curl)")
+    status, _, body = curl("/files/css/site.css")
+    check("와일드카드 경로", "GET /files/css/site.css", f"{status} {body!r}", status == 200 and body == b"path=[css/site.css]\n")
+    status, _, _ = curl("/files/../hello", "--path-as-is")
+    check("와일드카드는 '..'을 받지 않음", "GET /files/../hello", status, status == 404)
+    status, _, body = curl("/private/me")
+    check("미들웨어가 막음", "GET /private/me (쿠키 없음)", f"{status} {body!r}", status == 401)
+    jar = f"{work}/jar"
+    status, h, _ = curl("/login", "-X", "POST", "-c", jar)
+    cookie = h.get("set-cookie", "")
+    check("로그인 쿠키", "POST /login", cookie, all(x in cookie for x in ("session=ok", "Path=/", "Max-Age=3600", "Secure", "HttpOnly", "SameSite=Lax")))
+    status, _, body = curl("/private/me", "-b", "session=ok")
+    check("쿠키가 있으면 통과", "Cookie: session=ok", f"{status} {body!r}", status == 200 and body == b"yours\n")
+    status, _, body = curl("/address")
+    check("클라이언트 주소", "GET /address", body.decode(), body == b"127.0.0.1")
+    status, h, _ = curl("/private/me", "-X", "OPTIONS", "-H", "Origin: https://app.example", "-H", "Access-Control-Request-Method: DELETE")
+    check("사전 요청은 로그인 없이 204", "OPTIONS /private/me", f"{status} {h.get('access-control-allow-origin')} {h.get('access-control-allow-methods')}",
+          status == 204 and h.get("access-control-allow-origin") == "https://app.example" and "DELETE" in h.get("access-control-allow-methods", ""))
+    status, h, _ = curl("/hello", "-H", "Origin: https://evil.example")
+    check("다른 출처에는 허용 헤더 없음", "Origin: https://evil.example", h.get("access-control-allow-origin"), status == 200 and "access-control-allow-origin" not in h)
+
+    section("파일 업로드 (상대: curl -F)")
+    blob = os.urandom(3 * 1024 * 1024)
+    with open(f"{work}/blob.bin", "wb") as f: f.write(blob)
+    expected = f"title||5|{sum(b'hello')}\nfile|blob.bin|{len(blob)}|{sum(blob)}\n"
+    for version in ("--http1.1", "--http2-prior-knowledge"):
+        status, _, body = curl("/upload", version, "-F", "title=hello", "-F", f"file=@{work}/blob.bin")
+        if status == 100: body = body.partition(b"\r\n\r\n")[2]
+        check(f"multipart {version[2:]}", "title=hello, file=3 MiB", body.decode(errors="replace"), body.decode(errors="replace").endswith(expected))
+
+    section("인증서 다시 읽기 (상대: 파이썬 ssl, openssl)")
+    def shown():
+        context = ssl.create_default_context(cafile=f"{certs}/ca.pem")
+        with socket.create_connection(("127.0.0.1", PORT + 4), timeout=5) as raw, context.wrap_socket(raw, server_hostname="localhost") as s:
+            return dict(x[0] for x in s.getpeercert()["subject"])["commonName"]
+    before = shown()
+    run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "live.key", "-out", "live.csr", "-subj", "/CN=renewed", cwd=certs)
+    run("openssl", "x509", "-req", "-in", "live.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x20", "-days", "2", "-out", "live.pem", "-extfile", "san.cnf", cwd=certs)
+    unread = shown()
+    said = ask("/reload")
+    after = shown()
+    check("reload 뒤 새 연결은 새 인증서", "live.pem 교체 후 reload()", f"{before} -> (교체만) {unread} -> ({said}) {after}", (before, unread, after) == ("server", "server", "renewed"))
+    with open(f"{certs}/live.pem", "w") as f: f.write("broken")
+    said = ask("/reload")
+    check("읽지 못하면 이전 것 유지", "깨진 live.pem", f"{said[:60]} / {shown()}", said.startswith("error=") and shown() == "renewed")
+    shutil.copy(f"{certs}/server.pem", f"{certs}/live.pem")
+    shutil.copy(f"{certs}/server.key", f"{certs}/live.key")
+
+    section("TLS 세션 재사용 (itda 클라이언트 -> 파이썬 서버)")
+    peer = ThreadingHTTPServer(("127.0.0.1", 0), ResumedPeer)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(f"{certs}/server.pem", f"{certs}/server.key")
+    peer.socket = context.wrap_socket(peer.socket, server_side=True)
+    port = start(peer)
+    got = [ask("/get", url=f"https://localhost:{port}/", ca=f"{certs}/ca.pem") for _ in range(2)]
+    check("두 번째 접속은 세션 재사용", "같은 서버에 GET 두 번", " / ".join(g.split("start=")[-1] for g in got), "reused=False" in got[0] and "reused=True" in got[1])
+    peer.shutdown()
+
+    section("종료 (상대: curl, 소켓)")
+    server = restart()
+    idle = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    answers = []
+    slow = threading.Thread(target=lambda: answers.append(curl("/slow")))
+    slow.start()
+    time.sleep(0.15)
+    started = time.time()
+    curl("/drain")
+    idle_closed = idle.recv(1) == b""
+    check("요청 없는 연결은 바로 닫음", "접속만 하고 대기", f"{(time.time() - started) * 1000:.0f} ms 뒤 닫힘", idle_closed and time.time() - started < 0.3)
+    status, _, _ = curl("/hello")
+    check("새 연결은 거절", "GET /hello", "연결 거부" if status is None else status, status is None)
+    slow.join()
+    status, h, body = answers[0]
+    check("처리 중인 요청은 끝까지", "GET /slow (500 ms) 도중 종료", f"{status} {body!r}, Connection: {h.get('connection')}", status == 200 and body == b"finished\n" and h.get("connection") == "close")
+    said = server.stdout.readline().strip()
+    check("모두 끝나면 반환", "shutdown(3s)", said, said == "shutdown complete")
+    server.wait(timeout=5)
 
 def h2_checks(certs):
     section("HTTP/2 클라이언트 (itda -> Node의 HTTP/2 서버)")

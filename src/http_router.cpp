@@ -20,10 +20,16 @@ std::vector<std::string_view> split_path(std::string_view path) {
 }
 
 bool match(const std::vector<std::string> &pattern, const std::vector<std::string_view> &parts, std::vector<Header> &params) {
-    if (pattern.size() != parts.size()) return false;
+    const bool rest = pattern.back().starts_with('*');
+    if (rest ? parts.size() < pattern.size() : parts.size() != pattern.size()) return false;
     params.clear();
     for (std::size_t i = 0; i < pattern.size(); ++i) {
-        if (pattern[i].starts_with(':')) {
+        if (rest && i + 1 == pattern.size()) { // parts are views into one path: the rest of it runs to the end of the last one
+            // A handler may well make a file name of it, so it cannot lead upwards.
+            if (std::ranges::any_of(parts.begin() + static_cast<std::ptrdiff_t>(i), parts.end(), [](std::string_view s) { return s == "." || s == ".."; })) return false;
+            const char *end = parts.back().data() + parts.back().size();
+            params.push_back({pattern[i].substr(1), std::string(parts[i].data(), end)});
+        } else if (pattern[i].starts_with(':')) {
             if (parts[i].empty()) return false;
             params.push_back({pattern[i].substr(1), std::string(parts[i])});
         } else if (pattern[i] != parts[i]) return false;
@@ -36,10 +42,15 @@ Router &Router::add(std::string method, std::string pattern, Handler handler) {
     if (pattern.empty() || pattern.front() != '/') throw std::invalid_argument("route pattern must start with '/'");
     std::vector<std::string> segments;
     for (const auto part : split_path(pattern)) segments.emplace_back(part);
-    const bool dynamic = std::ranges::any_of(segments, [](const std::string &s) { return s.starts_with(':'); });
+    const bool dynamic = std::ranges::any_of(segments, [](const std::string &s) { return s.starts_with(':') || s.starts_with('*'); });
+    for (std::size_t i = 0; i + 1 < segments.size(); ++i)
+        if (segments[i].starts_with('*')) throw std::invalid_argument("\"*\" must be the last segment: " + pattern);
     const Router *nested = handler.target<Router>();
     special_ = special_ || handler.target<detail::StreamingHandler>() || handler.target<detail::WebSocketHandler>() || (nested && nested->special_);
+    const bool wild = segments.back().starts_with('*');
     routes_.push_back({std::move(method), std::move(pattern), std::move(segments), dynamic, std::move(handler)});
+    // Routes with "*" stay at the end, so that they are tried after all others whatever the order of registration.
+    if (!wild) std::ranges::stable_partition(routes_, [](const Route &route) { return !route.segments.back().starts_with('*'); });
     return *this;
 }
 
@@ -76,18 +87,44 @@ const Router::Route *Router::find(const Request &request, std::vector<Header> &p
     return nullptr;
 }
 
-const Handler *Router::special_handler(const Request &request) const {
+const Handler *Router::special_handler(Request &request) const {
     if (!special_) return nullptr;
     std::vector<Header> params;
     const Route *route = find(request, params, nullptr);
-    return route ? detail::special_handler(route->handler, request) : nullptr;
+    if (!route) return nullptr;
+    if (route->dynamic) request.params = std::move(params);
+    return detail::special_handler(route->handler, request);
+}
+
+Task<Response> Next::operator()(Request request) const { return Router::run(router_, at_, std::move(request)); }
+
+// The frame keeps the request and the Next of the step after, so a middleware may take either by reference.
+Task<Response> Router::run(const Router *router, std::size_t at, Request request) {
+    for (; at < router->steps_.size() && router->steps_[at].gate; ++at)
+        if (auto answer = router->steps_[at].gate(request)) co_return std::move(*answer);
+    if (at == router->steps_.size()) co_return co_await router->dispatch(std::move(request));
+    const Next next(*router, at + 1);
+    co_return co_await router->steps_[at].around(std::move(request), next);
 }
 
 Task<Response> Router::operator()(Request &&request) const {
+    std::size_t at = 0; // gates in front run here, so a router with only those costs no coroutine
+    for (; at < steps_.size() && steps_[at].gate; ++at)
+        if (auto answer = steps_[at].gate(request)) return Task<Response>::ready(std::move(*answer));
+    return at == steps_.size() ? dispatch(std::move(request)) : run(this, at, std::move(request));
+}
+
+Task<Response> Router::dispatch(Request &&request) const {
     std::vector<Header> params;
     std::string allowed;
     if (const Route *route = find(request, params, &allowed)) {
         if (route->dynamic) request.params = std::move(params);
+        // A handshake is only asking whether the middleware lets it through; the server runs the route itself.
+        if (request.probe && route->handler.target<detail::WebSocketHandler>()) {
+            Request *back = std::exchange(request.probe, nullptr);
+            *back = std::move(request); // with what the middleware changed
+            return Task<Response>::ready(Response{.status = detail::switching_protocols});
+        }
         return route->handler(std::move(request));
     }
     const std::string_view path = request.path_view();
@@ -99,7 +136,7 @@ Task<Response> Router::operator()(Request &&request) const {
 }
 
 namespace detail {
-const Handler *special_handler(const Handler &handler, const Request &request) {
+const Handler *special_handler(const Handler &handler, Request &request) {
     if (handler.target<StreamingHandler>() || handler.target<WebSocketHandler>()) return &handler;
     const Router *router = handler.target<Router>();
     return router ? router->special_handler(request) : nullptr;
@@ -123,5 +160,42 @@ Task<Response> StreamingHandler::operator()(Request &&request) const {
     return holding(std::move(work), std::move(body));
 }
 } // namespace detail
+
+Middleware cors(CorsOptions options) {
+    const bool any = std::ranges::find(options.origins, "*") != options.origins.end();
+    if (any && options.credentials) throw std::invalid_argument("itda: cors: credentials need the origins to be named");
+    const auto join = [](const std::vector<std::string> &values) {
+        std::string out;
+        for (const auto &value : values) out += (out.empty() ? "" : ", ") + value;
+        return out;
+    };
+    const std::string methods = join(options.methods), headers = join(options.headers);
+    return [options = std::move(options), any, methods, headers](Request &&request, const Next &next) -> Task<Response> {
+        const std::string origin = request.header("origin");
+        const bool allowed = !origin.empty() && (any || std::ranges::any_of(options.origins, [&](const std::string &o) { return detail::iequals(o, origin); }));
+        const auto grant = [&](Response &response) {
+            if (!any) response.headers.push_back({"Vary", "Origin"}); // the answer differs from one origin to the next
+            if (!allowed) return;
+            response.headers.push_back({"Access-Control-Allow-Origin", any ? std::string("*") : origin});
+            if (options.credentials) response.headers.push_back({"Access-Control-Allow-Credentials", "true"});
+        };
+        if (request.method == "OPTIONS" && !origin.empty() && request.has_header("access-control-request-method")) { // a preflight
+            Response response{.status = 204};
+            grant(response);
+            if (allowed) {
+                response.headers.push_back({"Access-Control-Allow-Methods", methods});
+                response.headers.push_back({"Access-Control-Allow-Headers", headers});
+                response.headers.push_back({"Access-Control-Max-Age", std::to_string(options.max_age.count())});
+            }
+            co_return response;
+        }
+        Response response;
+        try { response = co_await next(std::move(request)); }
+        catch (const Error &e) { response = Response::json(Json{{"error", e.what()}}, e.status()); } // the page has to be able to read it
+        catch (const BadRequest &e) { response = Response::json(Json{{"error", e.what()}}, 400); }
+        grant(response);
+        co_return response;
+    };
+}
 
 } // namespace ieum::itda::http
