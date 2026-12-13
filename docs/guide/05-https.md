@@ -73,4 +73,6 @@ http::run({.host = "0.0.0.0", .port = 8443, .certificate = "cert.pem", .private_
 
 자세한 내용은 [TLS 사용법](../usage/07-tls.md)에 있습니다.
 
-다음: [6. TCP 서버](06-tcp-server.md)
+---
+
+[← 4. 파일 업로드](04-file-upload.md) · [목차](README.md) · [6. TCP 서버 →](06-tcp-server.md)

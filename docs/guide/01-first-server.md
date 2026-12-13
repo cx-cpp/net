@@ -65,4 +65,8 @@ hello
 | 다른 컴퓨터에서 접속이 안 됨 | 기본은 이 컴퓨터에서만 접속됩니다. [5번](05-https.md#다른-컴퓨터에서-접속하기)을 보세요. |
 | 편집기에서 헤더에 빨간 줄 | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`을 실행하고 언어 서버를 다시 시작하세요. |
 
-다음: [2. REST API](02-rest-api.md)
+함수와 옵션은 [설치와 빌드](../usage/01-install.md), [HTTP 서버 사용법](../usage/04-http-server.md)에 있습니다.
+
+---
+
+[목차](README.md) · [2. REST API →](02-rest-api.md)

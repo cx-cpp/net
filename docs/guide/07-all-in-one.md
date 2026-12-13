@@ -213,3 +213,9 @@ hello
 - `Ctrl+C`로 끄면 처리 중인 요청도 바로 끊깁니다.
 - 로그인이 없습니다. 연습용으로만 사용하세요.
 - 기능이 늘어나면 `main.cpp`를 기능별 파일로 나누세요.
+
+기능별 설명은 [2. REST API](02-rest-api.md), [3. 채팅](03-websocket-chat.md), [4. 파일 업로드](04-file-upload.md), [5. HTTPS와 공개](05-https.md), [6. TCP 서버](06-tcp-server.md)에 있습니다.
+
+---
+
+[← 6. TCP 서버](06-tcp-server.md) · [목차](README.md)

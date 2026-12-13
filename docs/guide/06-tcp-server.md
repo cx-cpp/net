@@ -54,4 +54,6 @@ hello
 
 자세한 내용은 [TCP 사용법](../usage/03-tcp.md)에 있습니다.
 
-다음: [7. 합친 서버](07-all-in-one.md)
+---
+
+[← 5. HTTPS와 공개](05-https.md) · [목차](README.md) · [7. 합친 서버 →](07-all-in-one.md)

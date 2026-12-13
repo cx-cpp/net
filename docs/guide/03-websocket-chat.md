@@ -67,4 +67,6 @@ int main() {
 
 더 자세한 내용은 [WebSocket 사용법](../usage/10-websocket.md)에 있습니다.
 
-다음: [4. 파일 업로드](04-file-upload.md)
+---
+
+[← 2. REST API](02-rest-api.md) · [목차](README.md) · [4. 파일 업로드 →](04-file-upload.md)

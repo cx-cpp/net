@@ -111,4 +111,8 @@ $ curl http://localhost:8080/todos/1
 - `http::run`에 `.threads`를 2 이상 지정하면 `App`을 `std::mutex`로 보호해야 합니다.
 - 데이터베이스처럼 기다려야 하는 블로킹 호출은 [`itda::offload`](../usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)로 넘기세요.
 
-다음: [3. 채팅](03-websocket-chat.md)
+자세한 내용은 [HTTP 서버 사용법](../usage/04-http-server.md)과 [JSON 사용법](../usage/09-json.md)에 있습니다.
+
+---
+
+[← 1. 첫 서버](01-first-server.md) · [목차](README.md) · [3. 채팅 →](03-websocket-chat.md)
