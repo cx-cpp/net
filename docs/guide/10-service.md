@@ -2,18 +2,43 @@
 
 가입과 로그인, 시도 횟수 제한, 요청 기록, 파일 업로드 폼을 가진 서버를 만듭니다. 비밀번호 해시에 OpenSSL 3이 필요합니다. 각 기능의 자세한 설명은 [서비스에서 쓰는 기능](../usage/12-service.md)에 있습니다.
 
-## 빌드 설정
+## 준비
 
-[5. HTTPS와 공개](05-https.md#빌드-설정)처럼 TLS 모듈을 켜고 `ieum::itda_tls`를 링크합니다.
+```sh
+sudo apt-get install -y g++ cmake git libssl-dev   # Ubuntu 기준, 한 번만
+mkdir service && cd service
+```
+
+이 폴더에 `CMakeLists.txt`를 만드세요.
 
 ```cmake
+cmake_minimum_required(VERSION 3.22)
+project(myserver LANGUAGES CXX)
+
+include(FetchContent)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.3.0)
 set(ITDA_TLS ON)
-# ... FetchContent_MakeAvailable 뒤에
-target_link_libraries(app PRIVATE ieum::itda_tls)
+FetchContent_MakeAvailable(ieum)
+
+add_executable(myserver main.cpp)
+target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls)
 ```
+
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 코드
 
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 ```cpp
 #include <ieum/itda/http.hpp>
 #include <ieum/itda/password.hpp>
@@ -116,6 +141,15 @@ int main() {
     router.get("/files/*name", download);
     http::run({.port = 8080, .threads = 4, .monitor = {.log = http::access_log()}}, router); // 요청마다 한 줄
 }
+```
+
+## 빌드와 실행
+
+`main.cpp`를 저장한 뒤 다시 빌드합니다. 코드를 고칠 때마다 이 명령만 실행하면 됩니다.
+
+```sh
+cmake --build build -j
+./build/myserver
 ```
 
 ## 확인

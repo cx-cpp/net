@@ -14,7 +14,12 @@ HTTP가 아닌 TCP 서버는 포트를 따로 씁니다. 두 서버를 한 이�
 
 ## 준비
 
-`CMakeLists.txt`:
+```sh
+sudo apt-get install -y g++ cmake git libssl-dev zlib1g-dev   # Ubuntu 기준, 한 번만
+mkdir all && cd all
+```
+
+이 폴더에 `CMakeLists.txt`를 만드세요.
 
 ```cmake
 cmake_minimum_required(VERSION 3.22)
@@ -30,6 +35,18 @@ add_executable(myserver main.cpp)
 target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls ieum::itda_zlib)
 ```
 
+### 첫 빌드
+
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+
+```sh
+echo 'int main() {}' > main.cpp
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+```
+
+오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+
 시험용 인증서:
 
 ```sh
@@ -39,7 +56,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 
 ## 서버 코드
 
-`main.cpp`:
+`main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
 #include <ieum/itda/http.hpp>
@@ -204,7 +221,7 @@ int main() {
 ## 확인
 
 ```sh
-cmake -S . -B build && cmake --build build -j
+cmake --build build -j
 ./build/myserver
 ```
 
