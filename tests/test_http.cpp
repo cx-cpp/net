@@ -915,6 +915,63 @@ void test_form() {
     CHECK(!request.has_form("name"));
 }
 
+// use(prefix, f): only there, and no other spelling of a path gets round it.
+Task<http::Response> mark(http::Request request, http::Next next) {
+    auto response = co_await next(std::move(request));
+    response.headers.push_back({"X-Marked", "yes"});
+    co_return response;
+}
+
+void test_path_middleware() {
+    const auto root = std::filesystem::temp_directory_path() / ("itda-prefix-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(root / "private");
+    std::ofstream(root / "private" / "key.txt") << "secret";
+    std::ofstream(root / "open.txt") << "open";
+    const auto deny = [](http::Request r) -> std::optional<http::Response> {
+        if (r.has_header("x-pass")) return std::nullopt;
+        return http::Response::text("denied", 401);
+    };
+    const auto ok = [](http::Request) { return http::Response::text("ok"); };
+    http::Router router;
+    router.use("/static/private", deny);
+    router.use("/admin/", deny).use("/api", mark).use("/api/secret", deny);
+    router.get("/admin", ok).get("/admin/:page", ok).get("/administrator", ok).get("/api/open", ok).get("/api/secret", ok).get("/other", ok);
+    router.websocket("/admin/live", [](http::WebSocket) -> Task<> { co_return; });
+    router.files("/static", root.string());
+    for (const char *bad : {"admin", "", "/a/:id", "/a/*rest", "/a?x", "/a//b", "/a/../b", "/a%20b"}) {
+        bool refused = false;
+        try { router.use(bad, deny); } catch (const std::invalid_argument &) { refused = true; }
+        CHECK(refused);
+    }
+
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    loop.spawn(http::serve(loop, listener, std::move(router)));
+    std::thread client([&, port = listener.port()] {
+        const auto ask = [port](const std::string &target, const std::string &fields = "") {
+            return send_and_drain(open_to(port), "GET " + target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n" + fields + "\r\n");
+        };
+        for (const char *path : {"/admin", "/admin/", "/admin/users", "/admin/users?x=1", "/admin/..", "/%61dmin", "//admin", "/x/../admin", "/admin%2Fusers",
+                                 "/static/private/key.txt", "/static/%70rivate/key.txt", "/static//private/key.txt", "/static/./private/key.txt",
+                                 "/static/x/../private/key.txt", "/static/%2e%2e/static/private/key.txt", "/static%2Fprivate/key.txt", "/static/private%2Fkey.txt"}) {
+            const auto reply = ask(path);
+            CHECK(reply.starts_with("HTTP/1.1 401") && reply.find("secret") == std::string::npos);
+        }
+        CHECK(ask("/administrator").ends_with("ok") && ask("/other").ends_with("ok") && ask("/static/open.txt").ends_with("open"));
+        CHECK(ask("/static/private/key.txt", "X-Pass: 1\r\n").ends_with("secret"));
+        // A middleware around the rest, then a gate further in.
+        CHECK(ask("/api/open").find("X-Marked: yes") != std::string::npos && ask("/other").find("X-Marked") == std::string::npos);
+        const auto inner = ask("/api/secret");
+        CHECK(inner.starts_with("HTTP/1.1 401") && inner.find("X-Marked: yes") != std::string::npos);
+        CHECK(ask("/api/secret", "X-Pass: 1\r\n").ends_with("ok"));
+        CHECK(ask("/admin/live", "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n").starts_with("HTTP/1.1 401"));
+        loop.stop();
+    });
+    loop.run();
+    client.join();
+    std::filesystem::remove_all(root);
+}
+
 void test_helpers() {
     CHECK(ieum::itda::attempt([] { return 5; }) == 5);
     CHECK(!ieum::itda::attempt([] { return std::stoi("x"); }));
@@ -1617,6 +1674,7 @@ int main() {
     test_response_helpers();
     test_router();
     test_form();
+    test_path_middleware();
     test_helpers();
     test_state();
     ieum::itda::block_on(check_bound_arguments());

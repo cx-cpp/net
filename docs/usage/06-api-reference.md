@@ -89,7 +89,7 @@
 
 | 이름 | 설명 |
 |---|---|
-| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use` |
+| `Router` | `get`, `post`, `put`, `patch`, `del`, `websocket`, `allow_origin`, `subprotocol`, `files`, `use`(경로를 정하는 형태 포함) |
 | `Next`, `Middleware`, `cors(options)`, `CorsOptions` | [미들웨어](12-service.md#미들웨어) |
 | `Gate rate_limit(RateLimit)` | [요청 수 제한](12-service.md#요청-수-제한) |
 | `Sessions(SessionOptions)` | `start`, `get`, `set`, `end`, `size`. [세션](12-service.md#세션) |
