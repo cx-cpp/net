@@ -9,6 +9,8 @@
 namespace ieum::itda {
 
 // Non-blocking connected socket; do not move or destroy it while an operation is pending.
+namespace detail { struct StreamAccess; } // reads for the library's own buffers
+
 class TcpStream {
 public:
     TcpStream(EventLoop &loop, int fd) noexcept : loop_(&loop), fd_(fd) {}
@@ -32,6 +34,7 @@ public:
     EventLoop::TurnAwaiter turn() noexcept { return loop_->turn(budget_); } // likewise: co_await once per operation
 
 private:
+    friend struct detail::StreamAccess;
     EventLoop *loop_;
     int fd_;
     bool drained_ = false; // the last read was short, so wait for readiness before reading again

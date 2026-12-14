@@ -1,4 +1,5 @@
 #include "ieum/itda/tcp.hpp"
+#include "stream_internal.hpp"
 #include "worker_internal.hpp"
 #ifdef ITDA_IOURING
 #include "uring_internal.hpp"
@@ -87,6 +88,40 @@ Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline dea
         const ssize_t n = ::recv(fd_, buffer.data(), buffer.size(), 0);
         if (n >= 0) { drained_ = static_cast<std::size_t>(n) < buffer.size(); co_return static_cast<std::size_t>(n); }
         if (would_block()) drained_ = true;
+        else if (errno != EINTR) fail("recv");
+    }
+}
+
+namespace {
+// Not part of the coroutine, so that the 4 KiB are on the stack and not in its frame.
+[[gnu::noinline]] ssize_t recv_append(int fd, std::string &to) {
+    char chunk[4096];
+    const ssize_t n = ::recv(fd, chunk, sizeof chunk, 0);
+    if (n > 0) to.append(chunk, static_cast<std::size_t>(n));
+    return n;
+}
+#ifdef ITDA_IOURING
+// io_uring takes the buffer when the read starts, so here it lives as long as the wait.
+Task<bool> append_through_ring(TcpStream &stream, std::string &to, Deadline deadline) {
+    std::array<std::byte, 4096> chunk;
+    const auto n = co_await stream.read_some(chunk, deadline);
+    to.append(reinterpret_cast<const char *>(chunk.data()), n);
+    co_return n != 0;
+}
+#endif
+} // namespace
+
+Task<bool> detail::StreamAccess::append(TcpStream &stream, std::string &to, Deadline deadline) {
+#ifdef ITDA_IOURING
+    if (stream.loop_->uses_io_uring()) co_return co_await append_through_ring(stream, to, deadline);
+#endif
+    while (true) { // as read_some() does
+        co_await stream.turn();
+        if (stream.drained_ && !co_await stream.loop_->readable(stream.fd_, deadline)) timed_out("recv");
+        stream.drained_ = false;
+        const ssize_t n = recv_append(stream.fd_, to);
+        if (n >= 0) { stream.drained_ = n < 4096; co_return n != 0; }
+        if (would_block()) stream.drained_ = true;
         else if (errno != EINTR) fail("recv");
     }
 }

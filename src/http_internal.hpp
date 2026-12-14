@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include "ieum/itda/http.hpp"
+#include "stream_internal.hpp"
 #include "text_internal.hpp"
 #include <array>
 #include <span>
@@ -41,6 +42,8 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Dea
     buffer.append(chunk.data(), n);
     co_return n != 0;
 }
+// A plain connection needs no buffer while it waits, so an idle one costs less.
+inline Task<bool> fill(TcpStream &stream, std::string &buffer, Deadline deadline) { return ieum::itda::detail::StreamAccess::append(stream, buffer, deadline); }
 
 // The waiting a streamed body may still use up: received bytes earn it back at Limits::min_body_rate, up to Timeouts::body_rate_window.
 struct BodyPace {
