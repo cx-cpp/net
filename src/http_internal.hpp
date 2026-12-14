@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include "ieum/itda/http.hpp"
+#include "stream_internal.hpp"
 #include "text_internal.hpp"
 #include <array>
 #include <span>
@@ -29,6 +30,12 @@ struct Codec {
 };
 void set_codec(const Codec *codec) noexcept;
 const Codec *codec() noexcept; // null without the module
+// A whole body this large is compressed on a background thread: it takes about a millisecond or more, and the loop serves others meanwhile.
+inline constexpr std::size_t compress_aside_from = 64 * 1024;
+inline bool compress_aside(const Response &response, std::string_view accept_encoding) {
+    return !response.body_stream && response.body.size() >= compress_aside_from && accept_encoding.find("gzip") != std::string_view::npos;
+}
+Task<> compress_on_thread(const Codec &zip, Response &response, std::string accept_encoding, std::size_t min_size);
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
 
 inline constexpr std::size_t file_piece = 64 * 1024; // what a file is sent in, each within Timeouts::write
@@ -41,6 +48,8 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Dea
     buffer.append(chunk.data(), n);
     co_return n != 0;
 }
+// A plain connection needs no buffer while it waits, so an idle one costs less.
+inline Task<bool> fill(TcpStream &stream, std::string &buffer, Deadline deadline) { return ieum::itda::detail::StreamAccess::append(stream, buffer, deadline); }
 
 // The waiting a streamed body may still use up: received bytes earn it back at Limits::min_body_rate, up to Timeouts::body_rate_window.
 struct BodyPace {

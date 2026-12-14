@@ -62,7 +62,7 @@ struct Queue {
 
 // Never destroyed: a thread may still be in a blocking call when the program ends.
 Queue &queue(Lane lane) {
-    static Queue *const shared = new Queue[2];
+    static Queue *const shared = new Queue[3];
     return shared[static_cast<int>(lane)];
 }
 

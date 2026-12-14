@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mixed load for the soak server: normal traffic and clients that misbehave. Run: SOAK_CA=www/cert.pem load.py SECONDS"""
-import asyncio, base64, collections, os, random, struct, sys, time
+import asyncio, base64, collections, gzip, os, random, struct, sys, time
 
 HOST, PORT = "127.0.0.1", 9100
 CA = os.environ.get("SOAK_CA", "www/cert.pem")
@@ -312,9 +312,51 @@ async def h2():
     ok("h2") if out == b"200" else bad(f"h2 {out}")
 
 
+plain_big = None
+
+
+async def compressed():  # a large gzipped response; some leave while it is being compressed
+    global plain_big
+    r, w = await connect()
+    try:
+        if plain_big is None:
+            status, _, plain_big = await request(r, w, "GET", "/big")
+        w.write(b"GET /big HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n")
+        if rnd.random() < 0.3:
+            await asyncio.sleep(rnd.choice([0, 0.001, 0.005]))
+            drop(w, reset=True)
+            ok("gzip abandoned")
+            return
+        status, body = await read_response(r)
+        ok("gzip") if status == 200 and gzip.decompress(body) == plain_big else bad(f"gzip {status} {len(body)}")
+    finally:
+        drop(w)
+
+
+class Echoed(asyncio.DatagramProtocol):
+    def __init__(self): self.queue = asyncio.Queue()
+    def datagram_received(self, data, address): self.queue.put_nowait(data)
+
+
+async def udp():
+    transport, protocol = await asyncio.get_running_loop().create_datagram_endpoint(Echoed, remote_addr=(HOST, 9102))
+    try:
+        for _ in range(rnd.randint(5, 50)):
+            data = os.urandom(rnd.choice([1, 64, 1400, rnd.randint(1, 60000)]))  # asyncio does not send an empty one
+            transport.sendto(data)
+            try:
+                got = await asyncio.wait_for(protocol.queue.get(), 2)
+            except asyncio.TimeoutError:
+                ok("udp lost")  # allowed: the socket buffer can fill
+                return
+            ok("udp") if got == data else bad("udp mismatch")
+    finally:
+        transport.close()
+
+
 WORKERS = [(keepalive, 40), (one_shot, 25), (stuck, 2), (half_request, 20), (slow_client, 1), (uploads, 8),
            (partial_read, 10), (not_reading, 2), (websocket, 10), (chat, 3), (ws_idle, 1), (h2, 2),
-           (account, 3), (service, 6), (forms, 6), (https, 4), (tls_broken, 2)]
+           (account, 3), (service, 6), (forms, 6), (https, 4), (tls_broken, 2), (compressed, 4), (udp, 4)]
 
 
 async def worker(fn, end):

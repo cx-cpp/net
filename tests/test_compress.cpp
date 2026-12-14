@@ -216,12 +216,28 @@ Task<> response_checks(std::string base, bool http2) {
     CHECK((co_await http::get(base + "/text", plain)).body == text); // and the client unpacks by itself
 }
 
+// Large bodies are compressed on other threads: several at once, each answered with its own.
+Task<> several_at_once(EventLoop &loop, std::string base) {
+    int left = 24, right = 0;
+    for (int i = 0; i < 24; ++i)
+        loop.spawn([](std::string url, int &left, int &right) -> Task<> {
+            http::ClientOptions asking;
+            asking.headers = {{"Accept-Encoding", "gzip"}};
+            const auto got = co_await http::get(url, asking);
+            if (got.header("content-encoding") == "gzip" && unpack(got.body) == text) ++right;
+            --left;
+        }(base + (i % 2 ? "/text" : "/json"), left, right));
+    while (left) co_await sleep_for(5ms);
+    CHECK(right == 24);
+}
+
 Task<> checks(EventLoop &loop, std::uint16_t port, std::uint16_t off) {
     co_await websocket_checks(port);
     const std::string base = "http://127.0.0.1:" + std::to_string(port);
     co_await body_checks(base);
     co_await response_checks(base, false);
     co_await response_checks(base, true);
+    co_await several_at_once(loop, base);
     http::ClientOptions asking;
     asking.headers = {{"Accept-Encoding", "gzip"}};
     CHECK((co_await http::get("http://127.0.0.1:" + std::to_string(off) + "/text", asking)).body == text);

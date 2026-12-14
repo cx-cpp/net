@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="120" viewBox="0 0 840 120" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">HTTP 유휴 연결당 메모리 (KiB)</text>
+<text x="100" y="46" fill="#52514e">연결 1,000</text>
+<line x1="100" y1="54" x2="100" y2="112" stroke="#c3c2b7"/>
+<text x="94" y="71" text-anchor="end" fill="#0b0b0b">수정 전</text>
+<path d="M100 58h246.0q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>수정 전: 7.61 KiB</title></path>
+<text x="356.0" y="71" fill="#52514e">7.61</text>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M100 84h106.1q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 3.35 KiB</title></path>
+<text x="216.1" y="97" fill="#52514e">3.35</text>
+<text x="520" y="46" fill="#52514e">연결 10,000</text>
+<line x1="520" y1="54" x2="520" y2="112" stroke="#c3c2b7"/>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">수정 전</text>
+<path d="M520 58h238.8q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>수정 전: 7.39 KiB</title></path>
+<text x="768.8" y="71" fill="#52514e">7.39</text>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M520 84h98.5q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 3.12 KiB</title></path>
+<text x="628.5" y="97" fill="#52514e">3.12</text>
+</svg>

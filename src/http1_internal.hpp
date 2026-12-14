@@ -244,7 +244,8 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
             if (!incoming->done) head.keep_alive = false; // the rest of the body must not be read as the next request
         }
         if (response.status == 500) log_failure(failed_request, outcome->reason);
-        if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
+        if (zip && compress_aside(response, accepted)) co_await compress_on_thread(*zip, response, accepted, sizes.min_compress_size);
+        else if (zip) zip->compress_response(response, accepted, sizes.min_compress_size);
         if (live.shared.draining) head.keep_alive = false;
         report.status(response.status);
         if (!co_await write_response(stream, response, head.keep_alive, head_only, http11, limits.write)) co_return;

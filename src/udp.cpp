@@ -1,6 +1,7 @@
 #include "ieum/itda/udp.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
+#include <memory>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <string_view>
@@ -38,6 +39,14 @@ Address address_of(const std::string &host, std::uint16_t port, bool v6) {
     out.length = sizeof six;
     return out;
 }
+
+// recvfrom into a buffer the thread keeps, so a datagram costs only its own bytes. Not inside a coroutine, which must not hold it.
+[[gnu::noinline]] ssize_t receive_datagram(int fd, Address &from, std::string &data) {
+    static thread_local const auto buffer = std::make_unique_for_overwrite<char[]>(65'536);
+    const ssize_t n = ::recvfrom(fd, buffer.get(), 65'536, 0, from.get(), &from.length);
+    if (n >= 0) data.assign(buffer.get(), static_cast<std::size_t>(n));
+    return n;
+}
 } // namespace
 
 UdpSocket::UdpSocket(EventLoop &loop, const std::string &host, std::uint16_t port) : loop_(&loop) {
@@ -63,12 +72,12 @@ UdpSocket::~UdpSocket() {
 }
 
 Task<Datagram> UdpSocket::receive(Deadline deadline) {
-    std::string buffer(65'536, '\0');
     while (true) {
         co_await loop_->turn(budget_);
         Address from;
         from.length = sizeof from.storage;
-        const ssize_t n = ::recvfrom(fd_, buffer.data(), buffer.size(), 0, from.get(), &from.length);
+        std::string data;
+        const ssize_t n = receive_datagram(fd_, from, data);
         if (n >= 0) {
             char text[INET6_ADDRSTRLEN]{};
             const auto &six = reinterpret_cast<const sockaddr_in6 &>(from.storage);
@@ -76,7 +85,7 @@ Task<Datagram> UdpSocket::receive(Deadline deadline) {
             ::inet_ntop(from.storage.ss_family, v6_ ? static_cast<const void *>(&six.sin6_addr) : &four.sin_addr, text, sizeof text);
             std::string_view host = text;
             if (host.starts_with("::ffff:") && host.find('.') != host.npos) host.remove_prefix(7);
-            co_return Datagram{std::string(buffer.data(), static_cast<std::size_t>(n)), std::string(host), ntohs(v6_ ? six.sin6_port : four.sin_port)};
+            co_return Datagram{std::move(data), std::string(host), ntohs(v6_ ? six.sin6_port : four.sin_port)};
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             if (!co_await loop_->readable(fd_, deadline)) throw std::system_error(std::make_error_code(std::errc::timed_out), "recvfrom");

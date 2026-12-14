@@ -58,6 +58,38 @@ Task<> accept_n(EventLoop &loop, TcpListener &listener, int count, int &remainin
     for (int i = 0; i < count; ++i) loop.spawn(echo(co_await listener.accept(), remaining, loop));
 }
 
+// Rounds of 64 bytes there and back, after a wait that its deadline ends.
+Task<> talk(EventLoop &loop, std::uint16_t port, char letter) {
+    TcpStream stream = co_await connect(loop, "127.0.0.1", port);
+    std::array<std::byte, 64> out, in;
+    out.fill(static_cast<std::byte>(letter));
+    bool late = false;
+    try { co_await stream.read_some(in, Clock::now() + std::chrono::milliseconds(20)); }
+    catch (const std::system_error &) { late = true; }
+    CHECK(late);
+    for (int round = 0; round < 20; ++round) {
+        co_await stream.write_all(out);
+        for (std::size_t got = 0; got < in.size();) {
+            const auto n = co_await stream.read_some(std::span(in).subspan(got));
+            CHECK(n);
+            got += n;
+        }
+        CHECK(in == out);
+    }
+}
+
+// More receives and sends at once than the submission queue of io_uring holds (256).
+void test_many_at_once() {
+    constexpr int count = 300;
+    EventLoop loop;
+    TcpListener listener(loop, "127.0.0.1", 0);
+    int remaining = count;
+    loop.spawn(accept_n(loop, listener, count, remaining));
+    for (int i = 0; i < count; ++i) loop.spawn(talk(loop, listener.port(), static_cast<char>('a' + i % 26)));
+    loop.run();
+    CHECK(remaining == 0);
+}
+
 int connect_to(std::uint16_t port) {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in addr{};
@@ -416,6 +448,7 @@ int main() {
     test_task();
     test_frame_reuse();
     test_echo();
+    test_many_at_once();
     test_eof_after_data();
     test_write_text();
     test_no_spin_after_peer_shutdown();

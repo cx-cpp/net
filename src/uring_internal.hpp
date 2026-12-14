@@ -101,7 +101,7 @@ public:
 
     // The next free entry, zeroed; the queued ones are submitted first when there is none.
     io_uring_sqe *entry() {
-        while (tail_ - load(sq_head_) >= sq_entries_) enter(0, nullptr);
+        while (tail_ - load(sq_head_) >= sq_entries_) enter(0, nullptr), reap(); // taking what is done keeps the completion queue from overflowing
         io_uring_sqe *sqe = &sqes_[tail_++ & sq_mask_];
         *sqe = {};
         return sqe;

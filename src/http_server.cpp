@@ -84,6 +84,16 @@ void drain(Shared &shared) noexcept {
     if (shared.listener >= 0) ::shutdown(shared.listener, SHUT_RDWR); // new clients are refused from here on
     for (Live *live : shared.live) live->drain(); // none of this ends a connection at once, so the set stays as it is
 }
+Task<> compress_on_thread(const Codec &zip, Response &response, std::string accept_encoding, std::size_t min_size) {
+    struct Work { Response response; std::exception_ptr error; };
+    const auto work = std::make_shared<Work>(Work{std::move(response), {}}); // the thread may outlive the connection
+    co_await ieum::itda::detail::run_aside([work, zip = &zip, accept_encoding = std::move(accept_encoding), min_size] {
+        try { zip->compress_response(work->response, accept_encoding, min_size); }
+        catch (...) { work->error = std::current_exception(); }
+    }, no_deadline, ieum::itda::detail::Lane::compress);
+    if (work->error) std::rethrow_exception(work->error);
+    response = std::move(work->response);
+}
 } // namespace detail
 
 Task<bool> shutdown(std::chrono::milliseconds timeout) {

@@ -25,6 +25,7 @@ struct Config {
     std::uint16_t port = 0;
     std::size_t conns = 1, threads = 3, size = 64;
     std::string path = "/";
+    bool gzip = false; // ask for a compressed response
     double rate = 0, warmup = 2, duration = 8, idle = 0; // rate 0: closed loop
     int signal_pid = 0;                                  // gets SIGUSR1 when the measured window starts and ends
 };
@@ -57,7 +58,7 @@ static int open_connection(std::uint16_t port) {
 // The request with sequence number n; an echo message carries it in its first bytes.
 static void fill(const Config &config, Conn &c, std::uint64_t n) {
     c.sequence = n;
-    if (config.http) { if (c.out.empty()) c.out = "GET " + config.path + " HTTP/1.1\r\nHost: x\r\n\r\n"; }
+    if (config.http) { if (c.out.empty()) c.out = "GET " + config.path + (config.gzip ? " HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n" : " HTTP/1.1\r\nHost: x\r\n\r\n"); }
     else {
         c.out.assign(config.size, static_cast<char>('a' + n % 26));
         std::memcpy(c.out.data(), &n, std::min(config.size, sizeof n));
@@ -113,6 +114,7 @@ int main(int argc, char **argv) {
         else if (key == "--threads") config.threads = std::stoul(value);
         else if (key == "--size") config.size = std::stoul(value);
         else if (key == "--path") config.path = value;
+        else if (key == "--gzip") config.gzip = value == "1";
         else if (key == "--rate") config.rate = std::stod(value);
         else if (key == "--warmup") config.warmup = std::stod(value);
         else if (key == "--duration") config.duration = std::stod(value);
