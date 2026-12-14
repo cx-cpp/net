@@ -1,5 +1,7 @@
-// HTTP on 9100 and HTTPS on 9101. usage: soak_server <dir of files, with cert.pem and key.pem>
+// HTTP on 9100, HTTPS on 9101 and UDP echo on 9102. Needs the compression module. usage: soak_server <dir of files, with cert.pem and key.pem>
 #include <ieum/itda.hpp>
+#include <ieum/itda/compress.hpp>
+#include <ieum/itda/udp.hpp>
 #include <ieum/itda/password.hpp>
 #include <ieum/itda/tls.hpp>
 #include <cstdio>
@@ -8,7 +10,7 @@
 using namespace ieum::itda;
 using http::Request, http::Response;
 
-constexpr int port = 9100, tls_port = 9101;
+constexpr int port = 9100, tls_port = 9101, udp_port = 9102;
 
 Response hello(Request request) { return Response::text("hello, " + request.param("name") + "\n"); }
 Response echo(Request request) { return Response{.headers = {{"Content-Type", request.header("content-type", "application/octet-stream")}}, .body = std::move(request.body)}; }
@@ -47,6 +49,22 @@ Response ticks() {
 Async<Response> self() { // the client talking to this same server
     auto reply = co_await http::get("http://127.0.0.1:" + std::to_string(port) + "/hello/self");
     co_return Response::text("self: " + reply.body);
+}
+
+Response big() { // large enough to be compressed on another thread
+    static const std::string text = [] {
+        std::string out;
+        for (int i = 0; out.size() < 300'000; ++i) out += "line " + std::to_string(i * 7919 % 100'000) + " of the big response\n";
+        return out;
+    }();
+    return Response::text(text);
+}
+
+Async<> udp_echo(UdpSocket &socket) {
+    while (true) {
+        auto datagram = co_await socket.receive();
+        co_await socket.send_to(std::move(datagram.data), std::move(datagram.host), datagram.port);
+    }
 }
 
 Async<> ws_echo(http::WebSocket ws) {
@@ -123,6 +141,7 @@ int main(int argc, char **argv) {
     router.post("/login", login, account, sessions).get("/me", me, sessions).post("/logout", logout, sessions);
     router.get("/limited", limited).get("/w/*rest", wild).post("/parts", parts).post("/form", form).get("/self-tls", self_tls, account);
     router.get("/hello/:name", hello).post("/echo", echo).get("/data", data).get("/fail", fail).get("/slow", slow).get("/stuck", stuck);
+    router.get("/big", big);
     router.post("/upload", upload).post("/peek", peek).get("/ticks", ticks).get("/self", self);
     router.websocket("/echo", ws_echo).websocket("/chat/:name", ws_chat, room);
     router.files("/static", dir);
@@ -135,6 +154,8 @@ int main(int argc, char **argv) {
         secure.spawn(http::serve_tls(secure, listener, *context, router,
                                      {.idle = std::chrono::seconds(5), .header = std::chrono::seconds(2), .body = std::chrono::seconds(3), .write = std::chrono::seconds(5), .handshake = std::chrono::seconds(2), .handler = std::chrono::seconds(2), .ping = std::chrono::seconds(5)}));
         secure.spawn(reload_now_and_then(context));
+        UdpSocket udp(secure, "127.0.0.1", udp_port);
+        secure.spawn(udp_echo(udp));
         secure.run();
     });
     http::run({.port = port,
