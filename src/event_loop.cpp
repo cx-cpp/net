@@ -1,4 +1,5 @@
 #include "ieum/itda/event_loop.hpp"
+#include "trace_internal.hpp"
 #ifdef ITDA_IOURING
 #include "uring_internal.hpp"
 #else
@@ -209,6 +210,7 @@ void EventLoop::run() {
         turns.clear();
         turns.swap(yielded_); // those that yield from here on wait for the poll after this one
         int count = 0;
+        ITDA_STAMP(polling);
 #ifdef ITDA_IOURING
         if (ring_) { // one system call hands over every recv and send queued since the last one, and waits
             if (!ring_->poll_armed) {
@@ -228,6 +230,11 @@ void EventLoop::run() {
 #endif
             count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
         if (count < 0 && errno != EINTR) fail("epoll_wait");
+#ifdef ITDA_IOURING
+        ITDA_POLLED(polling, count + (ring_ ? static_cast<int>(ring_->completed.size()) : 0));
+#else
+        ITDA_POLLED(polling, count);
+#endif
         for (int i = 0; i < count; ++i) {
             const int fd = events[i].data.fd;
             const std::uint32_t got = events[i].events;
@@ -241,7 +248,9 @@ void EventLoop::run() {
                 for (const auto &work : calls) work();
                 continue;
             }
+            ITDA_STAMP(looking);
             auto it = watches_.find(fd);
+            ITDA_SINCE(lookup, looking);
             if (it == watches_.end()) continue;
             Watch &w = it->second;
             const bool broken = got & (EPOLLERR | EPOLLHUP);
@@ -256,8 +265,10 @@ void EventLoop::run() {
             // resume() may invalidate w and either awaiter, so copy the handles first
             const auto first = reader ? reader->handle : std::coroutine_handle<>{};
             const auto second = writer ? writer->handle : std::coroutine_handle<>{};
+            ITDA_STAMP(resuming);
             if (first) first.resume();
             if (second) second.resume();
+            ITDA_SINCE(resume, resuming);
         }
         ++polls_;
 #ifdef ITDA_IOURING
@@ -266,7 +277,9 @@ void EventLoop::run() {
                 detail::RingOp &op = *ring_->completed.front();
                 ring_->completed.pop_front();
                 finish(op);
+                ITDA_STAMP(resuming);
                 op.handle.resume();
+                ITDA_SINCE(resume, resuming);
             }
 #endif
         expire();
