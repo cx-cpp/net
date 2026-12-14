@@ -86,13 +86,37 @@ CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 T
 | 브라우저 | CORS와 업로드를 실제 브라우저로 확인하지 않았습니다. |
 | 일부 설정 | io_uring 백엔드, kTLS, mTLS, OCSP는 이 시험에 없습니다. |
 
+## 성능 작업 뒤 반복 시험 (2026-12-15)
+
+프레임 재사용, 유휴 연결의 읽기 버퍼 제거, UDP 수신, 압축 스레드를 넣은 뒤 다시 돌렸습니다. 커밋은 `a3df7a7`, epoll 백엔드입니다. 부하에 두 가지를 더했습니다. 300 KB 응답을 gzip으로 받기(30%는 압축 중에 RST로 끊음)와 UDP echo(9102)입니다. `wrk`는 함께 돌리지 않았습니다.
+
+| 빌드 | 시간 | 예상과 다른 응답 | 메모리 오류, 누수 | 종료(SIGTERM, 부하 뒤) |
+|---|---|---|---|---|
+| 일반 (`-O2`) | 1시간 | 0건 | 검출기 없음 | 종료 코드 0 |
+| ASan, UBSan, LeakSanitizer | 10분 | 0건 | 보고 없음 | 종료 코드 0 |
+
+![1시간 시험의 서버 메모리](charts/soak-perf-memory.svg)
+
+| 시간대 (15분) | RSS 최소 / 중앙값 / 최대 (KB) | fd 최대 | 9100 연결 최대 | 스레드 |
+|---|---|---|---|---|
+| 1 | 72,592 / 75,204 / 76,308 | 149 | 248 | 14~15 |
+| 2 | 76,388 / 77,200 / 77,492 | 149 | 248 | 15 |
+| 3 | 77,492 / 77,700 / 94,492 | 147 | 251 | 15~16 |
+| 4 | 94,492 / 94,540 / 94,548 | 143 | 247 | 16 |
+
+- 셋째 구간에서 RSS가 16 MB 뛴 시점은 스레드가 15개에서 16개가 된 시점과 같습니다(30초 간격 기록). 늦게 생긴 비밀번호 검사 스레드가 버퍼(약 16 MB)를 처음 잡은 것으로 보입니다. 그 뒤 20분 동안 늘지 않았습니다.
+- 부하를 멈추고 20초 뒤 fd는 20개로 시작 때와 같았습니다.
+- 로그인 4건이 `handler` 제한 1초를 넘겨 503을 받았습니다. 부하 스크립트는 이것을 `login busy`로 셉니다.
+- 주요 요청 수(1시간): keep-alive 5,772,002, echo 1,730,426, UDP 905,743, gzip 123,725(도중에 끊은 것 52,900 별도).
+
 ## 실행 방법
 
-TLS까지 켠 라이브러리를 먼저 빌드하세요.
+TLS와 압축 모듈까지 켠 라이브러리를 먼저 빌드하세요(`-DITDA_TLS=ON -DITDA_ZLIB=ON`).
 
 ```sh
 g++ -std=c++20 -O2 -pthread -Ilibs/itda/include -Iinclude libs/itda/soak/server.cpp \
-    build/libs/itda/libieum_itda_tls.a build/libs/itda/libieum_itda.a -lssl -lcrypto -o soak_server
+    build/libs/itda/libieum_itda_zlib.a build/libs/itda/libieum_itda_tls.a build/libs/itda/libieum_itda.a \
+    -lssl -lcrypto -lz -o soak_server
 mkdir www && head -c 300000 /dev/urandom > www/big.bin && echo small > www/small.txt
 openssl req -x509 -newkey rsa:2048 -nodes -keyout www/key.pem -out www/cert.pem -days 7 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost
