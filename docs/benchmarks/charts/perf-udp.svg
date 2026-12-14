@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="146" viewBox="0 0 840 146" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">UDP 에코 처리량 (천 req/s)</text>
+<text x="100" y="46" fill="#52514e">64 B</text>
+<line x1="100" y1="54" x2="100" y2="138" stroke="#c3c2b7"/>
+<text x="94" y="71" text-anchor="end" fill="#0b0b0b">참조</text>
+<path d="M100 58h246.0q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>참조: 230 천 req/s</title></path>
+<text x="356.0" y="71" fill="#52514e">230</text>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">수정 전</text>
+<path d="M100 84h144.2q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>수정 전: 136 천 req/s</title></path>
+<text x="254.2" y="97" fill="#52514e">136</text>
+<text x="94" y="123" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M100 110h209.9q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 197 천 req/s</title></path>
+<text x="319.9" y="123" fill="#52514e">197</text>
+<text x="520" y="46" fill="#52514e">1,400 B</text>
+<line x1="520" y1="54" x2="520" y2="138" stroke="#c3c2b7"/>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">참조</text>
+<path d="M520 58h234.8q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>참조: 220 천 req/s</title></path>
+<text x="764.8" y="71" fill="#52514e">220</text>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">수정 전</text>
+<path d="M520 84h130.2q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>수정 전: 124 천 req/s</title></path>
+<text x="660.2" y="97" fill="#52514e">124</text>
+<text x="514" y="123" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M520 110h199.5q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 188 천 req/s</title></path>
+<text x="729.5" y="123" fill="#52514e">188</text>
+</svg>
