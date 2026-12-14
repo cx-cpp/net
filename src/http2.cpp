@@ -557,7 +557,8 @@ Task<> H2::serve_stream(std::uint32_t id, std::shared_ptr<H2Stream> stream, int 
         if (stream->too_large && response.status < 400) response = {.status = 413};
         stream->inbox.clear();
     }
-    if (zip) zip->compress_response(response, accepted, min_compress_size_);
+    if (zip && compress_aside(response, accepted)) co_await compress_on_thread(*zip, response, accepted, min_compress_size_);
+    else if (zip) zip->compress_response(response, accepted, min_compress_size_);
     co_await respond(id, std::move(stream), std::move(response), head_only);
 }
 

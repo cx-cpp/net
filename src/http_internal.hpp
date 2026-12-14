@@ -30,6 +30,12 @@ struct Codec {
 };
 void set_codec(const Codec *codec) noexcept;
 const Codec *codec() noexcept; // null without the module
+// A whole body this large is compressed on a background thread: it takes about a millisecond or more, and the loop serves others meanwhile.
+inline constexpr std::size_t compress_aside_from = 64 * 1024;
+inline bool compress_aside(const Response &response, std::string_view accept_encoding) {
+    return !response.body_stream && response.body.size() >= compress_aside_from && accept_encoding.find("gzip") != std::string_view::npos;
+}
+Task<> compress_on_thread(const Codec &zip, Response &response, std::string accept_encoding, std::size_t min_size);
 bool origin_allowed(const Request &request, const std::vector<std::string> *allowed);
 
 inline constexpr std::size_t file_piece = 64 * 1024; // what a file is sent in, each within Timeouts::write
