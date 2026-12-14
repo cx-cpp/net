@@ -6,7 +6,7 @@
 // A few background threads for calls that block: name lookups and reads from disk.
 namespace ieum::itda::detail {
 
-enum class Lane { calls, heavy }; // heavy: long computations, kept apart so that lookups and reads do not wait behind them
+enum class Lane { calls, heavy, compress }; // long work is kept apart from lookups and reads; compression also from password hashing
 
 // Runs work on one of them and waits for it on the loop running this thread; false when the deadline passed first.
 // work may outlive the caller, so it must own what it uses, and it must not throw.

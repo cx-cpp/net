@@ -90,7 +90,7 @@ Task<> compress_on_thread(const Codec &zip, Response &response, std::string acce
     co_await ieum::itda::detail::run_aside([work, zip = &zip, accept_encoding = std::move(accept_encoding), min_size] {
         try { zip->compress_response(work->response, accept_encoding, min_size); }
         catch (...) { work->error = std::current_exception(); }
-    }, no_deadline, ieum::itda::detail::Lane::heavy);
+    }, no_deadline, ieum::itda::detail::Lane::compress);
     if (work->error) std::rethrow_exception(work->error);
     response = std::move(work->response);
 }
