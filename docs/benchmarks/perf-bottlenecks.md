@@ -1,6 +1,6 @@
 # 병목 분석 (1단계)
 
-[성능 기준선](perf-baseline.md)과 [분석](perf-findings.md)에서 가장 뒤처진 HTTP 직접 핸들러(연결 64, epoll, 스레드 1)를 들여다본 결과입니다. 라이브러리 코드는 고치지 않았습니다. 환경은 기준선과 같고, `perf`·`heaptrack`은 `-O3 -g -fno-omit-frame-pointer` 빌드로 실행했습니다.
+[성능 기준선](perf-baseline.md)과 [분석](perf-findings.md)에서 가장 뒤처진 HTTP 직접 핸들러(연결 64, epoll, 스레드 1)를 들여다본 결과입니다. 분석할 때는 라이브러리 코드를 고치지 않았고, 이후의 수정은 맨 아래 "진행"에 있습니다. 환경은 기준선과 같고, `perf`·`heaptrack`은 `-O3 -g -fno-omit-frame-pointer` 빌드로 실행했습니다.
 
 ## 요청당 CPU 사이클
 
