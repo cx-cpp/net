@@ -58,6 +58,7 @@ int main() {
 | [벤치마크](docs/benchmarks/README.md) | 비교 결과와 측정 방법 |
 | [퍼징](docs/testing/fuzzing.md) | 대상, 결과, 퍼징하지 않은 범위 |
 | [장시간 부하 시험](docs/testing/soak.md) | 4시간 동안의 메모리, fd, 연결 변화 |
+| [확인하지 못한 것](docs/testing/untested.md) | 개발 환경에서 시험할 수 없었던 항목과 확인 방법 |
 
 ## 예제
 
