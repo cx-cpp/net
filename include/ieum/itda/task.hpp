@@ -1,5 +1,6 @@
 #pragma once
 #include <coroutine>
+#include <cstddef>
 #include <exception>
 #include <optional>
 #include <stdexcept>
@@ -33,7 +34,13 @@ struct CancelState {
     }
 };
 
+void *allocate_frame(std::size_t size); // of a task's coroutine; small ones are reused by the thread
+void free_frame(void *frame, std::size_t size) noexcept;
+
 struct PromiseBase {
+    static void *operator new(std::size_t size) { return allocate_frame(size); }
+    static void operator delete(void *frame, std::size_t size) noexcept { free_frame(frame, size); }
+
     CancelState *cancel = nullptr;
     std::coroutine_handle<> continuation = std::noop_coroutine();
     std::exception_ptr error;

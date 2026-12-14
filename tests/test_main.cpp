@@ -14,6 +14,15 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+#include <sanitizer/lsan_interface.h>
+#define ITDA_TEST_LEAKS() CHECK(__lsan_do_recoverable_leak_check() == 0)
+#else
+#define ITDA_TEST_LEAKS()
+#endif
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
@@ -366,9 +375,46 @@ void test_pending_read_left_behind() {
     }
 }
 
+// A frame that carries N bytes of its own, so that its size is known to be at least that.
+template <std::size_t N> Task<int> framed(int seed) {
+    std::array<unsigned char, N> bytes;
+    for (std::size_t i = 0; i < N; ++i) bytes[i] = static_cast<unsigned char>(seed + i);
+    co_await std::suspend_never{};
+    int sum = 0;
+    for (const auto byte : bytes) sum += byte;
+    co_return sum;
+}
+
+int run_frame(Task<int> task) {
+    task.await_suspend(std::noop_coroutine());
+    return task.await_resume();
+}
+
+void test_frame_reuse() { // more frames than a thread keeps, sizes on both sides of the limit of 5 KiB, and other threads freeing them
+    const auto make = [](std::vector<Task<int>> &tasks) {
+        for (int i = 0; i < 100; ++i) tasks.push_back(framed<1>(i)), tasks.push_back(framed<900>(i)), tasks.push_back(framed<4000>(i)), tasks.push_back(framed<9000>(i));
+    };
+    const auto check = [](std::vector<Task<int>> &tasks) {
+        const auto sum = [](int seed, int n) { int total = 0; for (int i = 0; i < n; ++i) total += static_cast<unsigned char>(seed + i); return total; };
+        for (int i = 0; i < 400; ++i) CHECK(run_frame(std::move(tasks[static_cast<std::size_t>(i)])) == sum(i / 4, std::array{1, 900, 4000, 9000}[static_cast<std::size_t>(i % 4)]));
+        tasks.clear();
+    };
+    for (int round = 0; round < 3; ++round) {
+        std::vector<Task<int>> tasks;
+        make(tasks);
+        check(tasks);
+    }
+    std::vector<Task<int>> here, there;
+    make(here);
+    std::thread([&] { check(here); make(there); }).join();
+    check(there); // the thread that made them has ended
+    ITDA_TEST_LEAKS(); // the frames kept for reuse must not look lost, also while the thread still runs
+}
+
 int main() {
     if (std::getenv("ITDA_EXPECT_IOURING")) CHECK(EventLoop().uses_io_uring());
     test_task();
+    test_frame_reuse();
     test_echo();
     test_eof_after_data();
     test_write_text();
