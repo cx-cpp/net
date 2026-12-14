@@ -29,6 +29,7 @@ p99는 요청의 99%가 완료되는 지연 시간을 의미합니다. 조건과
 | [멀티스레드 비교](threads.md) | 서버 스레드 수에 따른 처리량과 지연 |
 | [kTLS 파일 전송](ktls.md) | HTTPS에서 kTLS를 켰을 때와 껐을 때 |
 | [io_uring](iouring.md) | epoll 빌드와 io_uring 빌드 |
+| [성능 기준선](perf-baseline.md) · [분석](perf-findings.md) | 참조 서버 대비 처리량, 지연, 메모리, 시스템 콜, 할당 |
 | `raw/` | 회차별 원본 수치(JSON, A/B 비교는 텍스트) |
 
 개발 중에 수행한 분석 기록은 다음과 같습니다.
