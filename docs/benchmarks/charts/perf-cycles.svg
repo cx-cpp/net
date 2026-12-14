@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="120" viewBox="0 0 840 120" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="12" y="22" font-size="14" font-weight="bold" fill="#0b0b0b">HTTP 요청당 CPU 사이클 (사이클)</text>
+<text x="100" y="46" fill="#52514e">사용자 공간</text>
+<line x1="100" y1="54" x2="100" y2="112" stroke="#c3c2b7"/>
+<text x="94" y="71" text-anchor="end" fill="#0b0b0b">참조</text>
+<path d="M100 58h0.4q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>참조: 358 사이클</title></path>
+<text x="110.4" y="71" fill="#52514e">358</text>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M100 84h71.1q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 6,112 사이클</title></path>
+<text x="181.1" y="97" fill="#52514e">6,112</text>
+<text x="520" y="46" fill="#52514e">커널</text>
+<line x1="520" y1="54" x2="520" y2="112" stroke="#c3c2b7"/>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">참조</text>
+<path d="M520 58h213.4q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>참조: 17,701 사이클</title></path>
+<text x="743.4" y="71" fill="#52514e">17,701</text>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
+<path d="M520 84h246.0q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 20,351 사이클</title></path>
+<text x="776.0" y="97" fill="#52514e">20,351</text>
+</svg>

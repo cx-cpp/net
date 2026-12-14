@@ -214,7 +214,7 @@ def report(data):
     lines = ["# 성능 기준선", "", f"측정 시각 {data['date']} · 커밋 `{env['commit']}` · 원본 [raw/{data['raw']}](raw/{data['raw']}) · 이 문서는 `bench/perf/run.py`가 생성합니다.", "",
              f"{env['cpu']}, vCPU {env['vcpu']}({env['virt']} 가상 머신), Linux {env['kernel']}, GCC {env['gcc']}, loopback. 서버는 CPU {SERVER_CPU}, 부하 생성기는 CPU {LOAD_CPUS}에 고정했습니다. "
              f"준비 {WARMUP}초 뒤 {DURATION}초를 재고, {c['reps']}회의 중앙값(최소–최대)을 적었습니다. **참조**는 라이브러리 없이 만든 단일 스레드 epoll 서버(`bench/perf/ref.cpp`)입니다.", "",
-             "절대값이 아니라 전후 비교와 서버끼리의 비교에 쓰는 값입니다. 약 5% 이하의 차이는 노이즈로 봅니다. p99.9는 참고용이며 표본이 10만 개보다 적으면 적지 않습니다.", ""]
+             "절대값이 아니라 전후 비교와 서버끼리의 비교에 쓰는 값입니다. 처리량과 사이클의 약 5% 이하 차이는 노이즈로 봅니다. 개방형 부하의 p99와 p99.9는 이 환경에서 크게 흔들려 판정에 쓰지 않습니다([분석](perf-findings.md)). p99.9는 표본이 10만 개보다 적으면 적지 않습니다.", ""]
     lines += ["## 최대 처리량 (닫힌 루프)", "", "![처리량](charts/perf-throughput.svg)", "", "| 워크로드 | 서버 | 처리량 (req/s) | 참조 대비 | 서버 CPU (%) | 요청당 사이클 | 오류 |", "|---|---|---|---|---|---|---|"]
     for cell in c["cells"]:
         base = med(runs[cell, "ref", "max"], "rps") if (cell, "ref", "max") in runs else None
