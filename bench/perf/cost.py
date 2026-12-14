@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cost per request of two builds, run in turn: user instructions, kernel cycles, throughput and allocations.
+"""Cost per request of two builds, run in turn: user instructions and cycles, kernel cycles, throughput and allocations.
 cost.py <before work folder> <after work folder> [--cells plain-64,json-64] [--reps 5]; the folders are run.py's."""
 import argparse, json, re, statistics, subprocess, sys, time
 from pathlib import Path
@@ -23,12 +23,12 @@ def once(work, cell):
         load = subprocess.Popen(perf_run.load_command(ctx, mode, port, conns, size, warmup=1, duration=SECONDS + 2), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         load.stderr.readline()
         time.sleep(1.5)
-        perf = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u,cycles:k", "-p", str(server.process.pid), "--", "sleep", str(SECONDS)], capture_output=True, text=True, timeout=60)
+        perf = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u,cycles:u,cycles:k", "-p", str(server.process.pid), "--", "sleep", str(SECONDS)], capture_output=True, text=True, timeout=60)
         out = json.loads(load.communicate(timeout=60)[0])
     finally: server.stop()
     counts = {f[2]: int(f[0]) for f in (line.split(",") for line in perf.stderr.splitlines()) if len(f) > 3 and f[0].isdigit()}
     requests = out["rps"] * SECONDS
-    return {"instructions:u": counts["instructions:u"] / requests, "cycles:k": counts["cycles:k"] / requests, "req/s": out["rps"]}
+    return {"instructions:u": counts["instructions:u"] / requests, "cycles:u": counts["cycles:u"] / requests, "cycles:k": counts["cycles:k"] / requests, "req/s": out["rps"]}
 
 
 def main():
@@ -49,7 +49,7 @@ def main():
             mode, _, conns = perf_run.parse(cell)
             allocations[name] = perf_run.traced(argparse.Namespace(work=work), mode, conns, 0, work / "trace.log")["allocs_per_req"]
         print(f"\n{cell}: allocations per request {allocations['before']:.2f} -> {allocations['after']:.2f}")
-        for key in ("instructions:u", "cycles:k", "req/s"):
+        for key in ("instructions:u", "cycles:u", "cycles:k", "req/s"):
             before, after = ([r[key] for r in runs[f"{cell}|{name}"]] for name in ("before", "after"))
             change = 100 * (statistics.median(after) - statistics.median(before)) / statistics.median(before)
             print(f"  {key:15} {perf_run.spread(before)} -> {perf_run.spread(after)}  {change:+.1f}%")
