@@ -16,7 +16,7 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.3.0)
+FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/dvdsvds/ieum.git GIT_TAG v0.4.0)
 set(ITDA_TLS ON)
 FetchContent_MakeAvailable(ieum)
 
