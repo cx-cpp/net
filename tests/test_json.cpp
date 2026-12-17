@@ -46,6 +46,11 @@ void test_rejects() {
 }
 
 void test_build_and_dump() {
+    Json::Array items{"a", "b"};
+    const Json *data = items.data();
+    const Json moved(std::move(items));
+    CHECK(moved.dump() == R"(["a","b"])" && &moved.items()[0] == data); // taken as it is, not rebuilt
+    CHECK(Json(Json::Object{{"k", 1}}).dump() == R"({"k":1})" && Json(std::vector<bool>{true, false}).dump() == "[true,false]");
     Json j{{"name", "amy"}, {"age", 7}, {"ok", true}, {"pi", 3.5}, {"none", nullptr}};
     j["tags"].push_back("a");
     j["tags"].push_back(2);

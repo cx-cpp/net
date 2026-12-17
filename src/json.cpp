@@ -310,6 +310,7 @@ const Json::Object &Json::members() const noexcept { return is_object() ? std::g
 
 std::string Json::dump(int indent) const {
     std::string out;
+    if ((type() == Type::array || type() == Type::object) && size() > 0) out.reserve(128); // a small document in one allocation
     write(out, *this, indent, 0);
     return out;
 }
