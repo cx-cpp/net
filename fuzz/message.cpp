@@ -29,7 +29,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const std::string name = next(), value = next(); // in this order
     options.headers.push_back({name, value});
     const ieum::itda::http::Response response{.headers = {{name, value}}};
-    if (detail::valid(response)) check_head(detail::serialize_head(response, true, 0, false), 5); // status, ours, length, connection, blank
+    if (detail::valid(response)) { // status, ours, length, blank, then Connection: close, or keep-alive for HTTP/1.0
+        for (const bool keep_alive : {false, true})
+            for (const bool http10 : {false, true}) check_head(detail::serialize_head(response, keep_alive, 0, false, 0, http10), 4 + (!keep_alive || http10));
+    }
     try {
         const detail::Url target = detail::parse_url(url);
         detail::check_request(method, options);
