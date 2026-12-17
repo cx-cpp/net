@@ -95,7 +95,8 @@ static int take(const Config &config, Conn &c, char *buffer, std::size_t capacit
         c.head.append(buffer, size);
         const auto end = c.head.find("\r\n\r\n");
         if (end == std::string::npos) continue;
-        const auto length = c.head.find("Content-Length: ");
+        auto length = c.head.find("Content-Length: ");
+        if (length == std::string::npos) length = c.head.find("content-length: "); // hyper
         if (c.head.compare(0, 12, "HTTP/1.1 200") != 0 || length == std::string::npos || length > end) return -1;
         const std::size_t body = std::strtoull(c.head.c_str() + length + 16, nullptr, 10), have = c.head.size() - end - 4;
         if (have > body) return -1;
