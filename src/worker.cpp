@@ -1,4 +1,5 @@
 #include "worker_internal.hpp"
+#include "affinity_internal.hpp"
 #include <atomic>
 #include <cerrno>
 #include <condition_variable>
@@ -42,6 +43,7 @@ struct Queue {
         ready.notify_one();
     }
     void run() {
+        unpin_helper();
         std::unique_lock lock(mutex);
         while (true) {
             ++idle;

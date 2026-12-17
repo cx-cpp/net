@@ -151,6 +151,9 @@ public:
 
     void resume_later(std::coroutine_handle<> h) { yielded_.push_back(h); } // after the next poll; for coroutines of this loop
 
+    // Low latency for CPU time: before it sleeps, run() keeps asking for events this long. 0, the default, sleeps at once.
+    void busy_poll(std::chrono::microseconds spin) noexcept { spin_ = spin; }
+
     void spawn(Task<> task); // starts the task now and owns it until it finishes
     void run();              // returns on stop() or when nothing is waiting
     void stop() noexcept;
@@ -184,6 +187,7 @@ private:
     void watch(IoAwaiter &waiter);
     bool consume(int fd, Event event) noexcept;
     IoAwaiter *release(Slot &slot) noexcept;
+    Deadline next_deadline() const noexcept;
     int next_timeout() const noexcept;
     void expire();
     void unwatch(int fd, Event event) noexcept; // takes back one pending wait
@@ -198,6 +202,7 @@ private:
     std::size_t pending_ = 0;
     std::vector<std::coroutine_handle<>> yielded_; // resumed after the next poll
     std::uint64_t polls_ = 0;
+    std::chrono::microseconds spin_{0};
     std::shared_ptr<Inbox> inbox_;
     std::unordered_set<void *> roots_;
 
@@ -218,6 +223,10 @@ private:
     explicit Remote(std::shared_ptr<Inbox> inbox) noexcept : inbox_(std::move(inbox)) {}
     std::shared_ptr<Inbox> inbox_;
 };
+
+// Keeps the calling thread on one CPU; throws std::system_error for a CPU it may not use.
+// The helper threads of itda (name lookups, file reads, hashing) stay free to use the others.
+void pin_thread(int cpu);
 
 inline EventLoop::Remote EventLoop::remote() noexcept { return Remote{inbox_}; }
 

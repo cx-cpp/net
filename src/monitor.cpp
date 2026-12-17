@@ -1,4 +1,5 @@
 #include "monitor_internal.hpp"
+#include "affinity_internal.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -22,7 +23,7 @@ constexpr std::size_t max_pending = 4 * 1024 * 1024;
 // Lines are collected under a lock and written in batches by one thread, which alone may wait for fd.
 class LogWriter {
 public:
-    explicit LogWriter(int fd) : fd_(fd), thread_([this] { run(); }) {}
+    explicit LogWriter(int fd) : fd_(fd), thread_([this] { itda::detail::unpin_helper(); run(); }) {}
     ~LogWriter() {
         { const std::lock_guard lock(mutex_); stop_ = true; }
         ready_.notify_one();

@@ -350,6 +350,8 @@ struct Options {
     std::chrono::milliseconds shutdown_timeout{10'000};
     bool reload_certificate_on_sighup = false; // with HTTPS: SIGHUP reads the certificate and key files again (TlsContext::reload)
     Monitor monitor{};                         // access log and metrics: {.log = http::access_log(), .metrics = metrics}
+    std::chrono::microseconds busy_poll{0};    // EventLoop::busy_poll of every loop
+    std::vector<int> cpus{};                   // thread i stays on cpus[i % size]; empty: wherever the kernel puts it
 };
 
 class Router;
