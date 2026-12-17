@@ -166,15 +166,17 @@ void test_chunked_decoder_mutations() {
 void test_serialize() { // the exact bytes of a response
     using http::detail::serialize, http::detail::serialize_head;
     const http::Response ok{.headers = {{"Content-Type", "text/plain"}}, .body = "hello"};
-    const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\n";
+    const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\n";
     CHECK(serialize(ok, true, false) == head + "hello");
     CHECK(serialize(ok, true, true) == head);
     CHECK(serialize({.status = 204, .body = "gone"}, false, false) == "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
     CHECK(serialize({.status = 599}, false, false) == "HTTP/1.1 599 Unknown\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    CHECK(serialize_head({.status = 200}, true, std::nullopt, true) == "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n");
+    CHECK(serialize_head({.status = 200}, true, std::nullopt, true) == "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
     CHECK(serialize_head({.status = 416}, false, 18'446'744'073'709'551'615u, false) == "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 18446744073709551615\r\nConnection: close\r\n\r\n");
+    // an HTTP/1.0 client has to be told that the connection stays open
+    CHECK(serialize(ok, true, true, true) == "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\n");
     const std::string name(300, 'n'), value(5000, 'v'), body(100'000, 'b');
-    CHECK(serialize({.headers = {{name, value}, {"A", ""}}, .body = body}, true, false) == "HTTP/1.1 200 OK\r\n" + name + ": " + value + "\r\nA: \r\nContent-Length: 100000\r\nConnection: keep-alive\r\n\r\n" + body);
+    CHECK(serialize({.headers = {{name, value}, {"A", ""}}, .body = body}, true, false) == "HTTP/1.1 200 OK\r\n" + name + ": " + value + "\r\nA: \r\nContent-Length: 100000\r\n\r\n" + body);
 }
 
 void test_parser_mutations() {

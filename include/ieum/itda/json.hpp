@@ -72,11 +72,19 @@ public:
     Json(std::string text) : value_(std::move(text)) {}
     Json(std::string_view text) : value_(std::string(text)) {}
     Json(std::initializer_list<std::pair<std::string, Json>> members); // an object: Json{{"name", "amy"}, {"age", 7}}
+    // An array or object as it is, moved in rather than rebuilt member by member as the template below would.
+    Json(Array items) : value_(std::move(items)) {}
+    Json(Object members) : value_(std::move(members)) {}
     // A struct named in ITDA_JSON, or a std::vector, std::optional or std::map<std::string, T> of anything a Json is built from.
     template <detail::JsonConvertible T> Json(const T &value) {
         if constexpr (detail::JsonStruct<T>) itda_to_json(*this, value);
         else if constexpr (detail::is_optional<T>) { if (value) *this = Json(*value); }
-        else if constexpr (detail::is_vector<T>) { *this = array(); for (const auto &item : value) push_back(Json(item)); }
+        else if constexpr (detail::is_vector<T>) {
+            Array items;
+            items.reserve(value.size());
+            for (const auto &item : value) items.push_back(Json(item));
+            value_ = std::move(items);
+        }
         else { *this = object(); for (const auto &[key, item] : value) (*this)[key] = Json(item); }
     }
 

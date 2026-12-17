@@ -16,12 +16,12 @@
 namespace ieum::itda::http::detail {
 
 // Returns false when the body could not be completed; the connection must then be closed.
-template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r, bool keep_alive, bool head_only, bool chunked, std::chrono::milliseconds limit) {
+template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r, bool keep_alive, bool head_only, bool chunked, bool http10, std::chrono::milliseconds limit) {
     auto &source = *r.body_stream;
     const bool bodiless = r.status == 204 || r.status == 304;
     // A body of known length (a file) is at hand, so the head and the pieces share packets. Other streams send each part at once.
     stream.hold(!head_only && !bodiless && source.length.value_or(0) > 0);
-    co_await send(stream, serialize_head(r, keep_alive, source.length, chunked), limit);
+    co_await send(stream, serialize_head(r, keep_alive, source.length, chunked, 0, http10), limit);
     if (head_only || bodiless) co_return true;
     if constexpr (std::is_same_v<Stream, TcpStream> || requires { stream.sends_files(); }) { // TLS only when the kernel encrypts
         bool direct = source.file >= 0 && *source.length >= file_piece; // a smaller one is cheaper to copy
@@ -148,10 +148,10 @@ template <class Stream> Task<bool> send_whole(Stream &stream, std::string text, 
 
 // Writes the response; false when the connection must close because a streamed body could not be completed. Not a coroutine, so a whole body costs no extra frame.
 template <class Stream> Task<bool> write_response(Stream &stream, const Response &response, bool &keep_alive, bool head_only, bool http11, std::chrono::milliseconds limit) {
-    if (!response.body_stream) return send_whole(stream, serialize(response, keep_alive, head_only), limit);
+    if (!response.body_stream) return send_whole(stream, serialize(response, keep_alive, head_only, !http11), limit);
     const bool chunked = !response.body_stream->length && http11 && response.status != 204 && response.status != 304;
     if (!response.body_stream->length && !http11) keep_alive = false; // the close ends the body
-    return send_stream(stream, response, keep_alive, head_only, chunked, limit);
+    return send_stream(stream, response, keep_alive, head_only, chunked, !http11, limit);
 }
 
 template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, Timeouts limits, Limits sizes, Live &live) {
