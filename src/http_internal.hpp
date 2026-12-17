@@ -10,8 +10,8 @@
 namespace ieum::itda::http::detail {
 
 bool valid(const Response &r) noexcept;
-std::string serialize(const Response &r, bool keep_alive, bool head_only);
-std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked, std::size_t extra = 0); // extra: room for a body to append
+std::string serialize(const Response &r, bool keep_alive, bool head_only, bool http10 = false);
+std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked, std::size_t extra = 0, bool http10 = false); // extra: room for a body to append
 std::string chunk_frame(std::string_view data);
 Response file_under(const std::string &root, std::string_view encoded, const Request &request, const std::string &cache_control = {}); // a file below root, honouring Range and the validators, or 404
 Head failed(int status);

@@ -58,7 +58,7 @@ bool valid(const Response &r) noexcept {
     });
 }
 
-std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked, std::size_t extra) {
+std::string serialize_head(const Response &r, bool keep_alive, std::optional<std::uint64_t> length, bool chunked, std::size_t extra, bool http10) {
     const auto phrase = reason(r.status);
     std::size_t size = 128 + phrase.size() + extra; // 128 holds the status line and the framing headers, so out is allocated once
     for (const auto &h : r.headers) size += h.name.size() + h.value.size() + 4;
@@ -71,13 +71,15 @@ std::string serialize_head(const Response &r, bool keep_alive, std::optional<std
     const bool bodiless = r.status == 204 || r.status == 304;
     if (!bodiless && length) out.append("Content-Length: ").append(number(*length)).append("\r\n");
     if (!bodiless && chunked) out.append("Transfer-Encoding: chunked\r\n");
-    out.append(keep_alive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
+    if (!keep_alive) out.append("Connection: close\r\n");
+    else if (http10) out.append("Connection: keep-alive\r\n"); // HTTP/1.1 keeps the connection without being told
+    out.append("\r\n");
     return out;
 }
 
-std::string serialize(const Response &r, bool keep_alive, bool head_only) {
+std::string serialize(const Response &r, bool keep_alive, bool head_only, bool http10) {
     const bool send_body = r.status != 204 && r.status != 304 && !head_only;
-    std::string out = serialize_head(r, keep_alive, r.body.size(), false, send_body ? r.body.size() : 0);
+    std::string out = serialize_head(r, keep_alive, r.body.size(), false, send_body ? r.body.size() : 0, http10);
     if (send_body) out += r.body;
     return out;
 }
