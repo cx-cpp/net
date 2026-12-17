@@ -3,6 +3,8 @@
 #include "monitor_internal.hpp"
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <pthread.h>
+#include <sched.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <algorithm>
@@ -190,6 +192,7 @@ void detail::run_impl(const Options &options, Handler handler) {
     std::uint16_t port = options.port;
     for (std::size_t i = 0; i < count; ++i) {
         loops.push_back(std::make_unique<EventLoop>());
+        loops.back()->busy_poll(options.busy_poll);
         const bool local = options.host.starts_with("unix:"); // one socket for every loop: a path cannot be bound twice
         if (local && i) listeners.push_back(std::make_unique<TcpListener>(*loops.back(), *listeners.front()));
         else listeners.push_back(std::make_unique<TcpListener>(*loops.back(), options.host, port, 1024, count > 1));
@@ -223,16 +226,23 @@ void detail::run_impl(const Options &options, Handler handler) {
 
     std::mutex mutex;
     std::exception_ptr error;
-    const auto run_loop = [&](EventLoop &loop) {
-        try { loop.run(); }
+    const auto run_loop = [&](std::size_t index) {
+        EventLoop &loop = *loops[index];
+        try {
+            if (!options.cpus.empty()) pin_thread(options.cpus[index % options.cpus.size()]);
+            loop.run();
+        }
         catch (...) {
             { const std::lock_guard lock(mutex); if (!error) error = std::current_exception(); }
             for (EventLoop *other : all) other->stop();
         }
     };
     std::vector<std::thread> workers;
-    for (std::size_t i = 1; i < count; ++i) workers.emplace_back(run_loop, std::ref(*loops[i]));
-    run_loop(*loops[0]);
+    for (std::size_t i = 1; i < count; ++i) workers.emplace_back(run_loop, i);
+    cpu_set_t before; // the caller's thread runs the first loop; it gets its CPUs back afterwards
+    const bool restore = !options.cpus.empty() && ::pthread_getaffinity_np(::pthread_self(), sizeof before, &before) == 0;
+    run_loop(0);
+    if (restore) ::pthread_setaffinity_np(::pthread_self(), sizeof before, &before);
     if (!g_stops) for (EventLoop *loop : all) loop->stop(); // the main loop is done for another reason, so stop the others
     for (auto &worker : workers) worker.join(); // after a signal each one stops once its connections are done
 

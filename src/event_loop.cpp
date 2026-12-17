@@ -163,10 +163,14 @@ void EventLoop::forget(int fd) noexcept {
     }
 }
 
+Deadline EventLoop::next_deadline() const noexcept {
+    return std::min({timers_.empty() ? no_deadline : timers_.begin()->first, sleepers_.empty() ? no_deadline : sleepers_.begin()->first,
+                     ring_timers_.empty() ? no_deadline : ring_timers_.begin()->first});
+}
+
 int EventLoop::next_timeout() const noexcept {
-    if (timers_.empty() && sleepers_.empty() && ring_timers_.empty()) return -1;
-    const auto first = std::min({timers_.empty() ? no_deadline : timers_.begin()->first, sleepers_.empty() ? no_deadline : sleepers_.begin()->first,
-                                 ring_timers_.empty() ? no_deadline : ring_timers_.begin()->first});
+    const auto first = next_deadline();
+    if (first == no_deadline) return -1;
     const auto left = std::chrono::ceil<std::chrono::milliseconds>(first - Clock::now()).count();
     return static_cast<int>(std::clamp<decltype(left)>(left, 0, INT_MAX));
 }
@@ -211,6 +215,8 @@ void EventLoop::run() {
         turns.swap(yielded_); // those that yield from here on wait for the poll after this one
         int count = 0;
         ITDA_STAMP(polling);
+        const bool spin = spin_.count() > 0 && turns.empty() && next_timeout() != 0;
+        const auto give_up = spin ? std::min(Clock::now() + spin_, next_deadline()) : Clock::time_point{};
 #ifdef ITDA_IOURING
         if (ring_) { // one system call hands over every recv and send queued since the last one, and waits
             if (!ring_->poll_armed) {
@@ -221,6 +227,7 @@ void EventLoop::run() {
                 sqe->user_data = detail::Ring::poll_tag;
                 ring_->poll_armed = true;
             }
+            while (spin && ring_->completed.empty() && !ring_->poll_fired && Clock::now() < give_up) ring_->enter(0, nullptr), ring_->reap();
             const int timeout = turns.empty() && ring_->completed.empty() && !ring_->poll_fired ? next_timeout() : 0;
             const __kernel_timespec limit{timeout / 1000, (timeout % 1000) * 1'000'000};
             ring_->enter(timeout == 0 ? 0 : 1, timeout > 0 ? &limit : nullptr);
@@ -228,7 +235,10 @@ void EventLoop::run() {
             if (std::exchange(ring_->poll_fired, false)) count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), 0);
         } else
 #endif
-            count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
+        {
+            while (spin && count == 0 && Clock::now() < give_up) count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), 0);
+            if (count == 0) count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
+        }
         if (count < 0 && errno != EINTR) fail("epoll_wait");
 #ifdef ITDA_IOURING
         ITDA_POLLED(polling, count + (ring_ ? static_cast<int>(ring_->completed.size()) : 0));

@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <memory>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <string_view>
@@ -47,22 +48,67 @@ Address address_of(const std::string &host, std::uint16_t port, bool v6) {
     if (n >= 0) data.assign(buffer.get(), static_cast<std::size_t>(n));
     return n;
 }
+unsigned index_of(const std::string &interface) {
+    if (interface.empty()) return 0;
+    const unsigned index = ::if_nametoindex(interface.c_str());
+    if (!index) throw std::invalid_argument("itda: no network interface named " + interface);
+    return index;
+}
+
+bool is_group(const std::string &host) {
+    in_addr four{};
+    in6_addr six{};
+    if (::inet_pton(AF_INET, host.c_str(), &four) == 1) return IN_MULTICAST(ntohl(four.s_addr));
+    return ::inet_pton(AF_INET6, host.c_str(), &six) == 1 && IN6_IS_ADDR_MULTICAST(&six);
+}
 } // namespace
 
-UdpSocket::UdpSocket(EventLoop &loop, const std::string &host, std::uint16_t port) : loop_(&loop) {
+UdpSocket::UdpSocket(EventLoop &loop, const std::string &host, std::uint16_t port) : UdpSocket(loop, host, port, false, 0) {}
+
+UdpSocket::UdpSocket(EventLoop &loop, const std::string &host, std::uint16_t port, bool shared, unsigned scope) : loop_(&loop) {
     in_addr plain{};
     v6_ = ::inet_pton(AF_INET, host.c_str(), &plain) != 1;
     Address address = address_of(host, port, v6_);
     fd_ = ::socket(address.storage.ss_family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd_ < 0) fail("socket");
-    const int no = 0;
+    const int no = 0, yes = 1;
+    if (scope && address.storage.ss_family == AF_INET6) reinterpret_cast<sockaddr_in6 &>(address.storage).sin6_scope_id = scope;
     // IPV6_V6ONLY off, whatever the system default, so that "::" takes IPv4 as well.
-    if ((v6_ && ::setsockopt(fd_, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof no) < 0) || ::bind(fd_, address.get(), address.length) < 0 || ::getsockname(fd_, address.get(), &address.length) < 0) {
+    if ((v6_ && ::setsockopt(fd_, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof no) < 0) || (shared && ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes) < 0) || ::bind(fd_, address.get(), address.length) < 0 || ::getsockname(fd_, address.get(), &address.length) < 0) {
         const int error = errno;
         ::close(fd_);
         throw std::system_error(error, std::system_category(), "udp bind");
     }
     port_ = ntohs(v6_ ? reinterpret_cast<sockaddr_in6 &>(address.storage).sin6_port : reinterpret_cast<sockaddr_in &>(address.storage).sin_port);
+}
+
+UdpSocket UdpSocket::subscribe(EventLoop &loop, const std::string &group, std::uint16_t port, const std::string &interface) {
+    if (!is_group(group)) throw std::invalid_argument("itda: not a multicast address: " + group);
+    UdpSocket socket(loop, group, port, true, index_of(interface));
+    socket.join_group(group, interface);
+    return socket;
+}
+
+void UdpSocket::membership(int option, const std::string &group, const std::string &interface) {
+    if (!is_group(group)) throw std::invalid_argument("itda: not a multicast address: " + group);
+    Address address = address_of(group, 0, false);
+    group_req request{};
+    request.gr_interface = index_of(interface);
+    request.gr_group = address.storage;
+    const int level = address.storage.ss_family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+    if (::setsockopt(fd_, level, option, &request, sizeof request) < 0) fail("multicast group");
+}
+
+void UdpSocket::join_group(const std::string &group, const std::string &interface) { membership(MCAST_JOIN_GROUP, group, interface); }
+void UdpSocket::leave_group(const std::string &group, const std::string &interface) { membership(MCAST_LEAVE_GROUP, group, interface); }
+
+void UdpSocket::multicast_from(const std::string &interface, int ttl) {
+    const int index = static_cast<int>(index_of(interface));
+    ip_mreqn four{};
+    four.imr_ifindex = index;
+    // A "::" socket takes both sets of options, for its IPv4 and IPv6 groups.
+    if (::setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_IF, &four, sizeof four) < 0 || ::setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl) < 0) fail("multicast_from");
+    if (v6_ && (::setsockopt(fd_, IPPROTO_IPV6, IPV6_MULTICAST_IF, &index, sizeof index) < 0 || ::setsockopt(fd_, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &ttl, sizeof ttl) < 0)) fail("multicast_from");
 }
 
 UdpSocket::~UdpSocket() {
