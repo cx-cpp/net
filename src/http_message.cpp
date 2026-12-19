@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 // Parsing and writing HTTP/1.1 messages, and the accessors of Request and Response.
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 using detail::failed, detail::iequals, detail::is_token, detail::is_value, detail::is_target, detail::lower, detail::trim;
 
@@ -125,7 +125,7 @@ namespace {
 std::int64_t whole_number(std::string_view name, const std::string &text) {
     std::int64_t value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (text.empty() || error != std::errc{} || end != text.data() + text.size()) throw BadRequest("itda: '" + std::string(name) + "' is not a whole number");
+    if (text.empty() || error != std::errc{} || end != text.data() + text.size()) throw BadRequest("net: '" + std::string(name) + "' is not a whole number");
     return value;
 }
 } // namespace
@@ -182,10 +182,10 @@ void Response::set_cookie(const Cookie &c) {
     // RFC 6265: the value takes no spaces, quotes, commas, semicolons or backslashes; a path or domain no semicolon.
     const auto plain = [](unsigned char ch) { return ch > 0x20 && ch < 0x7f && ch != '"' && ch != ',' && ch != ';' && ch != '\\'; };
     const auto attribute = [](unsigned char ch) { return ch >= 0x20 && ch < 0x7f && ch != ';'; };
-    if (!is_token(c.name) || !std::ranges::all_of(c.value, plain)) throw std::invalid_argument("itda: bad cookie name or value (encode other characters)");
-    if (!std::ranges::all_of(c.path, attribute) || !std::ranges::all_of(c.domain, attribute)) throw std::invalid_argument("itda: bad cookie path or domain");
+    if (!is_token(c.name) || !std::ranges::all_of(c.value, plain)) throw std::invalid_argument("net: bad cookie name or value (encode other characters)");
+    if (!std::ranges::all_of(c.path, attribute) || !std::ranges::all_of(c.domain, attribute)) throw std::invalid_argument("net: bad cookie path or domain");
     if (!c.same_site.empty() && c.same_site != "Lax" && c.same_site != "Strict" && !(c.same_site == "None" && c.secure))
-        throw std::invalid_argument("itda: same_site is Strict, Lax, None (with secure) or empty");
+        throw std::invalid_argument("net: same_site is Strict, Lax, None (with secure) or empty");
     std::string out = c.name + "=" + c.value;
     if (!c.path.empty()) out += "; Path=" + c.path;
     if (!c.domain.empty()) out += "; Domain=" + c.domain;
@@ -362,4 +362,4 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
     }
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

@@ -6,15 +6,15 @@
 <text x="94" y="71" text-anchor="end" fill="#0b0b0b">수정 전</text>
 <path d="M100 58h57.5q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>수정 전: 1,442 µs</title></path>
 <text x="167.5" y="71" fill="#52514e">1,442</text>
-<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M100 84h8.2q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 287 µs</title></path>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M100 84h8.2q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>net: 287 µs</title></path>
 <text x="118.2" y="97" fill="#52514e">287</text>
 <text x="520" y="46" fill="#52514e">256 KiB</text>
 <line x1="520" y1="54" x2="520" y2="112" stroke="#c3c2b7"/>
 <text x="514" y="71" text-anchor="end" fill="#0b0b0b">수정 전</text>
 <path d="M520 58h246.0q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>수정 전: 5,858 µs</title></path>
 <text x="776.0" y="71" fill="#52514e">5,858</text>
-<text x="514" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M520 84h0.0q1.5790372140662343 0 1.5790372140662343 1.5790372140662343v14.841925571867531q0 1.5790372140662343 -1.5790372140662343 1.5790372140662343H520z" fill="#2a78d6"><title>itda: 37 µs</title></path>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M520 84h0.0q1.5790372140662343 0 1.5790372140662343 1.5790372140662343v14.841925571867531q0 1.5790372140662343 -1.5790372140662343 1.5790372140662343H520z" fill="#2a78d6"><title>net: 37 µs</title></path>
 <text x="527.6" y="97" fill="#52514e">37</text>
 </svg>

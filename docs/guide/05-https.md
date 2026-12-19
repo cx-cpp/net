@@ -16,17 +16,17 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(ITDA_TLS ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls)
+target_link_libraries(myserver PRIVATE cx::net cx::net_tls)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -34,7 +34,7 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 시험용 인증서
 
@@ -48,10 +48,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
-#include <ieum/itda/tls.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/tls.hpp>
 
-namespace http = ieum::itda::http;
+namespace http = cx::net::http;
 
 http::Response hello() { return http::Response::text("hello\n"); }
 
@@ -93,7 +93,7 @@ http::run({.host = "0.0.0.0", .port = 8443, .certificate = "cert.pem", .private_
 인터넷에 공개할 때는 다음을 지키세요.
 
 - 인증 기관이 발급한 인증서를 사용하세요.
-- itda를 직접 노출하지 말고 리버스 프록시(nginx 등) 뒤에서 실행하세요. 프록시가 HTTPS를 처리하고 itda는 평문 HTTP로 받으면 됩니다.
+- net을 직접 노출하지 말고 리버스 프록시(nginx 등) 뒤에서 실행하세요. 프록시가 HTTPS를 처리하고 net은 평문 HTTP로 받으면 됩니다.
 
 ## nginx 뒤에서 실행하기
 

@@ -1,4 +1,4 @@
-#include "ieum/itda/compress.hpp"
+#include "cx/net/compress.hpp"
 #include "http_internal.hpp"
 #include <memory>
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <zlib.h>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 
@@ -162,7 +162,7 @@ std::shared_ptr<detail::BodyStream> gzipped(std::shared_ptr<detail::BodyStream> 
                 state->read += piece->size();
                 state->zip.add(*piece, length ? Z_NO_FLUSH : Z_SYNC_FLUSH, packed);
             } else {
-                if (length && state->read != *length) throw std::runtime_error("itda: the body ended early"); // closes, so it does not look whole
+                if (length && state->read != *length) throw std::runtime_error("net: the body ended early"); // closes, so it does not look whole
                 state->zip.add({}, Z_FINISH, packed);
                 state->done = true;
             }
@@ -210,4 +210,4 @@ constexpr detail::Codec zlib_codec{&deflate_message, &inflate_message, &inflate_
 
 void detail::enable_compression() { set_codec(&zlib_codec); }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

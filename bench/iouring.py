@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The same HTTP server built with epoll and with io_uring (ITDA_IOURING), on one core, with wrk on the others.
+"""The same HTTP server built with epoll and with io_uring (CX_NET_IOURING), on one core, with wrk on the others.
 
 usage: iouring.py <work dir>   builds both libraries under the work dir. Needs wrk, cmake and Linux 5.19 or newer.
 """
@@ -7,8 +7,8 @@ import datetime, json, os, platform, re, socket, statistics, subprocess, sys, ti
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
-ITDA = BENCH.parent
-REPO = ITDA.parent.parent
+NET = BENCH.parent
+REPO = NET.parent.parent
 WORK = Path(sys.argv[1]).resolve()
 BUILDS = {"epoll": "OFF", "io_uring": "ON"}
 # name, path, connections, pipelined requests per write
@@ -21,12 +21,12 @@ CPUS = os.cpu_count()
 
 def build(name):
     out = WORK / name
-    subprocess.run(["cmake", "-S", str(REPO), "-B", str(out), "-DCMAKE_BUILD_TYPE=Release", "-DIEUM_BUILD_TESTS=OFF", "-DIEUM_BUILD_EXAMPLES=OFF",
-                    f"-DITDA_IOURING={BUILDS[name]}"], check=True, capture_output=True)
-    subprocess.run(["cmake", "--build", str(out), "-j", "--target", "ieum_itda"], check=True, capture_output=True)
+    subprocess.run(["cmake", "-S", str(REPO), "-B", str(out), "-DCMAKE_BUILD_TYPE=Release", "-DCX_BUILD_TESTS=OFF", "-DCX_BUILD_EXAMPLES=OFF",
+                    f"-DCX_NET_IOURING={BUILDS[name]}"], check=True, capture_output=True)
+    subprocess.run(["cmake", "--build", str(out), "-j", "--target", "cx_net"], check=True, capture_output=True)
     server = out / "iouring_server"
-    subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{ITDA / 'include'}", f"-I{REPO / 'include'}", str(BENCH / "iouring/server.cpp"),
-                    str(out / "libs/itda/libieum_itda.a"), "-pthread", "-o", str(server)], check=True)
+    subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{NET / 'include'}", f"-I{REPO / 'include'}", str(BENCH / "iouring/server.cpp"),
+                    str(out / "libs/net/libcx_net.a"), "-pthread", "-o", str(server)], check=True)
     return server
 
 
@@ -80,9 +80,9 @@ def main():
                 print(json.dumps(runs[-1]), flush=True)
     result = {"date": datetime.date.today().isoformat(), "kernel": platform.release(), "cpus": CPUS,
               "compiler": subprocess.run(["g++", "--version"], capture_output=True, text=True).stdout.splitlines()[0],
-              "commit": subprocess.run(["git", "-C", str(ITDA), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
+              "commit": subprocess.run(["git", "-C", str(NET), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
               "seconds": SECONDS, "rounds": ROUNDS, "runs": runs}
-    out = ITDA / "docs/benchmarks/raw" / f"iouring-{datetime.datetime.now():%Y%m%d-%H%M%S}.json"
+    out = NET / "docs/benchmarks/raw" / f"iouring-{datetime.datetime.now():%Y%m%d-%H%M%S}.json"
     out.write_text(json.dumps(result, indent=1) + "\n")
     print(f"\n{'case':38} " + " ".join(f"{n + ' req/s':>16} {'cpu us':>7} {'p99 us':>7}" for n in BUILDS))
     for label, *_ in CASES:

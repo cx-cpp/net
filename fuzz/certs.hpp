@@ -19,7 +19,7 @@ struct Certs {
                            {"nameless", "", ""},
                            {"utf8", "\xed\x95\x9c\xea\xb8\x80 \r\n name", "\xed\x95\x9c\xea\xb8\x80 \r\n name"},
                            {"long", std::string(64, 'n'), std::string(64, 'n')}};
-    std::filesystem::path dir = std::filesystem::temp_directory_path() / ("itda-fuzz-certs-" + std::to_string(::getpid()));
+    std::filesystem::path dir = std::filesystem::temp_directory_path() / ("net-fuzz-certs-" + std::to_string(::getpid()));
     std::string cert(const std::string &name) const { return (dir / (name + "-cert.pem")).string(); }
     std::string key(const std::string &name) const { return (dir / (name + "-key.pem")).string(); }
     std::string all() const { return (dir / "all.pem").string(); } // every certificate, as one CA file

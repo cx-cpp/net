@@ -1,5 +1,5 @@
-#include "ieum/itda/password.hpp"
-#include "ieum/itda/http.hpp"
+#include "cx/net/password.hpp"
+#include "cx/net/http.hpp"
 #include "worker_internal.hpp"
 #include <algorithm>
 #include <atomic>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace ieum::itda {
+namespace cx::net {
 
 namespace {
 constexpr std::size_t max_password = 1024, salt_size = 16, hash_size = 32, max_waiting = 64;
@@ -85,7 +85,7 @@ Task<std::string> hash_password(std::string password) {
         if (RAND_bytes(salt.data(), static_cast<int>(salt.size())) != 1 || !derive(password, salt, cost, hash)) return std::string();
         return "$scrypt$ln=" + std::to_string(cost.ln) + ",r=" + std::to_string(cost.r) + ",p=" + std::to_string(cost.p) + "$" + base64(salt) + "$" + base64(hash);
     });
-    if (line.empty()) throw std::runtime_error("itda: hashing the password failed");
+    if (line.empty()) throw std::runtime_error("net: hashing the password failed");
     co_return line;
 }
 
@@ -100,4 +100,4 @@ Task<bool> verify_password(std::string password, std::string stored) {
     });
 }
 
-} // namespace ieum::itda
+} // namespace cx::net

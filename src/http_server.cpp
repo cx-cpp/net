@@ -22,7 +22,7 @@
 #include <vector>
 
 // The plain server, and run() with its threads and signals.
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 // Timeouts and peer resets just end the connection without logging.
@@ -89,10 +89,10 @@ void drain(Shared &shared) noexcept {
 Task<> compress_on_thread(const Codec &zip, Response &response, std::string accept_encoding, std::size_t min_size) {
     struct Work { Response response; std::exception_ptr error; };
     const auto work = std::make_shared<Work>(Work{std::move(response), {}}); // the thread may outlive the connection
-    co_await ieum::itda::detail::run_aside([work, zip = &zip, accept_encoding = std::move(accept_encoding), min_size] {
+    co_await cx::net::detail::run_aside([work, zip = &zip, accept_encoding = std::move(accept_encoding), min_size] {
         try { zip->compress_response(work->response, accept_encoding, min_size); }
         catch (...) { work->error = std::current_exception(); }
-    }, no_deadline, ieum::itda::detail::Lane::compress);
+    }, no_deadline, cx::net::detail::Lane::compress);
     if (work->error) std::rethrow_exception(work->error);
     response = std::move(work->response);
 }
@@ -181,7 +181,7 @@ void detail::set_tls_server(MakeTls make, ServeTls serve, ReloadTls reload) noex
 void detail::run_impl(const Options &options, Handler handler) {
     std::shared_ptr<void> tls; // one context for all threads
     if (!options.certificate.empty() || !options.private_key.empty()) {
-        if (!g_make_tls) throw std::logic_error("itda: HTTPS needs the TLS module: link ieum::itda_tls and include <ieum/itda/tls.hpp>");
+        if (!g_make_tls) throw std::logic_error("net: HTTPS needs the TLS module: link cx::net_tls and include <cx/net/tls.hpp>");
         tls = g_make_tls(options.certificate, options.private_key, options.ktls, options.ocsp_response);
     }
     const std::size_t count = std::max<std::size_t>(options.threads, 1);
@@ -208,7 +208,7 @@ void detail::run_impl(const Options &options, Handler handler) {
     if (hangup)
         reload = [context = tls.get()] {
             try { g_reload_tls(context); }
-            catch (const std::exception &e) { std::fprintf(stderr, "itda: certificates not reloaded, the old ones stay: %s\n", e.what()); }
+            catch (const std::exception &e) { std::fprintf(stderr, "net: certificates not reloaded, the old ones stay: %s\n", e.what()); }
         };
     const Wake wake;
     g_wake = wake.fd;
@@ -254,4 +254,4 @@ void detail::run_impl(const Options &options, Handler handler) {
     if (error) std::rethrow_exception(error);
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

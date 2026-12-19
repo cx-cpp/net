@@ -1,4 +1,4 @@
-#include "ieum/itda/udp.hpp"
+#include "cx/net/udp.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
 #include <memory>
@@ -10,7 +10,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace ieum::itda {
+namespace cx::net {
 
 namespace {
 [[noreturn]] void fail(const char *what) { throw std::system_error(errno, std::system_category(), what); }
@@ -35,7 +35,7 @@ Address address_of(const std::string &host, std::uint16_t port, bool v6) {
         }
         return address_of("::ffff:" + host, port, true);
     }
-    if (::inet_pton(AF_INET6, host.c_str(), &six.sin6_addr) != 1) throw std::invalid_argument("itda: bad IP address: " + host);
+    if (::inet_pton(AF_INET6, host.c_str(), &six.sin6_addr) != 1) throw std::invalid_argument("net: bad IP address: " + host);
     six.sin6_family = AF_INET6, six.sin6_port = htons(port);
     out.length = sizeof six;
     return out;
@@ -51,7 +51,7 @@ Address address_of(const std::string &host, std::uint16_t port, bool v6) {
 unsigned index_of(const std::string &interface) {
     if (interface.empty()) return 0;
     const unsigned index = ::if_nametoindex(interface.c_str());
-    if (!index) throw std::invalid_argument("itda: no network interface named " + interface);
+    if (!index) throw std::invalid_argument("net: no network interface named " + interface);
     return index;
 }
 
@@ -83,14 +83,14 @@ UdpSocket::UdpSocket(EventLoop &loop, const std::string &host, std::uint16_t por
 }
 
 UdpSocket UdpSocket::subscribe(EventLoop &loop, const std::string &group, std::uint16_t port, const std::string &interface) {
-    if (!is_group(group)) throw std::invalid_argument("itda: not a multicast address: " + group);
+    if (!is_group(group)) throw std::invalid_argument("net: not a multicast address: " + group);
     UdpSocket socket(loop, group, port, true, index_of(interface));
     socket.join_group(group, interface);
     return socket;
 }
 
 void UdpSocket::membership(int option, const std::string &group, const std::string &interface) {
-    if (!is_group(group)) throw std::invalid_argument("itda: not a multicast address: " + group);
+    if (!is_group(group)) throw std::invalid_argument("net: not a multicast address: " + group);
     Address address = address_of(group, 0, false);
     group_req request{};
     request.gr_interface = index_of(interface);
@@ -150,4 +150,4 @@ Task<> UdpSocket::send_to(std::string data, std::string host, std::uint16_t port
     }
 }
 
-} // namespace ieum::itda
+} // namespace cx::net

@@ -1,22 +1,22 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 #include <cstdio>
 
-namespace itda = ieum::itda;
-using itda::http::Response;
+namespace net = cx::net;
+using net::http::Response;
 
 // A body made piece by piece: curl -N http://127.0.0.1:8084/ticks
 Response ticks() {
-    return Response::stream("text/plain", [n = 0]() mutable -> itda::Async<std::optional<std::string>> {
+    return Response::stream("text/plain", [n = 0]() mutable -> net::Async<std::optional<std::string>> {
         if (n == 5) co_return std::nullopt;
-        co_await itda::sleep_for(std::chrono::milliseconds(200));
+        co_await net::sleep_for(std::chrono::milliseconds(200));
         co_return "tick " + std::to_string(++n) + "\n";
     });
 }
 
 int main(int argc, char **argv) {
-    itda::http::Router router;
+    net::http::Router router;
     router.get("/ticks", ticks);
     router.files("/static", argc > 1 ? argv[1] : "."); // ./build/http_files public
     std::puts("http://127.0.0.1:8084/ticks and /static/<file>");
-    itda::http::run(8084, router);
+    net::http::run(8084, router);
 }

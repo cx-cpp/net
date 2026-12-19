@@ -1,10 +1,10 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 #include <chrono>
 
-using namespace ieum::itda;
+using namespace cx::net;
 using http::Request, http::Response;
 
-Response index() { return Response::text("itda router example\n"); }
+Response index() { return Response::text("net router example\n"); }
 Response echo(Request request) { return Response{.headers = {{"Content-Type", request.header("content-type", "application/octet-stream")}}, .body = std::move(request.body)}; }
 Response hello(Request request) { return Response::text("hello, " + request.param("name") + "\n"); }
 Response search(Request request) { return Response::text("q=" + request.query("q", "(none)") + "\n"); }

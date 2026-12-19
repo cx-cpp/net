@@ -1,16 +1,16 @@
 # 10. WebSocket
 
-WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. itda는 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
+WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. net은 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<cx/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
-itda::Async<> echo(http::WebSocket ws) {
+net::Async<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive())   // 연결이 끝나면 std::nullopt
         co_await ws.send("echo: " + *message);
 }
@@ -62,7 +62,7 @@ ws.onopen = () => ws.send("hello");
 ## 여러 명에게 보내기: `http::Group`
 
 ```cpp
-itda::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
+net::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
     const std::string name = request.param("name");
     room.add(ws);                                   // 연결이 끝나면 저절로 빠집니다
     while (auto message = co_await ws.receive())
@@ -81,6 +81,8 @@ http::run({.port = 8080, .threads = 4}, router);    // 스레드가 여러 개�
 | `members()`, `size()` | 열려 있는 연결 목록과 수 |
 
 - `Group`의 복사본은 같은 목록입니다. 잠금 없이 어느 스레드에서든 사용할 수 있습니다. 서버 밖의 스레드에서 알림을 보낼 때도 사용합니다.
+- `Group::post`는 다른 스레드마다 한 번만 전달하고 메시지도 스레드마다 다시 복사하지 않습니다. 연결이 많을 때는 `members()`를 돌며 `post`하는 것보다 가볍습니다.
+- 다른 스레드에서 `post`한 메시지가 그 연결의 스레드에 아직 도착하지 않은 양도 `Limits::max_send_queue`까지입니다. 그 스레드가 따라오지 못해 넘으면 연결을 끊습니다.
 - 다른 스레드의 연결에 `post`하면 그 연결의 스레드에 전달합니다. 반환값은 전달할 때 연결이 열려 있었다는 뜻입니다.
 
 ## 다른 사이트의 연결 차단 (Origin)
@@ -145,7 +147,7 @@ std::string agreed = ws.protocol();                      // 합의하지 않았�
 
 ## 압축
 
-[압축 모듈](01-install.md)(`ITDA_ZLIB=ON`)을 링크하고 `<ieum/itda/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
+[압축 모듈](01-install.md)(`CX_NET_ZLIB=ON`)을 링크하고 `<cx/net/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
 
 - 메시지마다 따로 압축합니다. 연결마다 압축 상태를 보관하지 않으므로 메모리가 늘지 않지만, 비슷한 짧은 메시지를 반복하면 압축률이 낮습니다.
 - 64바이트보다 짧거나 압축해도 줄지 않는 메시지는 그대로 보냅니다.

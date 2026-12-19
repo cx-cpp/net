@@ -1,11 +1,11 @@
 // The server h2spec and the Autobahn Testsuite talk to; run.py starts it. It listens on 127.0.0.1 only.
-// usage: itda_conformance_server <certificate> <private key>   (9500: HTTP and WebSocket, 9501: HTTPS)
-#include <ieum/itda.hpp>
-#include <ieum/itda/compress.hpp>
-#include <ieum/itda/tls.hpp>
+// usage: net_conformance_server <certificate> <private key>   (9500: HTTP and WebSocket, 9501: HTTPS)
+#include <cx/net.hpp>
+#include <cx/net/compress.hpp>
+#include <cx/net/tls.hpp>
 #include <cstdio>
 
-using namespace ieum::itda;
+using namespace cx::net;
 using http::Request, http::Response;
 
 Response hello() { return Response::text("hello\n"); }
@@ -19,7 +19,7 @@ Async<> echo(http::WebSocket socket) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) return std::fputs("usage: itda_conformance_server <certificate> <private key>\n", stderr), 2;
+    if (argc != 3) return std::fputs("usage: net_conformance_server <certificate> <private key>\n", stderr), 2;
     http::Router router;
     router.get("/", hello).post("/", hello).websocket("/echo", echo);
     const http::Limits limits{.max_message_size = 32 << 20, .max_send_queue = 64 << 20}; // Autobahn sends up to 16 MiB

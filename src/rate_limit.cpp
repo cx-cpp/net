@@ -1,4 +1,4 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 #include "lru_internal.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -7,7 +7,7 @@
 #include <mutex>
 #include <netinet/in.h>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 // The peer's address; of an IPv6 address the first 64 bits, since one client usually has that whole network.
@@ -31,7 +31,7 @@ struct Buckets {
     static constexpr std::size_t parts = 16;
     struct Part {
         std::mutex mutex;
-        itda::detail::Lru<Bucket> clients;
+        net::detail::Lru<Bucket> clients;
         explicit Part(std::size_t most) : clients(most) {}
     };
     std::array<std::unique_ptr<Part>, parts> part;
@@ -59,7 +59,7 @@ struct Buckets {
 
 Gate rate_limit(RateLimit options) {
     if (options.requests == 0 || options.per.count() <= 0 || options.max_keys == 0)
-        throw std::invalid_argument("itda: rate_limit: requests, per and max_keys have to be above zero");
+        throw std::invalid_argument("net: rate_limit: requests, per and max_keys have to be above zero");
     const double burst = static_cast<double>(options.burst ? options.burst : options.requests);
     const double per_second = static_cast<double>(options.requests) / std::chrono::duration<double>(options.per).count();
     const auto buckets = std::make_shared<Buckets>(options.max_keys, burst, per_second);
@@ -74,4 +74,4 @@ Gate rate_limit(RateLimit options) {
     };
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

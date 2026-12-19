@@ -8,7 +8,7 @@
 #include <string_view>
 
 // Running a request's handler, shared by HTTP/1.1 and HTTP/2.
-namespace ieum::itda::http::detail {
+namespace cx::net::http::detail {
 
 struct Outcome {
     Response response;      // always valid: a broken response or an unexpected exception becomes a 500
@@ -22,7 +22,7 @@ inline void log_failure(std::string_view request, std::string_view reason) {
     if (reason.empty()) return;
     std::string line = std::string(request) + ": " + std::string(reason.substr(0, 500));
     for (char &c : line) if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
-    std::fprintf(stderr, "itda: 500 %s\n", line.c_str());
+    std::fprintf(stderr, "net: 500 %s\n", line.c_str());
 }
 
 // Awaiting it runs the handler within limit (none when zero): an Outcome, or nothing when the time ran out. An awaiter, not a coroutine, so a request costs no extra frame.
@@ -30,7 +30,7 @@ class RunHandler {
 public:
     // cancel: where the handler is told to stop; its own when the caller does not need to reach it.
     // probe: the request only asks the middleware about a WebSocket handshake, so 101 is an answer.
-    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit, itda::detail::CancelState *cancel = nullptr, bool probe = false) : limit_(limit), cancel_(cancel ? cancel : &own_), probe_(probe) {
+    RunHandler(const Handler &handler, Request &&request, std::chrono::milliseconds limit, net::detail::CancelState *cancel = nullptr, bool probe = false) : limit_(limit), cancel_(cancel ? cancel : &own_), probe_(probe) {
         try {
             work_.emplace(handler(std::move(request)));
             work_->cancel_with(cancel_);
@@ -73,19 +73,19 @@ public:
     template <class Late, class Describe> Task<> give_up(const Late &late, const Describe &describe) {
         Response timed_out = Response::json(Json{{"error", "handler timed out"}}, 503); // a temporary in the co_await crashes GCC 13
         co_await late(std::move(timed_out));
-        std::fprintf(stderr, "itda: handler timed out: %s\n", describe().c_str());
-        cancel_->cancel(); // what the handler waits on throws itda::Cancelled
+        std::fprintf(stderr, "net: handler timed out: %s\n", describe().c_str());
+        cancel_->cancel(); // what the handler waits on throws net::Cancelled
         co_await Joined{*work_}; // the connection keeps counting toward max_connections until then
     }
 
 private:
     std::chrono::milliseconds limit_;
-    itda::detail::CancelState own_{}; // before work_: the handler's frames are destroyed first
-    itda::detail::CancelState *cancel_;
+    net::detail::CancelState own_{}; // before work_: the handler's frames are destroyed first
+    net::detail::CancelState *cancel_;
     bool probe_;
     std::optional<Task<Response>> work_;
     std::exception_ptr error_;
     std::optional<EventLoop::Sleepers::iterator> timer_;
 };
 
-} // namespace ieum::itda::http::detail
+} // namespace cx::net::http::detail

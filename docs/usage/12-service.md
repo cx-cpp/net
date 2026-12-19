@@ -18,11 +18,11 @@ std::optional<Response> require_login(http::Request request) {
 응답을 보거나 바꾸려면 `http::Next`를 받는 비동기 함수로 작성합니다. `next`를 호출하면 다음 미들웨어와 라우트가 실행됩니다.
 
 ```cpp
-itda::Async<Response> log(http::Request request, http::Next next) {
+net::Async<Response> log(http::Request request, http::Next next) {
     const std::string line = request.method + " " + request.path() + " " + request.remote_address;
-    const auto start = itda::Clock::now();
+    const auto start = net::Clock::now();
     auto response = co_await next(std::move(request));
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(itda::Clock::now() - start);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(net::Clock::now() - start);
     std::printf("%s %d %lldms\n", line.c_str(), response.status, static_cast<long long>(ms.count()));
     co_return response;
 }
@@ -114,7 +114,7 @@ response.set_cookie({.name = "session", .value = token, .max_age = std::chrono::
 | `http_only` | `true` |
 | `same_site` | `"Lax"`. `"None"`은 `secure`가 필요합니다. |
 
-잘못된 값은 `std::invalid_argument`를 던집니다. itda는 쿠키를 서명하거나 암호화하지 않습니다. 로그인 상태는 아래 세션을 사용하세요.
+잘못된 값은 `std::invalid_argument`를 던집니다. net은 쿠키를 서명하거나 암호화하지 않습니다. 로그인 상태는 아래 세션을 사용하세요.
 
 ## 세션
 
@@ -145,11 +145,11 @@ sessions.end(request, response);                           // 로그아웃: 지�
 
 ## 비밀번호
 
-`<ieum/itda/password.hpp>`는 비밀번호를 scrypt로 저장합니다. TLS 모듈(`ITDA_TLS=ON`, `ieum::itda_tls`)에 들어 있습니다.
+`<cx/net/password.hpp>`는 비밀번호를 scrypt로 저장합니다. TLS 모듈(`CX_NET_TLS=ON`, `cx::net_tls`)에 들어 있습니다.
 
 ```cpp
-const std::string stored = co_await itda::hash_password(password);       // 가입: stored를 저장
-const bool ok = co_await itda::verify_password(password, stored);        // 로그인
+const std::string stored = co_await net::hash_password(password);       // 가입: stored를 저장
+const bool ok = co_await net::verify_password(password, stored);        // 로그인
 ```
 
 - 저장하는 문자열은 `$scrypt$ln=14,r=8,p=5$<salt>$<hash>` 형식이며 salt는 매번 새로 만듭니다.
@@ -185,7 +185,7 @@ for (const http::Part &part : request.multipart())
 큰 파일은 `http::Body`로 받아 `http::Multipart`에 넘깁니다. 메모리에 전부 담지 않습니다.
 
 ```cpp
-itda::Async<Response> upload(http::Request request, http::Body body) {
+net::Async<Response> upload(http::Request request, http::Body body) {
     http::Multipart form(request, std::move(body));
     while (auto part = co_await form.next()) {               // part->name, filename, content_type
         std::ofstream file("uploads/" + std::to_string(++uploaded), std::ios::binary);
@@ -205,9 +205,9 @@ itda::Async<Response> upload(http::Request request, http::Body body) {
 `Options::monitor`에 지정합니다. 지정하지 않으면 아무것도 기록하지 않습니다.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace http = ieum::itda::http;
+namespace http = cx::net::http;
 
 // /metrics는 같은 컴퓨터에서만 볼 수 있게 합니다.
 std::optional<http::Response> local_only(const http::Request &request) {
@@ -266,10 +266,10 @@ void report_errors(const http::LogEntry &entry) {
 
 | 이름 | 종류 | 내용 |
 |---|---|---|
-| `itda_requests_total{status}` | counter | 상태별 응답 수 |
-| `itda_request_duration_seconds` | histogram | 걸린 시간. 1 ms, 5 ms, 10 ms, 50 ms, 100 ms, 500 ms, 1초, 5초 |
-| `itda_connections` | gauge | 열려 있는 연결 |
-| `itda_connections_rejected_total` | counter | `max_connections`를 넘어 거절한 연결 |
+| `cx_net_requests_total{status}` | counter | 상태별 응답 수 |
+| `cx_net_request_duration_seconds` | histogram | 걸린 시간. 1 ms, 5 ms, 10 ms, 50 ms, 100 ms, 500 ms, 1초, 5초 |
+| `cx_net_connections` | gauge | 열려 있는 연결 |
+| `cx_net_connections_rejected_total` | counter | `max_connections`를 넘어 거절한 연결 |
 
 경로별 값은 없습니다.
 

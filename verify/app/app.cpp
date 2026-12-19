@@ -1,21 +1,21 @@
-// A small service that uses the features together, written as a user of itda would: chat, file sharing and a notes API over HTTPS.
-// usage: itda_verify_app <port> <certificate dir> <file dir>
-#include <ieum/itda/compress.hpp>
-#include <ieum/itda/http.hpp>
-#include <ieum/itda/tls.hpp>
+// A small service that uses the features together, written as a user of net would: chat, file sharing and a notes API over HTTPS.
+// usage: net_verify_app <port> <certificate dir> <file dir>
+#include <cx/net/compress.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/tls.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
 
-using namespace ieum::itda;
+using namespace cx::net;
 using http::Request, http::Response, http::Error;
 namespace fs = std::filesystem;
 
 struct Note { int id = 0; std::string text; };
-ITDA_JSON(Note, id, text)
+CX_JSON(Note, id, text)
 struct NewNote { std::string text; };
-ITDA_JSON(NewNote, text)
+CX_JSON(NewNote, text)
 
 struct App {
     fs::path files;
@@ -26,8 +26,8 @@ struct App {
     std::optional<http::Client> mirror{}; // server to server, over HTTP/2
 };
 
-constexpr const char *page = R"(<!doctype html><meta charset="utf-8"><title>itda app</title>
-<h1>itda app</h1><ul id="log"></ul><input id="say" placeholder="message"><input id="file" type="file">
+constexpr const char *page = R"(<!doctype html><meta charset="utf-8"><title>net app</title>
+<h1>net app</h1><ul id="log"></ul><input id="say" placeholder="message"><input id="file" type="file">
 <script>
 const ws = new WebSocket(`wss://${location.host}/chat/browser`, "chat.v1");
 const add = text => log.appendChild(document.createElement("li")).textContent = text;
@@ -100,7 +100,7 @@ Response admin(Request request, State<App> app) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return std::fputs("usage: itda_verify_app <port> <certificate dir> <file dir>\n", stderr), 2;
+    if (argc != 4) return std::fputs("usage: net_verify_app <port> <certificate dir> <file dir>\n", stderr), 2;
     const auto port = static_cast<std::uint16_t>(std::stoi(argv[1]));
     const std::string certs = std::string(argv[2]) + "/";
 

@@ -7,8 +7,8 @@ import datetime, json, os, re, socket, statistics, subprocess, sys, tempfile, ti
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
-ITDA = BENCH.parent
-BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else ITDA.parent.parent / "build").resolve()
+NET = BENCH.parent
+BUILD = Path(sys.argv[1] if len(sys.argv) > 1 else NET.parent.parent / "build").resolve()
 SIZES = {"16 KiB": 16 << 10, "64 KiB": 64 << 10, "1 MiB": 1 << 20, "10 MiB": 10 << 20}
 MODES = ("https", "ktls", "http")
 CONNECTIONS, WARMUP, SECONDS, ROUNDS = 32, 2, 8, 3
@@ -53,10 +53,10 @@ def measure(server_binary, mode, size_name):
 
 
 def main():
-    work = tempfile.mkdtemp(prefix="itda-ktls-", dir=BUILD)
+    work = tempfile.mkdtemp(prefix="net-ktls-", dir=BUILD)
     server = f"{work}/ktls_server"
-    subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{ITDA / 'include'}", f"-I{ITDA.parent.parent / 'include'}", str(BENCH / "ktls/server.cpp"),
-                    str(BUILD / "libs/itda/libieum_itda_tls.a"), str(BUILD / "libs/itda/libieum_itda.a"), "-lssl", "-lcrypto", "-pthread", "-o", server], check=True)
+    subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{NET / 'include'}", f"-I{NET.parent.parent / 'include'}", str(BENCH / "ktls/server.cpp"),
+                    str(BUILD / "libs/net/libcx_net_tls.a"), str(BUILD / "libs/net/libcx_net.a"), "-lssl", "-lcrypto", "-pthread", "-o", server], check=True)
     os.chdir(work)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "2", "-subj", "/CN=localhost"], check=True, capture_output=True)
     os.mkdir("files")
@@ -68,9 +68,9 @@ def main():
                 runs.append(measure(server, mode, size_name))
                 print(json.dumps(runs[-1]), flush=True)
     result = {"date": datetime.date.today().isoformat(), "kernel": os.uname().release, "openssl": subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout.strip(),
-              "commit": subprocess.run(["git", "-C", str(ITDA), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
+              "commit": subprocess.run(["git", "-C", str(NET), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
               "connections": CONNECTIONS, "seconds": SECONDS, "rounds": ROUNDS, "runs": runs}
-    out = ITDA / "docs/benchmarks/raw" / f"ktls-{datetime.datetime.now():%Y%m%d-%H%M%S}.json"
+    out = NET / "docs/benchmarks/raw" / f"ktls-{datetime.datetime.now():%Y%m%d-%H%M%S}.json"
     out.write_text(json.dumps(result, indent=1) + "\n")
     print(f"\n{'size':8} " + " ".join(f"{m + ' MiB/s':>12} {m + ' cpu s/GiB':>16}" for m in MODES))
     for size_name in SIZES:

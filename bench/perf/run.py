@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage measurements of itda against the reference floor: raw JSON, a Markdown report and SVG charts."""
+"""Stage measurements of net against the reference floor: raw JSON, a Markdown report and SVG charts."""
 import argparse, datetime, json, os, re, signal, socket, statistics, subprocess, sys, time
 from pathlib import Path
 
@@ -10,7 +10,7 @@ from run import chart  # noqa: E402
 
 SERVER_CPU, SERVER_CPUS2, LOAD_CPUS = "1", "1,2", "3-5"
 WARMUP, DURATION = 2, 8
-NAMES = {"ref": "참조", "epoll": "itda", "uring": "itda io_uring"}
+NAMES = {"ref": "참조", "epoll": "net", "uring": "net io_uring"}
 CORE = ["echo-64-1", "echo-64-64", "echo-64-1024", "echo-64-10000", "plain-64", "plain-1024", "router-64", "json-64", "file-16"]
 FULL = CORE + [f"echo-{s}-{c}" for s in (4, 1024) for c in (1, 64, 1024, 10000)] + ["router-1024", "json-1024"]
 EVENTS = "cycles,instructions,context-switches,cpu-migrations,cache-misses,branch-misses"
@@ -139,7 +139,7 @@ def traced(ctx, mode, conns, rate, path):
         finally: running.stop()
     text = path.read_text()
     allocs = [int(n) for n in re.findall(r"^allocs (\d+)", text, re.M)]
-    found = re.search(r"^ITDA_TRACE (.*)$", text, re.M)
+    found = re.search(r"^CX_NET_TRACE (.*)$", text, re.M)
     return {"rps": result["rps"], "allocs_per_req": (allocs[1] - allocs[0]) / (result["rps"] * 4) if len(allocs) == 2 else None, "trace": json.loads(found[1]) if found else None}
 
 
@@ -151,7 +151,7 @@ def scaled(ctx, server, mode, threads):
 
 
 def build(work):
-    for name, flag in (("epoll", []), ("uring", ["-DITDA_IOURING=ON"]), ("trace", ["-DITDA_TRACE=ON"])):
+    for name, flag in (("epoll", []), ("uring", ["-DCX_NET_IOURING=ON"]), ("trace", ["-DCX_NET_TRACE=ON"])):
         for cmd in (["cmake", "-S", str(HERE), "-B", str(work / name), "-DCMAKE_BUILD_TYPE=Release", *flag], ["cmake", "--build", str(work / name), "-j6"]):
             subprocess.run(cmd, check=True, capture_output=True, timeout=900)
     if not (work / "file.bin").exists(): (work / "file.bin").write_bytes(os.urandom(1 << 20))
@@ -223,7 +223,7 @@ def report(data):
             ratio = f"{100 * med(group, 'rps') / base:.0f}%" if base else "—"
             lines.append(f"| {title(cell)} | {NAMES[server]} | {spread([r['rps'] for r in group])} | {ratio} | {med(group, 'cpu_pct'):.0f} | {med(group, 'cycles_per_req'):,.0f} | {sum(r['errors'] + r['connect_failures'] for r in group)} |")
     lines += ["", "## 부하 상태의 지연 (개방형 루프)", "",
-              "요청을 정해진 속도로 보내고, 보내기로 한 시각부터 응답까지를 잽니다. 속도는 itda(epoll)의 최대 처리량의 50%와 80%이며 모든 서버에 같은 값을 씁니다.", "",
+              "요청을 정해진 속도로 보내고, 보내기로 한 시각부터 응답까지를 잽니다. 속도는 net(epoll)의 최대 처리량의 50%와 80%이며 모든 서버에 같은 값을 씁니다.", "",
               "| 워크로드 | 부하 (req/s) | 서버 | p50 (µs) | p99 (µs) | p99.9 (µs) | 서버 CPU (%) | 못 보낸 요청 |", "|---|---|---|---|---|---|---|---|"]
     for cell in c["cells"]:
         for name, percent, rate in zip(("r50", "r80"), ("50%", "80%"), data["rates"][cell]):
@@ -244,7 +244,7 @@ def report(data):
         calls = {k: v for k, v in r["calls"].items() if k != "total"}
         top = ", ".join(f"{k} {v / r['requests']:.2f}" for k, v in sorted(calls.items(), key=lambda kv: -kv[1])[:4] if v / r["requests"] >= 0.005)
         lines.append(f"| {mode} | {NAMES[server]} | {int(conns):,} | {sum(calls.values()) / r['requests']:.2f} | {top} |")
-    lines += ["", "## 루프 계측 (`ITDA_TRACE` 빌드, epoll)", "", "닫힌 루프 최대 부하입니다. 시간은 `clock_gettime` 한 번의 비용(마지막 열)을 뺀 평균입니다. 재개 시간은 `co_await`가 다시 걸리기 전까지이고, 그 안의 `send` 등이 포함됩니다.", "",
+    lines += ["", "## 루프 계측 (`CX_NET_TRACE` 빌드, epoll)", "", "닫힌 루프 최대 부하입니다. 시간은 `clock_gettime` 한 번의 비용(마지막 열)을 뺀 평균입니다. 재개 시간은 `co_await`가 다시 걸리기 전까지이고, 그 안의 `send` 등이 포함됩니다.", "",
               "| 워크로드 | 요청당 할당 | epoll_wait 한 번의 이벤트 (평균) | 1개만 온 비율 | 해시 조회 (ns) | 재개 1회 (ns) | 시계 (ns) |", "|---|---|---|---|---|---|---|"]
     for key, r in data["trace"].items():
         mode, conns = key.split("|")
@@ -261,7 +261,7 @@ def report(data):
     lines += ["", "## 연결 20,000개 (TCP echo 64 B, 1회)", "", "| 서버 | 처리량 (req/s) | p99 (ms) | 연결 실패 | 오류 | 부하 중 RSS (MiB) |", "|---|---|---|---|---|---|"]
     for key, r in data["limit"].items():
         lines.append(f"| {NAMES[key.split('|')[0]]} | {r['rps']:,.0f} | {r['p99_ns'] / 1e6:.0f} | {r['connect_failures']} | {r['errors']} | {r['rss_kib'] / 1024:.1f} |")
-    lines += ["", "## 재현", "", "```sh", "python3 libs/itda/bench/perf/run.py <작업 폴더>        # perf, strace 필요", "```", ""]
+    lines += ["", "## 재현", "", "```sh", "python3 libs/net/bench/perf/run.py <작업 폴더>        # perf, strace 필요", "```", ""]
     panels = []
     for cell in c["cells"]:
         if parse(cell)[0] != "file": panels.append((title(cell), [(NAMES[s], med(runs[cell, s, "max"], "rps") / 1000) for s in servers(parse(cell)[0])]))

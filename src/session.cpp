@@ -1,11 +1,11 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 #include "lru_internal.hpp"
 #include <cerrno>
 #include <mutex>
 #include <sys/random.h>
 #include <system_error>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 // 256 random bits as hex: not to be guessed.
@@ -33,7 +33,7 @@ struct Session {
 struct Sessions::Store {
     SessionOptions options;
     std::mutex mutex;
-    itda::detail::Lru<Session> sessions;
+    net::detail::Lru<Session> sessions;
     explicit Store(SessionOptions o) : options(std::move(o)), sessions(options.max_sessions) {}
 
     // With the lock held: the live session of this id, which counts as used.
@@ -56,7 +56,7 @@ struct Sessions::Store {
 
 Sessions::Sessions(SessionOptions options) {
     if (options.max_sessions == 0 || options.idle.count() <= 0 || options.lifetime.count() <= 0)
-        throw std::invalid_argument("itda: Sessions: max_sessions, idle and lifetime have to be above zero");
+        throw std::invalid_argument("net: Sessions: max_sessions, idle and lifetime have to be above zero");
     store_ = std::make_shared<Store>(std::move(options));
     Response probe;
     probe.set_cookie(store_->cookie("x")); // a bad cookie name or attribute shows here, not at the first login
@@ -100,4 +100,4 @@ std::size_t Sessions::size() const {
     return store_->sessions.size();
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

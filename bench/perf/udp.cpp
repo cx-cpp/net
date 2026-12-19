@@ -1,5 +1,5 @@
-// UDP echo servers and their load: udp <itda|ref> <port>, or udp load <port> [sockets] [bytes] [seconds]
-#include "ieum/itda/udp.hpp"
+// UDP echo servers and their load: udp <net|ref> <port>, or udp load <port> [sockets] [bytes] [seconds]
+#include "cx/net/udp.hpp"
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
@@ -11,10 +11,10 @@
 #include <unistd.h>
 #include <vector>
 
-namespace itda = ieum::itda;
+namespace net = cx::net;
 using Clock = std::chrono::steady_clock;
 
-static itda::Task<> echo(itda::UdpSocket &socket) {
+static net::Task<> echo(net::UdpSocket &socket) {
     while (true) {
         auto datagram = co_await socket.receive();
         co_await socket.send_to(std::move(datagram.data), std::move(datagram.host), datagram.port);
@@ -79,13 +79,13 @@ static int load(int port, int sockets, std::size_t bytes, int seconds) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3) return std::fprintf(stderr, "usage: udp <itda|ref|load> <port> [sockets] [bytes] [seconds]\n"), 2;
+    if (argc < 3) return std::fprintf(stderr, "usage: udp <net|ref|load> <port> [sockets] [bytes] [seconds]\n"), 2;
     const std::string mode = argv[1];
     const int port = std::atoi(argv[2]);
     if (mode == "ref") return reference(port);
     if (mode == "load") return load(port, argc > 3 ? std::atoi(argv[3]) : 64, argc > 4 ? std::stoul(argv[4]) : 64, argc > 5 ? std::atoi(argv[5]) : 8);
-    itda::EventLoop loop;
-    itda::UdpSocket socket(loop, "127.0.0.1", static_cast<std::uint16_t>(port));
+    net::EventLoop loop;
+    net::UdpSocket socket(loop, "127.0.0.1", static_cast<std::uint16_t>(port));
     loop.spawn(echo(socket));
     loop.run();
 }

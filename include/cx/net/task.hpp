@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace ieum::itda {
+namespace cx::net {
 
 template <class T = void> class Task;
 template <class T = void> using Async = Task<T>; // the name used in examples: Async<Response>, Async<>
@@ -15,7 +15,7 @@ template <class T = void> using Async = Task<T>; // the name used in examples: A
 // Thrown by a wait of a task that was cancelled: an HTTP handler whose time limit passed, or whose HTTP/2 request was reset.
 class Cancelled : public std::runtime_error {
 public:
-    Cancelled() : std::runtime_error("itda: cancelled") {}
+    Cancelled() : std::runtime_error("net: cancelled") {}
 };
 
 namespace detail {
@@ -118,4 +118,4 @@ template <class T> Task<T> Promise<T>::get_return_object() noexcept { return Tas
 inline Task<void> Promise<void>::get_return_object() noexcept { return Task<void>{std::coroutine_handle<Promise<void>>::from_promise(*this)}; }
 } // namespace detail
 
-} // namespace ieum::itda
+} // namespace cx::net

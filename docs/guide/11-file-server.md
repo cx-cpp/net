@@ -16,17 +16,17 @@ cmake_minimum_required(VERSION 3.22)
 project(myfiles LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(ITDA_TLS ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myfiles main.cpp)
-target_link_libraries(myfiles PRIVATE ieum::itda ieum::itda_tls)
+target_link_libraries(myfiles PRIVATE cx::net cx::net_tls)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -34,16 +34,16 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 2. 서버 코드
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
-#include <ieum/itda/password.hpp>
-#include <ieum/itda/tls.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/password.hpp>
+#include <cx/net/tls.hpp>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -53,11 +53,11 @@ cmake --build build -j
 #include <optional>
 #include <string>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 namespace fs = std::filesystem;
 using http::Response;
-using itda::Json;
+using net::Json;
 
 // 계정. users.json에 {"이름": "비밀번호 해시"} 모양으로 저장합니다.
 struct Users {
@@ -90,11 +90,11 @@ std::optional<fs::path> folder_of(const http::Request &request, const http::Sess
     return fs::path("uploads") / (*session)["name"].as_string();
 }
 
-itda::Async<Response> signup(http::Request request, itda::State<Users> users) {
+net::Async<Response> signup(http::Request request, net::State<Users> users) {
     const std::string name = request.form("name"), password = request.form("password");
     if (env("INVITE").empty() || request.form("invite") != env("INVITE")) co_return Response::text("wrong invite code\n", 403);
     if (!good_user(name) || password.size() < 8) co_return Response::text("name: a-z 0-9, password: 8 or more\n", 400);
-    const std::string hash = co_await itda::hash_password(password);
+    const std::string hash = co_await net::hash_password(password);
     const std::lock_guard lock(users->mutex); // co_await 뒤에서 잠급니다
     if (users->table.contains(name)) co_return Response::text("name taken\n", 409);
     users->table[name] = hash;
@@ -103,7 +103,7 @@ itda::Async<Response> signup(http::Request request, itda::State<Users> users) {
     co_return Response::text("created\n", 201);
 }
 
-itda::Async<Response> login(http::Request request, itda::State<Users> users, http::Sessions sessions) {
+net::Async<Response> login(http::Request request, net::State<Users> users, http::Sessions sessions) {
     const std::string name = request.form("name");
     std::string hash; // 없는 사용자면 빈 문자열: 걸리는 시간이 같습니다
     {
@@ -111,7 +111,7 @@ itda::Async<Response> login(http::Request request, itda::State<Users> users, htt
         // 없는 이름에 []를 쓰면 빈 항목이 생기므로 먼저 확인합니다
         if (users->table.contains(name)) hash = users->table[name].as_string();
     }
-    if (!co_await itda::verify_password(request.form("password"), hash)) co_return Response::text("wrong name or password\n", 401);
+    if (!co_await net::verify_password(request.form("password"), hash)) co_return Response::text("wrong name or password\n", 401);
     fs::create_directories(fs::path("uploads") / name);
     Response response = Response::text("ok\n");
     sessions.start(response, Json{{"name", name}});
@@ -133,7 +133,7 @@ Response list(http::Request request, http::Sessions sessions) {
     return Response::json(files);
 }
 
-itda::Async<Response> upload(http::Request request, http::Body body, http::Sessions sessions) {
+net::Async<Response> upload(http::Request request, http::Body body, http::Sessions sessions) {
     static std::atomic<unsigned> counter;
     const fs::path folder = folder_of(request, sessions).value();
     http::Multipart form(request, std::move(body));
@@ -224,7 +224,7 @@ show();
 </script>)html";
 
 int main() {
-    const itda::State<Users> users;
+    const net::State<Users> users;
     if (std::ifstream file("users.json"); file)
         users->table = Json::parse(std::string(std::istreambuf_iterator<char>(file), {}));
 

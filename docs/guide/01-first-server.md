@@ -14,16 +14,16 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.4.0)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda)
+target_link_libraries(myserver PRIVATE cx::net)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -31,16 +31,16 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 코드 작성
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace http = ieum::itda::http;
+namespace http = cx::net::http;
 
 http::Response hello() { return http::Response::text("hello\n"); }
 
@@ -75,7 +75,7 @@ hello
 
 | 증상 | 확인할 것 |
 |---|---|
-| `ieum/itda/http.hpp: No such file or directory` | `g++ main.cpp`를 직접 실행하면 헤더를 찾지 못합니다. `cmake --build build`로 빌드하세요. |
+| `cx/net/http.hpp: No such file or directory` | `g++ main.cpp`를 직접 실행하면 헤더를 찾지 못합니다. `cmake --build build`로 빌드하세요. |
 | `address already in use` | 서버가 이미 켜져 있습니다. 끄거나 포트를 바꾸세요. |
 | 다른 컴퓨터에서 접속이 안 됨 | 기본은 이 컴퓨터에서만 접속됩니다. [5번](05-https.md#다른-컴퓨터에서-접속하기)을 보세요. |
 | 편집기에서 헤더에 빨간 줄 | `build/compile_commands.json`이 생겼는지 확인하고 언어 서버를 다시 시작하세요. |

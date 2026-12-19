@@ -1,9 +1,9 @@
-#include "ieum/itda/event_loop.hpp"
+#include "cx/net/event_loop.hpp"
 #include "trace_internal.hpp"
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
 #include "uring_internal.hpp"
 #else
-namespace ieum::itda::detail { class Ring {}; }
+namespace cx::net::detail { class Ring {}; }
 #endif
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@ namespace ieum::itda::detail { class Ring {}; }
 #include <unistd.h>
 #include <utility>
 
-namespace ieum::itda {
+namespace cx::net {
 
 namespace {
 [[noreturn]] void fail(const char *what) { throw std::system_error(errno, std::system_category(), what); }
@@ -39,8 +39,8 @@ struct EventLoop::Detached {
 
 EventLoop::Detached EventLoop::detach(Task<> task) {
     try { co_await task; }
-    catch (const std::exception &e) { std::fprintf(stderr, "itda: task failed: %s\n", e.what()); }
-    catch (...) { std::fprintf(stderr, "itda: task failed with unknown exception\n"); }
+    catch (const std::exception &e) { std::fprintf(stderr, "net: task failed: %s\n", e.what()); }
+    catch (...) { std::fprintf(stderr, "net: task failed with unknown exception\n"); }
 }
 
 EventLoop::EventLoop() {
@@ -51,7 +51,7 @@ EventLoop::EventLoop() {
     if (wake_fd_ < 0 || ::epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, wake_fd_, &ev) < 0) { close_fds(); fail("eventfd"); }
     inbox_ = std::make_shared<Inbox>();
     inbox_->wake_fd = wake_fd_;
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
     ring_ = detail::Ring::make();
 #endif
 }
@@ -60,7 +60,7 @@ EventLoop::~EventLoop() {
     while (!roots_.empty()) std::coroutine_handle<>::from_address(*roots_.begin()).destroy();
     std::vector<std::function<void()>> dropped; // destroyed outside the lock
     { const std::lock_guard lock(inbox_->mutex); inbox_->wake_fd = -1; dropped.swap(inbox_->calls); } // before the fd is closed and reused
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
     if (ring_) detail::Ring::keep(std::move(ring_));
 #endif
     close_fds();
@@ -81,7 +81,7 @@ struct CurrentGuard { // makes a loop current for the duration of a scope
 } // namespace
 
 EventLoop &EventLoop::current() {
-    if (!t_current) throw std::logic_error("itda: no EventLoop is running on this thread");
+    if (!t_current) throw std::logic_error("net: no EventLoop is running on this thread");
     return *t_current;
 }
 
@@ -119,7 +119,7 @@ bool EventLoop::Remote::call(std::function<void()> work) const {
 void EventLoop::watch(IoAwaiter &waiter) {
     Watch &w = watches_[waiter.fd];
     Slot &slot = waiter.event == Event::read ? w.reader : w.writer;
-    if (slot.waiter) throw std::logic_error("itda: fd already awaited for this event");
+    if (slot.waiter) throw std::logic_error("net: fd already awaited for this event");
     slot.timed = waiter.deadline != no_deadline;
     if (slot.timed) slot.timer = timers_.emplace(waiter.deadline, &waiter);
     slot.waiter = &waiter;
@@ -155,7 +155,7 @@ void EventLoop::forget(int fd) noexcept {
         if (it->second.registered) ::epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, fd, nullptr);
         release(it->second.reader);
         release(it->second.writer);
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
         for (detail::RingOp *op : {it->second.receiving, it->second.sending})
             if (op) ring_->cancel_now(*op), finish(*op); // as above, nobody is resumed
 #endif
@@ -184,7 +184,7 @@ void EventLoop::expire() {
         waiter->timed_out = true;
         waiter->handle.resume();
     }
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
     while (!ring_timers_.empty() && ring_timers_.begin()->first <= now) {
         detail::RingOp &op = *ring_timers_.begin()->second;
         ring_->cancel_now(op);
@@ -214,10 +214,10 @@ void EventLoop::run() {
         turns.clear();
         turns.swap(yielded_); // those that yield from here on wait for the poll after this one
         int count = 0;
-        ITDA_STAMP(polling);
+        CX_NET_STAMP(polling);
         const bool spin = spin_.count() > 0 && turns.empty() && next_timeout() != 0;
         const auto give_up = spin ? std::min(Clock::now() + spin_, next_deadline()) : Clock::time_point{};
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
         if (ring_) { // one system call hands over every recv and send queued since the last one, and waits
             if (!ring_->poll_armed) {
                 io_uring_sqe *sqe = ring_->entry();
@@ -240,10 +240,10 @@ void EventLoop::run() {
             if (count == 0) count = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), turns.empty() ? next_timeout() : 0);
         }
         if (count < 0 && errno != EINTR) fail("epoll_wait");
-#ifdef ITDA_IOURING
-        ITDA_POLLED(polling, count + (ring_ ? static_cast<int>(ring_->completed.size()) : 0));
+#ifdef CX_NET_IOURING
+        CX_NET_POLLED(polling, count + (ring_ ? static_cast<int>(ring_->completed.size()) : 0));
 #else
-        ITDA_POLLED(polling, count);
+        CX_NET_POLLED(polling, count);
 #endif
         for (int i = 0; i < count; ++i) {
             const int fd = events[i].data.fd;
@@ -258,9 +258,9 @@ void EventLoop::run() {
                 for (const auto &work : calls) work();
                 continue;
             }
-            ITDA_STAMP(looking);
+            CX_NET_STAMP(looking);
             auto it = watches_.find(fd);
-            ITDA_SINCE(lookup, looking);
+            CX_NET_SINCE(lookup, looking);
             if (it == watches_.end()) continue;
             Watch &w = it->second;
             const bool broken = got & (EPOLLERR | EPOLLHUP);
@@ -275,21 +275,21 @@ void EventLoop::run() {
             // resume() may invalidate w and either awaiter, so copy the handles first
             const auto first = reader ? reader->handle : std::coroutine_handle<>{};
             const auto second = writer ? writer->handle : std::coroutine_handle<>{};
-            ITDA_STAMP(resuming);
+            CX_NET_STAMP(resuming);
             if (first) first.resume();
             if (second) second.resume();
-            ITDA_SINCE(resume, resuming);
+            CX_NET_SINCE(resume, resuming);
         }
         ++polls_;
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
         if (ring_) // only those done by now: resuming one may add or take away others
             for (std::size_t left = ring_->completed.size(); left && !ring_->completed.empty(); --left) {
                 detail::RingOp &op = *ring_->completed.front();
                 ring_->completed.pop_front();
                 finish(op);
-                ITDA_STAMP(resuming);
+                CX_NET_STAMP(resuming);
                 op.handle.resume();
-                ITDA_SINCE(resume, resuming);
+                CX_NET_SINCE(resume, resuming);
             }
 #endif
         expire();
@@ -298,11 +298,11 @@ void EventLoop::run() {
     stopped_ = false;
 }
 
-#ifdef ITDA_IOURING
+#ifdef CX_NET_IOURING
 void detail::RingOp::start() {
     EventLoop::Watch &w = loop.watches_[fd];
     RingOp *&slot = side == EventLoop::Event::read ? w.receiving : w.sending;
-    if (slot) throw std::logic_error("itda: fd already awaited for this event");
+    if (slot) throw std::logic_error("net: fd already awaited for this event");
     io_uring_sqe *sqe = loop.ring_->entry(); // submitted with the next poll
     sqe->opcode = side == EventLoop::Event::read ? IORING_OP_RECV : IORING_OP_SEND;
     sqe->fd = fd;
@@ -339,4 +339,4 @@ void EventLoop::finish(detail::RingOp &op) noexcept {
 void EventLoop::finish(detail::RingOp &) noexcept {}
 #endif
 
-} // namespace ieum::itda
+} // namespace cx::net

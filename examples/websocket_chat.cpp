@@ -1,13 +1,13 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
-itda::Async<> echo(http::WebSocket ws) {
+net::Async<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive()) co_await ws.send("echo: " + *message);
 }
 
-itda::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
+net::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
     const std::string name = request.param("name");
     room.add(ws); // leaves by itself when the connection ends
     while (auto message = co_await ws.receive()) room.post(name + ": " + *message);

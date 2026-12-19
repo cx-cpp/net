@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs h2spec (HTTP/2, plain and TLS) and the Autobahn Testsuite (WebSocket) against itda_conformance_server.
+"""Runs h2spec (HTTP/2, plain and TLS) and the Autobahn Testsuite (WebSocket) against net_conformance_server.
 
 usage: run.py <server binary> <h2spec binary>     (needs openssl and docker; ports 9500 and 9501)
 Exits 1 when a case fails that is not listed in EXPECTED.
@@ -7,7 +7,7 @@ Exits 1 when a case fails that is not listed in EXPECTED.
 import collections, json, os, shutil, socket, subprocess, sys, tempfile, time, traceback
 import xml.etree.ElementTree as ET
 
-# itda answers an invalid preface on the plain port as a bad HTTP/1.1 request, so h2spec gets no GOAWAY there.
+# net answers an invalid preface on the plain port as a bad HTTP/1.1 request, so h2spec gets no GOAWAY there.
 EXPECTED = {"h2spec plain": {"http2/3.5: Sends invalid connection preface"}}
 PASSING = {"OK", "NON-STRICT", "INFORMATIONAL", "UNIMPLEMENTED"}
 IMAGE = "crossbario/autobahn-testsuite"
@@ -28,7 +28,7 @@ GROUPS = ["1 2 3 4 5 6 7 10", "9", "12.1 12.2", "12.3 12.4", "12.5", "13.1 13.2"
 def autobahn(work):
     cases, broken = {}, []
     for number, group in enumerate(GROUPS):
-        spec = {"outdir": f"/work/reports{number}", "servers": [{"agent": "itda", "url": "ws://127.0.0.1:9500/echo"}],
+        spec = {"outdir": f"/work/reports{number}", "servers": [{"agent": "net", "url": "ws://127.0.0.1:9500/echo"}],
                 "cases": [f"{g}.*" for g in group.split()]}
         with open(os.path.join(work, "spec.json"), "w") as out:
             json.dump(spec, out)
@@ -38,7 +38,7 @@ def autobahn(work):
             broken.append(f"cases {group}: wstest exited with {code}")
             continue
         with open(os.path.join(work, f"reports{number}", "index.json")) as report:
-            cases.update(json.load(report)["itda"])
+            cases.update(json.load(report)["net"])
     failed = [f'{case}: {r["behavior"]}, close {r["behaviorClose"]}' for case, r in cases.items()
               if r["behavior"] not in PASSING or r["behaviorClose"] not in PASSING]
     counts = collections.Counter(r["behavior"] for r in cases.values())

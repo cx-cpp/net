@@ -6,8 +6,8 @@
 <text x="94" y="71" text-anchor="end" fill="#0b0b0b">Rust tokio</text>
 <path d="M100 58h246.0q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Rust tokio: 147,116 req/s</title></path>
 <text x="356.0" y="71" fill="#52514e">147,116</text>
-<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M100 84h243.3q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 145,530 req/s</title></path>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M100 84h243.3q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>net: 145,530 req/s</title></path>
 <text x="353.3" y="97" fill="#52514e">145,530</text>
 <text x="94" y="123" text-anchor="end" fill="#0b0b0b">Boost.Asio</text>
 <path d="M100 110h223.1q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Boost.Asio: 133,664 req/s</title></path>
@@ -20,8 +20,8 @@
 <text x="514" y="71" text-anchor="end" fill="#0b0b0b">Rust tokio</text>
 <path d="M520 58h222.3q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Rust tokio: 133,196 req/s</title></path>
 <text x="752.3" y="71" fill="#52514e">133,196</text>
-<text x="514" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M520 84h214.1q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 128,343 req/s</title></path>
+<text x="514" y="97" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M520 84h214.1q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>net: 128,343 req/s</title></path>
 <text x="744.1" y="97" fill="#52514e">128,343</text>
 <text x="514" y="123" text-anchor="end" fill="#0b0b0b">Boost.Asio</text>
 <path d="M520 110h201.7q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Boost.Asio: 121,024 req/s</title></path>

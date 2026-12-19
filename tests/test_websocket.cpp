@@ -1,4 +1,4 @@
-#include "ieum/itda/http.hpp"
+#include "cx/net/http.hpp"
 #include "../src/http_internal.hpp"
 #include <arpa/inet.h>
 #include <array>
@@ -13,7 +13,7 @@
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::itda;
+using namespace cx::net;
 using namespace std::chrono_literals;
 using http::Request, http::Response, http::WebSocket;
 
@@ -526,6 +526,82 @@ void test_threads() {
     b.join();
 }
 
+// Several members on each of two loops: every one gets every message of a Group, in order.
+void test_group_across_threads() {
+    http::Group room;
+    http::Router router;
+    router.websocket("/join/:name", join, room);
+    EventLoop first, second;
+    TcpListener one(first, "127.0.0.1", 0), two(second, "127.0.0.1", 0);
+    first.spawn(http::serve(first, one, router));
+    second.spawn(http::serve(second, two, router));
+    std::thread a([&] { first.run(); }), b([&] { second.run(); });
+    {
+        std::vector<std::unique_ptr<Client>> clients;
+        for (int i = 0; i < 6; ++i) {
+            clients.push_back(open(i % 2 ? two.port() : one.port(), "/join/m"));
+            CHECK(clients.back()->frame().second == "joined " + std::to_string(i + 1));
+        }
+        for (int i = 0; i < 100; ++i) CHECK(room.post(std::to_string(i)) == 6);
+        CHECK(room.post_binary("bytes") == 6);
+        for (auto &client : clients) {
+            for (int i = 0; i < 100; ++i) CHECK(client->frame().second == std::to_string(i));
+            CHECK(client->frame() == std::pair(binary, std::string("bytes")));
+        }
+    }
+    std::this_thread::sleep_for(50ms);
+    CHECK(room.post("nobody") == 0);
+    first.stop();
+    second.stop();
+    a.join();
+    b.join();
+}
+
+// A loop that does not run must not collect posted messages without bound: its connections are ended at max_send_queue.
+void test_post_to_stalled_loop() {
+    http::Group room;
+    http::Router router;
+    router.websocket("/join/:name", join, room);
+    EventLoop stalled, running;
+    TcpListener one(stalled, "127.0.0.1", 0), two(running, "127.0.0.1", 0);
+    const http::Limits small{.max_send_queue = 4096};
+    stalled.spawn(http::serve(stalled, one, router, {}, small));
+    running.spawn(http::serve(running, two, router, {}, small));
+    std::thread a([&] { stalled.run(); }), b([&] { running.run(); });
+    {
+        const auto amy = open(one.port(), "/join/amy");
+        CHECK(amy->frame().second == "joined 1");
+        const auto bo = open(two.port(), "/join/bo");
+        CHECK(bo->frame().second == "joined 2");
+        std::vector<WebSocket> members = room.members();
+        std::atomic<bool> blocked{false}, release{false};
+        stalled.remote().call([&] {
+            blocked = true;
+            while (!release) std::this_thread::sleep_for(1ms);
+        });
+        while (!blocked) std::this_thread::sleep_for(1ms);
+        const std::string message(1000, 'm');
+        for (int i = 0; i < 3; ++i) CHECK(members.front().post(message));
+        CHECK(!members.front().post(message) && !members.front().is_open() && members.front().close_code() == 1006);
+        CHECK(room.post(message) == 1); // the other loop goes on
+        CHECK(bo->frame().second == message);
+        release = true;
+        int opcode = 0;
+        for (int i = 0; i < 8 && opcode != -1; ++i) opcode = amy->frame().first;
+        CHECK(opcode == -1);
+        // Messages that arrive are no longer counted.
+        for (int i = 0; i < 20; ++i) {
+            CHECK(room.post(message) == 1);
+            CHECK(bo->frame().second == message);
+        }
+    }
+    std::this_thread::sleep_for(50ms);
+    stalled.stop();
+    running.stop();
+    a.join();
+    b.join();
+}
+
 void test_keepalive() {
     State<Seen> seen;
     with_server(seen, {.handler = 20ms, .ping = 100ms}, [](std::uint16_t port) {
@@ -666,6 +742,8 @@ int main() {
     test_unread_messages();
     test_origin();
     test_threads();
+    test_group_across_threads();
+    test_post_to_stalled_loop();
     test_keepalive();
     test_destroy_loop_with_open_connections();
     test_client(false);

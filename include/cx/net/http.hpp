@@ -1,9 +1,9 @@
 #pragma once
-#include "ieum/itda/state.hpp"
-#include "ieum/itda/attempt.hpp"
-#include "ieum/itda/json.hpp"
-#include "ieum/itda/tcp.hpp"
-#include "ieum/itda/websocket.hpp"
+#include "cx/net/state.hpp"
+#include "cx/net/attempt.hpp"
+#include "cx/net/json.hpp"
+#include "cx/net/tcp.hpp"
+#include "cx/net/websocket.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 inline constexpr std::size_t max_head_size = 8 * 1024;
 inline constexpr std::size_t max_body_size = 1024 * 1024; // the default of Limits::max_body, and of a client's response
@@ -100,7 +100,7 @@ struct Request {
     std::vector<Part> multipart() const; // the parts of a multipart/form-data body; throws BadRequest when it is not one
     std::string path() const { return std::string(path_view()); } // target without the query string
     Json json() const; // throws BadRequest when the body is not valid JSON
-    // The body as a struct named in ITDA_JSON (see Json::as); throws BadRequest when it does not fit.
+    // The body as a struct named in CX_JSON (see Json::as); throws BadRequest when it does not fit.
     template <class T> T json() const {
         const Json value = json();
         try { return value.template as<T>(); }
@@ -148,7 +148,7 @@ struct Response {
     static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
     static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
     static Response json(const Json &value, int status = 200) { auto body = value.dump(); body += '\n'; return make("application/json", std::move(body), status); } // ends the line, for curl
-    template <::ieum::itda::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
+    template <::cx::net::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
     static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
 
 private:
@@ -260,7 +260,7 @@ class Metrics {
 public:
     Metrics();
     Response operator()() const; // as a handler
-    std::string text() const;    // itda_requests_total{status}, itda_request_duration_seconds, itda_connections, itda_connections_rejected_total
+    std::string text() const;    // cx_net_requests_total{status}, cx_net_request_duration_seconds, cx_net_connections, cx_net_connections_rejected_total
 
 private:
     friend struct detail::MetricsAccess;
@@ -283,7 +283,7 @@ Task<bool> shutdown(std::chrono::milliseconds timeout = std::chrono::seconds(10)
 // Accepts connections until the loop stops or shutdown() is called.
 Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {}, Monitor monitor = {});
 
-// Client: no redirects, no connection reuse; https:// needs the TLS module (link ieum::itda_tls and include ieum/itda/tls.hpp). The response body is limited to max_body_size.
+// Client: no redirects, no connection reuse; https:// needs the TLS module (link cx::net_tls and include cx/net/tls.hpp). The response body is limited to max_body_size.
 // Throws std::invalid_argument for a bad URL, method or header, std::system_error on socket errors or timeout, std::runtime_error for a malformed response.
 struct ClientOptions {
     std::chrono::milliseconds timeout{30'000}; // the whole exchange, including connecting
@@ -343,7 +343,7 @@ struct Options {
     std::size_t threads = 1; // above 1: that many loops on their own threads, each with a SO_REUSEPORT listener and its own copy of the handler
     Timeouts timeouts{};
     Limits limits{};
-    std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs ITDA_TLS and #include <ieum/itda/tls.hpp>
+    std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs CX_NET_TLS and #include <cx/net/tls.hpp>
     bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
     std::string ocsp_response{};              // with HTTPS: TlsContext::staple_ocsp
     // SIGINT and SIGTERM let requests finish for this long (see shutdown()); a second signal stops at once, and so does 0.
@@ -389,22 +389,22 @@ template <class F, class... Args> WebSocketHandler websocket(F f, Args... args) 
     if constexpr (std::is_invocable_v<const F &, Request, WebSocket, const Args &...>) {
         if constexpr (std::is_same_v<std::invoke_result_t<const F &, Request, WebSocket, const Args &...>, Task<>>)
             return {[f = std::move(f), ... args = std::move(args)](Request &&request, WebSocket &&socket) { return f(std::move(request), std::move(socket), args...); }};
-        else static_assert(never<F>, "itda: a WebSocket handler must be a coroutine returning itda::Async<>: use co_await in it, or end it with co_return");
+        else static_assert(never<F>, "net: a WebSocket handler must be a coroutine returning net::Async<>: use co_await in it, or end it with co_return");
     } else if constexpr (std::is_invocable_v<const F &, WebSocket, const Args &...>) {
         if constexpr (std::is_same_v<std::invoke_result_t<const F &, WebSocket, const Args &...>, Task<>>)
             return {[f = std::move(f), ... args = std::move(args)](Request &&, WebSocket &&socket) { return f(std::move(socket), args...); }};
-        else static_assert(never<F>, "itda: a WebSocket handler must be a coroutine returning itda::Async<>: use co_await in it, or end it with co_return");
+        else static_assert(never<F>, "net: a WebSocket handler must be a coroutine returning net::Async<>: use co_await in it, or end it with co_return");
     } else if constexpr (callable_if_changed<F, Request, WebSocket>(static_cast<std::tuple<Args...> *>(nullptr)) ||
                          callable_if_changed<F, WebSocket>(static_cast<std::tuple<Args...> *>(nullptr))) {
-        static_assert(never<F>, "itda: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in itda::State<T>");
+        static_assert(never<F>, "net: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in net::State<T>");
     } else {
-        static_assert(never<F>, "itda: a WebSocket handler must be callable as handler(Request, WebSocket, args...) or handler(WebSocket, args...)");
+        static_assert(never<F>, "net: a WebSocket handler must be callable as handler(Request, WebSocket, args...) or handler(WebSocket, args...)");
     }
     return {};
 }
 
 template <class R> inline constexpr bool is_reply = std::is_same_v<R, Task<Response>> || std::is_convertible_v<R, Response>;
-#define ITDA_REPLY_MESSAGE "itda: a handler must return http::Response or itda::Async<http::Response>: wrap the value, as in http::Response::text(string) or http::Response::json(value)"
+#define CX_NET_REPLY_MESSAGE "net: a handler must return http::Response or net::Async<http::Response>: wrap the value, as in http::Response::text(string) or http::Response::json(value)"
 
 template <class F> Handler streaming(F call) {
     using R = std::invoke_result_t<const F &, Request &&, Body &&>;
@@ -412,7 +412,7 @@ template <class F> Handler streaming(F call) {
     else if constexpr (is_reply<R>)
         return StreamingHandler{[call = std::move(call)](Request &&request, Body &&body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
     else {
-        static_assert(never<F>, ITDA_REPLY_MESSAGE);
+        static_assert(never<F>, CX_NET_REPLY_MESSAGE);
         return {};
     }
 }
@@ -429,11 +429,11 @@ template <class F> Handler buffered(F f) {
     if constexpr (std::is_same_v<R, Task<Response>>) return call;
     else if constexpr (is_reply<R>) return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
     else {
-        static_assert(never<F>, ITDA_REPLY_MESSAGE);
+        static_assert(never<F>, CX_NET_REPLY_MESSAGE);
         return {};
     }
 }
-#undef ITDA_REPLY_MESSAGE
+#undef CX_NET_REPLY_MESSAGE
 
 template <class F> Handler adapt(F f) {
     if constexpr (std::is_same_v<F, Router>) return f; // not wrapped, so the server can ask it about each route
@@ -447,11 +447,11 @@ template <class F> Handler adapt(F f) {
         return streaming([f = std::move(f)](Request &&, Body &&body) { return f(std::move(body)); });
     else {
         if constexpr (std::disjunction_v<std::is_invocable<F &>, std::is_invocable<F &, Request>, std::is_invocable<F &, Request, Body>, std::is_invocable<F &, Body>>)
-            static_assert(never<F>, "itda: a handler is called as const: remove mutable, and keep what changes in itda::State<T>");
+            static_assert(never<F>, "net: a handler is called as const: remove mutable, and keep what changes in net::State<T>");
         else if constexpr (std::is_invocable_v<F &, Request &>)
-            static_assert(never<F>, "itda: a handler takes the request as http::Request or const http::Request &, not Request &");
+            static_assert(never<F>, "net: a handler takes the request as http::Request or const http::Request &, not Request &");
         else
-            static_assert(never<F>, "itda: a handler must be callable as handler(), handler(Request), handler(Request, Body) or handler(Body); "
+            static_assert(never<F>, "net: a handler must be callable as handler(), handler(Request), handler(Request, Body) or handler(Body); "
                                     "read a path parameter with request.param(\"id\") or request.param_int(\"id\")");
         return {};
     }
@@ -459,7 +459,7 @@ template <class F> Handler adapt(F f) {
 
 // handler(request, args...) or handler(args...) as a handler without the args; with http::Body, handler(request, body, args...) or handler(body, args...). The args are stored once and copied into by-value parameters per request.
 template <class F, class... Args> auto bind(F f, Args... args) {
-    if constexpr (std::is_member_function_pointer_v<F>) static_assert(never<F>, "itda: a member function cannot be a handler: use a lambda that calls it");
+    if constexpr (std::is_member_function_pointer_v<F>) static_assert(never<F>, "net: a member function cannot be a handler: use a lambda that calls it");
     else if constexpr (sizeof...(Args) == 0) return f;
     else if constexpr (std::is_invocable_v<const F &, Request, Body, const Args &...>)
         return [f = std::move(f), ... args = std::move(args)](Request &&request, Body &&body) { return f(std::move(request), std::move(body), args...); };
@@ -472,9 +472,9 @@ template <class F, class... Args> auto bind(F f, Args... args) {
     else {
         constexpr auto *values = static_cast<std::tuple<Args...> *>(nullptr);
         if constexpr (callable_if_changed<F>(values) || callable_if_changed<F, Request>(values) || callable_if_changed<F, Request, Body>(values) || callable_if_changed<F, Body>(values))
-            static_assert(never<F>, "itda: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in itda::State<T>");
+            static_assert(never<F>, "net: a handler is called as const and gets copies: remove mutable, and take extra values by value or const reference; keep what changes in net::State<T>");
         else
-            static_assert(never<F>, "itda: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
+            static_assert(never<F>, "net: the handler must be callable as handler(Request, args...) or handler(args...), with http::Body after Request");
         return [](Request &&) { return Response{}; };
     }
 }
@@ -570,11 +570,11 @@ public:
     // Throws std::invalid_argument unless prefix is such a plain path, without ":name" or "*name".
     template <class F> Router &use(std::string prefix, F middleware);
     template <class F, class Value, class... Values> Router &use(std::string, F, Value, Values...) {
-        static_assert(detail::never<F>, "itda: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
+        static_assert(detail::never<F>, "net: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
         return *this;
     }
     template <class F, class Value, class... Values> requires(!std::is_convertible_v<F, std::string>) Router &use(F, Value, Values...) {
-        static_assert(detail::never<F>, "itda: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
+        static_assert(detail::never<F>, "net: use() takes one function and no extra values: capture them in a lambda, as in [app](http::Request r) { return check(r, app); }");
         return *this;
     }
     // A GET route that upgrades to WebSocket: handler(socket, args...) or handler(request, socket, args...) returning Async<>.
@@ -624,7 +624,7 @@ template <class F> Router &Router::use(F middleware) {
         steps_.push_back({.around = [f = std::make_shared<F>(std::move(middleware))](Request &&request, const Next &next) { return (*f)(std::move(request), next); }});
     } else {
         static_assert(std::is_invocable_r_v<std::optional<Response>, F &, Request>,
-                      "itda: middleware is Async<Response>(Request, Next) or std::optional<Response>(Request)");
+                      "net: middleware is Async<Response>(Request, Next) or std::optional<Response>(Request)");
         steps_.push_back({.gate = [f = std::make_shared<F>(std::move(middleware))](const Request &request) -> std::optional<Response> {
             if constexpr (std::is_invocable_v<F &, const Request &>) return (*f)(request);
             else return (*f)(Request(request));
@@ -643,4 +643,4 @@ template <class F> Router &Router::use(std::string prefix, F middleware) {
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
 template <class F, class... Args> void run(std::uint16_t port, F handler, Args... args) { run(Options{.port = port}, std::move(handler), std::move(args)...); }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

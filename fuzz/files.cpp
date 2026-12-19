@@ -4,11 +4,11 @@
 #include "tree.hpp"
 #include <cstdint>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 namespace {
-itda::Task<> check(std::shared_ptr<http::detail::BodyStream> source) {
+net::Task<> check(std::shared_ptr<http::detail::BodyStream> source) {
     while (auto piece = co_await source->next())
         if (piece->find(Tree::secret) != std::string::npos) std::abort();
 }
@@ -28,6 +28,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     for (const char *name : {"range", "if-range", "if-none-match", "if-modified-since"})
         if (!rest.empty()) request.headers.push_back({name, line()});
     const http::Response response = http::detail::file_under(tree.root, path, request);
-    if (response.body_stream) itda::block_on(check(response.body_stream));
+    if (response.body_stream) net::block_on(check(response.body_stream));
     return 0;
 }

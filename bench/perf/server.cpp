@@ -1,5 +1,5 @@
-// The measured itda server. server <echo|plain|router|json|file> <port> [threads] [file]
-#include "ieum/itda/http.hpp"
+// The measured net server. server <echo|plain|router|json|file> <port> [threads] [file]
+#include "cx/net/http.hpp"
 #include <array>
 #include <atomic>
 #include <csignal>
@@ -12,10 +12,10 @@
 #include <unistd.h>
 #include <vector>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
-#ifdef ITDA_TRACE
+#ifdef CX_NET_TRACE
 // Heap allocations of the whole process; SIGUSR1 writes the count so far.
 static std::atomic<unsigned long long> allocations{0};
 void *operator new(std::size_t size) {
@@ -35,23 +35,23 @@ static void report_allocations(int) {
 }
 #endif
 
-static itda::Task<> session(itda::TcpStream stream) {
+static net::Task<> session(net::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
-static itda::Task<> accept_all(itda::EventLoop &loop, itda::TcpListener &listener) {
+static net::Task<> accept_all(net::EventLoop &loop, net::TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 
-static std::vector<itda::EventLoop *> loops;
+static std::vector<net::EventLoop *> loops;
 static void stop_loops(int) { for (auto *loop : loops) loop->stop(); }
 
 static void serve_echo(std::uint16_t port, std::size_t threads) {
-    std::vector<std::unique_ptr<itda::EventLoop>> owned;
-    std::vector<std::unique_ptr<itda::TcpListener>> listeners;
+    std::vector<std::unique_ptr<net::EventLoop>> owned;
+    std::vector<std::unique_ptr<net::TcpListener>> listeners;
     for (std::size_t i = 0; i < threads; ++i) {
-        owned.push_back(std::make_unique<itda::EventLoop>());
-        listeners.push_back(std::make_unique<itda::TcpListener>(*owned.back(), "127.0.0.1", port, 1024, threads > 1));
+        owned.push_back(std::make_unique<net::EventLoop>());
+        listeners.push_back(std::make_unique<net::TcpListener>(*owned.back(), "127.0.0.1", port, 1024, threads > 1));
         owned.back()->spawn(accept_all(*owned.back(), *listeners.back()));
         loops.push_back(owned.back().get());
     }
@@ -68,13 +68,13 @@ int main(int argc, char **argv) {
     const std::string mode = argv[1], path = argc > 4 ? argv[4] : "";
     const auto port = static_cast<std::uint16_t>(std::atoi(argv[2]));
     const auto threads = static_cast<std::size_t>(argc > 3 ? std::atoi(argv[3]) : 1);
-#ifdef ITDA_TRACE
+#ifdef CX_NET_TRACE
     std::signal(SIGUSR1, report_allocations);
 #endif
     http::Options options{.port = port, .threads = threads};
     options.timeouts.idle = std::chrono::minutes(10); // idle connections stay while memory is read
     options.shutdown_timeout = std::chrono::milliseconds(0);
-    const auto plain = [](const http::Request &) -> itda::Task<http::Response> { co_return http::Response{.headers = {{"Content-Type", "text/plain"}}, .body = "hello, world\n"}; };
+    const auto plain = [](const http::Request &) -> net::Task<http::Response> { co_return http::Response{.headers = {{"Content-Type", "text/plain"}}, .body = "hello, world\n"}; };
 
     if (mode == "echo") serve_echo(port, threads);
     else if (mode == "plain") http::run(options, plain);
@@ -83,10 +83,10 @@ int main(int argc, char **argv) {
         router.get("/", plain);
         http::run(options, router);
     } else if (mode == "json") {
-        http::run(options, [](const http::Request &) -> itda::Task<http::Response> {
-            co_return http::Response::json(itda::Json{{"id", 42}, {"name", "itda"}, {"ok", true}, {"tags", itda::Json::Array{"net", "http", "json"}}});
+        http::run(options, [](const http::Request &) -> net::Task<http::Response> {
+            co_return http::Response::json(net::Json{{"id", 42}, {"name", "net"}, {"ok", true}, {"tags", net::Json::Array{"net", "http", "json"}}});
         });
     } else if (mode == "file") {
-        http::run(options, [path](const http::Request &) -> itda::Task<http::Response> { co_return http::Response::file(path); });
+        http::run(options, [path](const http::Request &) -> net::Task<http::Response> { co_return http::Response::file(path); });
     } else return std::fprintf(stderr, "unknown mode\n"), 2;
 }

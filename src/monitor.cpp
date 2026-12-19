@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 // The access log and the metrics.
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 constexpr std::array<std::pair<long, const char *>, 8> buckets{{{1'000, "0.001"}, {5'000, "0.005"}, {10'000, "0.01"}, {50'000, "0.05"}, {100'000, "0.1"}, {500'000, "0.5"}, {1'000'000, "1"}, {5'000'000, "5"}}}; // microseconds
@@ -23,7 +23,7 @@ constexpr std::size_t max_pending = 4 * 1024 * 1024;
 // Lines are collected under a lock and written in batches by one thread, which alone may wait for fd.
 class LogWriter {
 public:
-    explicit LogWriter(int fd) : fd_(fd), thread_([this] { itda::detail::unpin_helper(); run(); }) {}
+    explicit LogWriter(int fd) : fd_(fd), thread_([this] { net::detail::unpin_helper(); run(); }) {}
     ~LogWriter() {
         { const std::lock_guard lock(mutex_); stop_ = true; }
         ready_.notify_one();
@@ -56,7 +56,7 @@ private:
             const std::size_t dropped = std::exchange(dropped_, 0);
             lock.unlock();
             write_all(batch);
-            if (dropped) std::fprintf(stderr, "itda: %zu access log lines dropped: the log is not keeping up\n", dropped);
+            if (dropped) std::fprintf(stderr, "net: %zu access log lines dropped: the log is not keeping up\n", dropped);
             lock.lock();
         }
     }
@@ -138,20 +138,20 @@ struct Metrics::Store {
 Metrics::Metrics() : store_(std::make_shared<Store>()) {}
 
 std::string Metrics::text() const {
-    std::string out = "# TYPE itda_requests_total counter\n";
+    std::string out = "# TYPE cx_net_requests_total counter\n";
     for (std::size_t i = 0; i < store_->status.size(); ++i)
-        if (const auto n = store_->status[i].load(std::memory_order_relaxed)) out += "itda_requests_total{status=\"" + std::to_string(i + 100) + "\"} " + std::to_string(n) + "\n";
-    out += "# TYPE itda_request_duration_seconds histogram\n";
+        if (const auto n = store_->status[i].load(std::memory_order_relaxed)) out += "cx_net_requests_total{status=\"" + std::to_string(i + 100) + "\"} " + std::to_string(n) + "\n";
+    out += "# TYPE cx_net_request_duration_seconds histogram\n";
     std::uint64_t total = 0;
     for (std::size_t i = 0; i <= buckets.size(); ++i) {
         total += store_->time[i].load(std::memory_order_relaxed);
-        out += "itda_request_duration_seconds_bucket{le=\"" + std::string(i < buckets.size() ? buckets[i].second : "+Inf") + "\"} " + std::to_string(total) + "\n";
+        out += "cx_net_request_duration_seconds_bucket{le=\"" + std::string(i < buckets.size() ? buckets[i].second : "+Inf") + "\"} " + std::to_string(total) + "\n";
     }
     char sum[32];
     std::snprintf(sum, sizeof sum, "%.6f", static_cast<double>(store_->microseconds.load(std::memory_order_relaxed)) / 1e6);
-    out += "itda_request_duration_seconds_sum " + std::string(sum) + "\nitda_request_duration_seconds_count " + std::to_string(total) + "\n";
-    out += "# TYPE itda_connections gauge\nitda_connections " + std::to_string(store_->connections.load(std::memory_order_relaxed)) + "\n";
-    out += "# TYPE itda_connections_rejected_total counter\nitda_connections_rejected_total " + std::to_string(store_->rejected.load(std::memory_order_relaxed)) + "\n";
+    out += "cx_net_request_duration_seconds_sum " + std::string(sum) + "\ncx_net_request_duration_seconds_count " + std::to_string(total) + "\n";
+    out += "# TYPE cx_net_connections gauge\ncx_net_connections " + std::to_string(store_->connections.load(std::memory_order_relaxed)) + "\n";
+    out += "# TYPE cx_net_connections_rejected_total counter\ncx_net_connections_rejected_total " + std::to_string(store_->rejected.load(std::memory_order_relaxed)) + "\n";
     return out;
 }
 
@@ -176,8 +176,8 @@ void Report::finish() noexcept {
     entry_.duration = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start_);
     if (monitor->metrics) MetricsAccess::count(*monitor->metrics, entry_);
     try { if (monitor->log) monitor->log(entry_); }
-    catch (const std::exception &e) { std::fprintf(stderr, "itda: the log function threw: %s\n", e.what()); }
+    catch (const std::exception &e) { std::fprintf(stderr, "net: the log function threw: %s\n", e.what()); }
 }
 } // namespace detail
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

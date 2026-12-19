@@ -6,7 +6,7 @@
 #include <vector>
 
 // Routing requests to handlers.
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 std::vector<std::string_view> split_path(std::string_view path) {
@@ -57,7 +57,7 @@ bool match(const std::vector<std::string> &pattern, const std::vector<std::strin
 
 Router &Router::add(std::string method, std::string pattern, Handler handler) {
     if (!detail::is_token(method) || std::ranges::any_of(method, [](char c) { return c >= 'a' && c <= 'z'; }))
-        throw std::invalid_argument("itda: a method is an upper-case word such as \"OPTIONS\": " + method);
+        throw std::invalid_argument("net: a method is an upper-case word such as \"OPTIONS\": " + method);
     if (pattern.empty() || pattern.front() != '/') throw std::invalid_argument("route pattern must start with '/'");
     std::vector<std::string> segments;
     for (const auto part : split_path(pattern)) segments.emplace_back(part);
@@ -81,11 +81,11 @@ bool Router::Step::covers(const Request &request) const {
 }
 
 std::string Router::scope(std::string prefix) {
-    if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("itda: a middleware prefix must start with '/': " + prefix);
+    if (prefix.empty() || prefix.front() != '/') throw std::invalid_argument("net: a middleware prefix must start with '/': " + prefix);
     if (prefix.back() == '/') prefix.pop_back();
     bool fixed = prefix.find('?') == std::string::npos && prefix.find('%') == std::string::npos && (prefix.empty() || plain_path(prefix) == prefix);
     for (const auto part : split_path(prefix)) fixed = fixed && !part.starts_with(':') && !part.starts_with('*');
-    if (!fixed) throw std::invalid_argument("itda: a middleware prefix must be a plain path such as \"/admin\": " + prefix);
+    if (!fixed) throw std::invalid_argument("net: a middleware prefix must be a plain path such as \"/admin\": " + prefix);
     return prefix;
 }
 
@@ -206,7 +206,7 @@ Task<Response> StreamingHandler::operator()(Request &&request) const {
 
 Middleware cors(CorsOptions options) {
     const bool any = std::ranges::find(options.origins, "*") != options.origins.end();
-    if (any && options.credentials) throw std::invalid_argument("itda: cors: credentials need the origins to be named");
+    if (any && options.credentials) throw std::invalid_argument("net: cors: credentials need the origins to be named");
     const auto join = [](const std::vector<std::string> &values) {
         std::string out;
         for (const auto &value : values) out += (out.empty() ? "" : ", ") + value;
@@ -241,4 +241,4 @@ Middleware cors(CorsOptions options) {
     };
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

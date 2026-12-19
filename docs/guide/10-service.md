@@ -16,17 +16,17 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(ITDA_TLS ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda ieum::itda_tls)
+target_link_libraries(myserver PRIVATE cx::net cx::net_tls)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -34,14 +34,14 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 코드
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 ```cpp
-#include <ieum/itda/http.hpp>
-#include <ieum/itda/password.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/password.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -50,8 +50,8 @@ cmake --build build -j
 #include <optional>
 #include <string>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 using http::Response;
 
 // 가입한 사용자. 실제 서비스에서는 데이터베이스에 저장하세요.
@@ -60,25 +60,25 @@ struct Users {
     std::map<std::string, std::string> hashes; // 이름 -> hash_password의 결과
 };
 
-itda::Async<Response> signup(http::Request request, itda::State<Users> users) {
+net::Async<Response> signup(http::Request request, net::State<Users> users) {
     const std::string name = request.form("name"), password = request.form("password");
     if (name.empty() || password.size() < 8) co_return Response::text("name and a password of 8 or more\n", 400);
-    const std::string hash = co_await itda::hash_password(password);
+    const std::string hash = co_await net::hash_password(password);
     const std::lock_guard lock(users->mutex); // co_await 뒤에서 잠급니다
     if (!users->hashes.emplace(name, hash).second) co_return Response::text("name taken\n", 409);
     co_return Response::text("created\n", 201);
 }
 
-itda::Async<Response> login(http::Request request, itda::State<Users> users, http::Sessions sessions) {
+net::Async<Response> login(http::Request request, net::State<Users> users, http::Sessions sessions) {
     const std::string name = request.form("name");
     std::string hash; // 없는 사용자면 빈 문자열: 걸리는 시간이 같습니다
     {
         const std::lock_guard lock(users->mutex);
         if (const auto found = users->hashes.find(name); found != users->hashes.end()) hash = found->second;
     }
-    if (!co_await itda::verify_password(request.form("password"), hash)) co_return Response::text("wrong name or password\n", 401);
+    if (!co_await net::verify_password(request.form("password"), hash)) co_return Response::text("wrong name or password\n", 401);
     Response response = Response::text("ok\n");
-    sessions.start(response, itda::Json{{"name", name}});
+    sessions.start(response, net::Json{{"name", name}});
     co_return response;
 }
 
@@ -99,7 +99,7 @@ bool safe(const std::string &name) {
     return !name.empty() && name.front() != '.' && name.find_first_of("/\\") == std::string::npos;
 }
 
-itda::Async<Response> upload(http::Request request, http::Body body) {
+net::Async<Response> upload(http::Request request, http::Body body) {
     http::Multipart form(request, std::move(body));
     std::string saved;
     while (auto part = co_await form.next()) {
@@ -120,7 +120,7 @@ Response download(http::Request request) {
 
 int main() {
     std::filesystem::create_directories("uploads");
-    const itda::State<Users> users;
+    const net::State<Users> users;
     const http::Sessions sessions({.secure = false}); // https로 서비스할 때는 이 줄의 옵션을 지우세요
 
     http::Router router;

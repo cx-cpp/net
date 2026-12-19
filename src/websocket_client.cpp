@@ -4,7 +4,7 @@
 #include "websocket_internal.hpp"
 #include <random>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 
@@ -58,7 +58,7 @@ void accept_choices(const Response &response, const ClientOptions &options, deta
     state.deflate = true;
 }
 
-[[noreturn]] void refused(int status) { throw std::runtime_error("itda: WebSocket handshake refused: HTTP " + std::to_string(status)); }
+[[noreturn]] void refused(int status) { throw std::runtime_error("net: WebSocket handshake refused: HTTP " + std::to_string(status)); }
 
 // The handshake is done: the connection is run by a task of its own, and the caller gets a handle to it.
 WebSocket start_session(std::unique_ptr<detail::Connection> connection, std::shared_ptr<detail::WsState> state, std::string buffer) {
@@ -78,14 +78,14 @@ constexpr const char *deflate_offer = "permessage-deflate; client_no_context_tak
 } // namespace
 
 Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
-    if (!url.starts_with("ws://") && !url.starts_with("wss://")) throw std::invalid_argument("itda: URL must start with ws:// or wss://");
+    if (!url.starts_with("ws://") && !url.starts_with("wss://")) throw std::invalid_argument("net: URL must start with ws:// or wss://");
     const detail::Url target = detail::parse_url("http" + url.substr(2)); // ws is http, wss is https
     detail::check_request("GET", options);
     for (const auto &h : options.headers)
-        if (detail::iequals(h.name, "upgrade") || detail::iequals(h.name.substr(0, 14), "sec-websocket-")) throw std::invalid_argument("itda: the client sets the " + h.name + " header itself");
+        if (detail::iequals(h.name, "upgrade") || detail::iequals(h.name.substr(0, 14), "sec-websocket-")) throw std::invalid_argument("net: the client sets the " + h.name + " header itself");
     std::string offered;
     for (const auto &name : options.protocols) {
-        if (!detail::is_token(name)) throw std::invalid_argument("itda: bad subprotocol name");
+        if (!detail::is_token(name)) throw std::invalid_argument("net: bad subprotocol name");
         offered += (offered.empty() ? "" : ", ") + name;
     }
 
@@ -127,7 +127,7 @@ Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
     std::size_t end;
     while ((end = buffer.find("\r\n\r\n")) == std::string::npos) {
         if (buffer.size() > max_head_size) detail::malformed("head too large");
-        if (!co_await detail::fill(*connection, buffer, deadline)) throw std::runtime_error("itda: connection closed before the response head");
+        if (!co_await detail::fill(*connection, buffer, deadline)) throw std::runtime_error("net: connection closed before the response head");
     }
     const Response response = detail::parse_response_head(std::string_view(buffer).substr(0, end + 4));
     buffer.erase(0, end + 4);
@@ -140,4 +140,4 @@ Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
     co_return start_session(std::move(connection), state, std::move(buffer));
 }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http

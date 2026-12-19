@@ -1,9 +1,9 @@
-#include "ieum/itda/tls.hpp"
+#include "cx/net/tls.hpp"
 #include <cstdio>
 
-namespace http = ieum::itda::http;
+namespace http = cx::net::http;
 
-http::Response hello() { return http::Response::text("hello over tls from itda\n"); }
+http::Response hello() { return http::Response::text("hello over tls from net\n"); }
 
 // usage: https_server cert.pem key.pem   (HTTPS with HTTP/2 on https://127.0.0.1:8443)
 int main(int argc, char **argv) {

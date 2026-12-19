@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <sys/socket.h>
 
-namespace ieum::itda::http {
+namespace cx::net::http {
 
 namespace {
 bool sendable(int code) noexcept { return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999); }
@@ -42,10 +42,23 @@ Task<bool> send_message(std::shared_ptr<detail::WsState> state, int opcode, std:
     co_return *written;
 }
 
+constexpr std::size_t posted_cost(std::size_t size) noexcept { return size + 64; } // empty messages take memory too
+
+// Called by another thread before it hands over a message. A loop that does not keep up must not collect them without
+// bound: past max_queue the connection is ended, like one whose peer does not read.
+bool reserve(const std::shared_ptr<detail::WsState> &state, std::size_t size) {
+    const std::size_t cost = posted_cost(size), before = state->posted.fetch_add(cost);
+    if (before == 0 || before + cost <= state->max_queue) return true; // one large message on its own is fine
+    state->posted.fetch_sub(cost);
+    int open = 0;
+    if (state->ended.compare_exchange_strong(open, 1006)) state->remote.call([state] { state->fail(); });
+    return false;
+}
+
 bool post_message(const std::shared_ptr<detail::WsState> &state, int opcode, std::string data) {
     if (state->on_owner_thread()) return state->enqueue(opcode, data);
-    if (state->ended) return false;
-    return state->remote.call([state, opcode, data = std::move(data)] { state->enqueue(opcode, data); });
+    if (state->ended || !reserve(state, data.size())) return false;
+    return state->remote.call([state, opcode, data = std::move(data)] { state->arrived(opcode, data); });
 }
 
 void close_on_owner(detail::WsState &state, int code, std::string_view reason) {
@@ -58,7 +71,7 @@ void close_on_owner(detail::WsState &state, int code, std::string_view reason) {
 
 Task<std::optional<std::string>> receive_message(std::shared_ptr<detail::WsState> state) {
     state->check_thread();
-    if (state->receiving) throw std::logic_error("itda: WebSocket::receive() called while another call is waiting");
+    if (state->receiving) throw std::logic_error("net: WebSocket::receive() called while another call is waiting");
     state->receiving = state->received = true;
     state->unwanted = false;
     while (state->inbox.empty() && state->open()) co_await state->incoming.wait();
@@ -85,7 +98,7 @@ std::string websocket_accept(std::string_view key) {
 }
 
 void WsState::check_thread() const {
-    if (std::this_thread::get_id() != owner) throw std::logic_error("itda: a WebSocket can only be used on the thread of its connection");
+    if (std::this_thread::get_id() != owner) throw std::logic_error("net: a WebSocket can only be used on the thread of its connection");
 }
 
 void WsState::push(int opcode, std::string_view payload) { // opcode may carry 0x40, the compression bit
@@ -124,6 +137,11 @@ bool WsState::enqueue(int opcode, std::string_view data) {
     if (waiting > 0 && waiting + data.size() > max_queue) { fail(); return false; } // one large message on its own is fine
     push(opcode, data);
     return true;
+}
+
+void WsState::arrived(int opcode, std::string_view data) {
+    posted.fetch_sub(posted_cost(data.size()));
+    enqueue(opcode, data);
 }
 
 void WsState::close(int status, std::string_view reason) {
@@ -333,7 +351,7 @@ bool WebSocket::is_open() const noexcept { return state_->ended == 0; }
 int WebSocket::close_code() const noexcept { return state_->ended; }
 
 void WebSocket::close(int code, std::string reason) {
-    if (!sendable(code)) throw std::invalid_argument("itda: bad WebSocket close code");
+    if (!sendable(code)) throw std::invalid_argument("net: bad WebSocket close code");
     // A control frame holds 125 bytes; cut between UTF-8 characters.
     std::size_t n = std::min<std::size_t>(reason.size(), 123);
     while (n < reason.size() && n > 0 && (static_cast<unsigned char>(reason[n]) & 0xc0) == 0x80) --n;
@@ -369,16 +387,37 @@ std::vector<WebSocket> Group::members() const {
     return state_->members;
 }
 
-std::size_t Group::post(const std::string &text) {
+// One call and one copy of the message for each other thread, however many members it has.
+std::size_t Group::post_all(int opcode, const std::string &data) {
+    struct Batch {
+        const EventLoop *loop;
+        EventLoop::Remote remote;
+        std::vector<std::shared_ptr<detail::WsState>> states;
+    };
+    std::vector<Batch> batches;
     std::size_t count = 0;
-    for (auto &member : members()) count += member.post(text);
+    for (auto &member : members()) {
+        auto &state = member.state_;
+        if (state->on_owner_thread()) { count += state->enqueue(opcode, data); continue; }
+        if (state->ended || !reserve(state, data.size())) continue;
+        auto batch = std::ranges::find(batches, &state->loop, &Batch::loop);
+        if (batch == batches.end()) batch = batches.insert(batch, {&state->loop, state->remote, {}});
+        batch->states.push_back(std::move(state));
+    }
+    if (batches.empty()) return count;
+    const auto shared = std::make_shared<const std::string>(data);
+    for (auto &batch : batches) {
+        const std::size_t size = batch.states.size();
+        const bool handed = batch.remote.call([states = std::move(batch.states), shared, opcode] {
+            for (const auto &state : states)
+                if (state->on_owner_thread()) state->arrived(opcode, *shared);
+        });
+        if (handed) count += size;
+    }
     return count;
 }
 
-std::size_t Group::post_binary(const std::string &data) {
-    std::size_t count = 0;
-    for (auto &member : members()) count += member.post_binary(data);
-    return count;
-}
+std::size_t Group::post(const std::string &text) { return post_all(detail::ws_text, text); }
+std::size_t Group::post_binary(const std::string &data) { return post_all(detail::ws_binary, data); }
 
-} // namespace ieum::itda::http
+} // namespace cx::net::http
