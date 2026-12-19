@@ -8,7 +8,7 @@
 // A directory to serve, with a file outside it that must never be sent, also not through the links that point out.
 struct Tree {
     static constexpr const char *secret = "TOP-SECRET-OUTSIDE-THE-ROOT";
-    std::filesystem::path base = std::filesystem::temp_directory_path() / ("itda-fuzz-" + std::to_string(::getpid()));
+    std::filesystem::path base = std::filesystem::temp_directory_path() / ("net-fuzz-" + std::to_string(::getpid()));
     std::string root = (base / "public").string();
 
     Tree() {

@@ -20,12 +20,12 @@ FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GI
 FetchContent_MakeAvailable(ieum)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda)
+target_link_libraries(myserver PRIVATE ieum::net)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -33,27 +33,27 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 코드
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
 // 폴더 밖에 저장하지 못하게 이름을 검사합니다.
 bool safe_name(const std::string &name) {
     return !name.empty() && name.front() != '.' && name.find('/') == std::string::npos && name.find('\0') == std::string::npos;
 }
 
-itda::Async<http::Response> upload(http::Request request, http::Body body) {
+net::Async<http::Response> upload(http::Request request, http::Body body) {
     const std::string name = request.query("name");
     if (!safe_name(name)) co_return http::Response::text("bad name\n", 400);
     const std::string part = "files/." + name + ".part";   // 받는 동안에는 숨긴 이름

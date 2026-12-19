@@ -15,7 +15,7 @@
 #include <unistd.h>
 #include <vector>
 
-// The bytes itda's plain handler puts on the wire.
+// The bytes net's plain handler puts on the wire.
 static constexpr std::string_view reply = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nhello, world\n";
 
 struct Conn { std::string in, out; std::size_t sent = 0; };

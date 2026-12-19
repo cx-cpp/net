@@ -10,7 +10,7 @@ KINDS = {"http": ("3-5", 3, [1, 2, 3]), "echo": ("2-5", 4, [1, 2])}
 # kind -> name -> (binary, extra arguments after <port> <threads>, takes the thread count as an argument)
 SERVERS = {
     "http": {
-        "itda": ("cpp/itda_http_mt", [], True),
+        "net": ("cpp/net_http_mt", [], True),
         "Boost.Beast, one io_context shared": ("cpp/beast_http_mt", ["shared"], True),
         "Boost.Beast, io_context per thread + SO_REUSEPORT": ("cpp/beast_http_mt", ["reuseport"], True),
         "Drogon": ("cpp/drogon_http", [], True),
@@ -18,7 +18,7 @@ SERVERS = {
         "Rust hyper": ("rust/release/hyper_http", [], True),
     },
     "echo": {
-        "itda": ("cpp/itda_echo_mt", [], True),
+        "net": ("cpp/net_echo_mt", [], True),
         "Boost.Asio, one io_context shared": ("cpp/asio_echo_mt", ["shared"], True),
         "Boost.Asio, io_context per thread + SO_REUSEPORT": ("cpp/asio_echo_mt", ["reuseport"], True),
         "Go net": ("go_echo", [], False),
@@ -103,17 +103,17 @@ def report(data):
             for name in names: lines.append(f"| {name} | " + " | ".join((fmt(statistics.median(med(kind, name, n, key))) if med(kind, name, n, key) else "-") for n in counts) + " |")
     errors = sum(r["errors"] for r in runs)
     lines += ["", f"오류 합계: {errors}", "", "## 구조", "",
-              "- itda: HTTP는 `http::run({.threads = N})`, echo는 같은 구조를 직접 구성. 스레드마다 이벤트 루프와 `SO_REUSEPORT` 리스너",
+              "- net: HTTP는 `http::run({.threads = N})`, echo는 같은 구조를 직접 구성. 스레드마다 이벤트 루프와 `SO_REUSEPORT` 리스너",
               "- Boost.Beast/Asio, shared: `io_context` 하나를 N개 스레드가 `run()`. Asio의 일반적인 멀티스레드 방식",
-              "- Boost.Beast/Asio, per thread: 스레드마다 `io_context(1)`과 `SO_REUSEPORT` 리스너. itda와 같은 구조",
+              "- Boost.Beast/Asio, per thread: 스레드마다 `io_context(1)`과 `SO_REUSEPORT` 리스너. net과 같은 구조",
               "- Drogon: `setThreadNum(N)`. Go: `GOMAXPROCS=N`(고루틴 스케줄러)",
               "- Rust hyper, tokio: `worker_threads(N)`인 멀티스레드 런타임. 작업을 훔쳐 가는(work-stealing) 스케줄러이고 `SO_REUSEPORT` 리스너를 따로 두지 않았습니다 (그렇게 하려면 `socket2` 의존성이 필요함). 1스레드는 `current_thread` 런타임", "",
               "## 해석할 때 주의", "",
               "- 부하 생성기가 쓸 수 있는 vCPU가 한정되어 있어서 서버가 빠르면 한계가 서버인지 부하 쪽인지 가르기 어렵습니다. 부하 생성기 CPU 사용률이 최대에 가까운 칸은 위에 표시했고, 그 칸의 서버 수치는 하한입니다",
               "- vCPU 6개짜리 가상 머신의 loopback 측정입니다. 절대값보다 서버끼리의 상대 차이와 스레드 수에 따른 증가를 보세요",
-              "- 기능 범위가 다릅니다: itda HTTP는 타임아웃, 요청 크기 제한, 연결 수 제한이 기본으로 켜져 있고 Beast는 읽기 전 30초 타임아웃만 있습니다. echo 서버는 모두 타임아웃이 없습니다",
+              "- 기능 범위가 다릅니다: net HTTP는 타임아웃, 요청 크기 제한, 연결 수 제한이 기본으로 켜져 있고 Beast는 읽기 전 30초 타임아웃만 있습니다. echo 서버는 모두 타임아웃이 없습니다",
               "- 서버끼리 스레드 모델이 달라서(고정 스레드 대 작업 훔치기) 같은 스레드 수여도 같은 일을 하는 것은 아닙니다",
-              "", "## 재현", "", "```sh", "python3 libs/itda/bench/threads.py", "```", ""]
+              "", "## 재현", "", "```sh", "python3 libs/net/bench/threads.py", "```", ""]
     return "\n".join(lines)
 
 

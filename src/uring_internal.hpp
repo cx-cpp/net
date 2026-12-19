@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/itda/event_loop.hpp"
+#include "ieum/net/event_loop.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
@@ -14,8 +14,8 @@
 #include <unistd.h>
 #include <vector>
 
-// The io_uring side of EventLoop (ITDA_IOURING): the kernel interface and the recv and send operations. No liburing.
-namespace ieum::itda::detail {
+// The io_uring side of EventLoop (IEUM_NET_IOURING): the kernel interface and the recv and send operations. No liburing.
+namespace ieum::net::detail {
 
 // One recv or send in flight. The kernel uses the buffer until the operation is done, so it is never left behind:
 // a deadline, a cancellation and the destructor all cancel it and wait for the kernel to let go.
@@ -208,4 +208,4 @@ private:
     unsigned sq_mask_ = 0, cq_mask_ = 0, sq_entries_ = 0, tail_ = 0;
 };
 
-} // namespace ieum::itda::detail
+} // namespace ieum::net::detail

@@ -7,11 +7,11 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
 namespace {
-itda::Task<> serve(itda::TcpStream stream, const http::Handler &handler) {
+net::Task<> serve(net::TcpStream stream, const http::Handler &handler) {
     http::detail::Shared shared{handler, {}};
     shared.active = 1;
     http::detail::Live live(shared, stream.fd());
@@ -19,30 +19,30 @@ itda::Task<> serve(itda::TcpStream stream, const http::Handler &handler) {
     catch (const std::system_error &) {}
 }
 
-itda::Task<> drain(itda::TcpStream &stream) {
+net::Task<> drain(net::TcpStream &stream) {
     std::array<std::byte, 4096> buffer;
-    try { while (co_await stream.read_some(buffer, itda::Clock::now() + std::chrono::milliseconds(100))) {} }
+    try { while (co_await stream.read_some(buffer, net::Clock::now() + std::chrono::milliseconds(100))) {} }
     catch (const std::system_error &) {}
 }
 
-itda::Task<> client(itda::EventLoop &loop, itda::TcpStream stream, std::string_view input, std::uint8_t how) {
+net::Task<> client(net::EventLoop &loop, net::TcpStream stream, std::string_view input, std::uint8_t how) {
     const std::size_t piece = how & 0x3f ? (how & 0x3f) * 3 : 65536;
     try {
         while (!input.empty()) {
             const auto part = input.substr(0, piece);
-            co_await stream.write_all(std::as_bytes(std::span(part)), itda::Clock::now() + std::chrono::milliseconds(100));
+            co_await stream.write_all(std::as_bytes(std::span(part)), net::Clock::now() + std::chrono::milliseconds(100));
             input.remove_prefix(part.size());
-            co_await itda::sleep_for(std::chrono::milliseconds(0));
+            co_await net::sleep_for(std::chrono::milliseconds(0));
         }
         ::shutdown(stream.fd(), SHUT_WR);
         if (how & 0x80) { // takes a little and hangs up in the middle
             std::array<std::byte, 64> buffer;
-            co_await stream.read_some(buffer, itda::Clock::now() + std::chrono::milliseconds(100));
-        } else if (how & 0x40) co_await itda::sleep_for(std::chrono::milliseconds(40)); // does not read for longer than the write limit
+            co_await stream.read_some(buffer, net::Clock::now() + std::chrono::milliseconds(100));
+        } else if (how & 0x40) co_await net::sleep_for(std::chrono::milliseconds(40)); // does not read for longer than the write limit
         else co_await drain(stream);
     } catch (const std::system_error &) {}
     stream.close();
-    co_await itda::sleep_for(std::chrono::milliseconds(1)); // the server finishes with a closed peer
+    co_await net::sleep_for(std::chrono::milliseconds(1)); // the server finishes with a closed peer
     loop.stop();
 }
 } // namespace
@@ -57,9 +57,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     }();
     int fds[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, fds) != 0) std::abort();
-    itda::EventLoop loop;
-    loop.spawn(serve(itda::TcpStream(loop, fds[0]), handler));
-    loop.spawn(client(loop, itda::TcpStream(loop, fds[1]), {reinterpret_cast<const char *>(data) + 1, size - 1}, data[0]));
+    net::EventLoop loop;
+    loop.spawn(serve(net::TcpStream(loop, fds[0]), handler));
+    loop.spawn(client(loop, net::TcpStream(loop, fds[1]), {reinterpret_cast<const char *>(data) + 1, size - 1}, data[0]));
     loop.run();
     return 0;
 }

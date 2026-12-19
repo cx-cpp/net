@@ -1,12 +1,12 @@
-#include "ieum/itda/http.hpp"
+#include "ieum/net/http.hpp"
 
-namespace itda = ieum::itda;
-using itda::http::Response;
+namespace net = ieum::net;
+using net::http::Response;
 
-Response hello() { return Response::text("hello from itda\n"); }
+Response hello() { return Response::text("hello from net\n"); }
 
 int main() {
-    itda::http::Router router;
+    net::http::Router router;
     router.get("/", hello);
-    itda::http::run(8080, router);
+    net::http::run(8080, router);
 }

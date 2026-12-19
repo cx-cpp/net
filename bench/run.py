@@ -6,8 +6,8 @@ from pathlib import Path
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 SERVER_CPU, LOAD_CPUS = "0", "1-4"
-HTTP = {"itda": "cpp/itda_http", "Boost.Beast": "cpp/beast_http", "Drogon": "cpp/drogon_http", "Go net/http": "go_http", "Rust hyper": "rust/release/hyper_http"}
-ECHO = {"itda": "cpp/itda_echo", "Boost.Asio": "cpp/asio_echo", "Go net": "go_echo", "Rust tokio": "rust/release/tokio_echo"}
+HTTP = {"net": "cpp/net_http", "Boost.Beast": "cpp/beast_http", "Drogon": "cpp/drogon_http", "Go net/http": "go_http", "Rust hyper": "rust/release/hyper_http"}
+ECHO = {"net": "cpp/net_echo", "Boost.Asio": "cpp/asio_echo", "Go net": "go_echo", "Rust tokio": "rust/release/tokio_echo"}
 LUA = """done = function(s, l, r)
   local e = s.errors
   io.write(string.format('RESULT {"rps": %f, "p50_us": %d, "p99_us": %d, "errors": %d}\\n', s.requests / (s.duration / 1e6), l:percentile(50), l:percentile(99), e.connect + e.read + e.write + e.status + e.timeout))
@@ -105,7 +105,7 @@ def environment():
         "OS": platform.freedesktop_os_release()["PRETTY_NAME"], "커널": platform.release(),
         "GCC": sh("g++", "-dumpfullversion"), "Go": sh("go", "env", "GOVERSION"), "Rust": sh("rustc", "--version"),
         "Boost (Asio, Beast)": package("libboost-dev"), "Drogon": package("libdrogon-dev"), "hyper": crate("hyper"), "tokio": crate("tokio"),
-        "wrk": package("wrk"), "itda 소스 해시 (include, src)": hashlib.sha256(sources).hexdigest()[:12],
+        "wrk": package("wrk"), "net 소스 해시 (include, src)": hashlib.sha256(sources).hexdigest()[:12],
     }
 
 
@@ -122,7 +122,7 @@ def table(runs, kind, conns, servers):
 
 
 def chart(title, panels, unit, digits=0):
-    """Horizontal bars in side-by-side panels on one scale; itda in blue, the others in gray. panels: [(heading, [(name, value)])]."""
+    """Horizontal bars in side-by-side panels on one scale; net in blue, the others in gray. panels: [(heading, [(name, value)])]."""
     label, bar, row, top, width = 100, 250, 26, 58, 420
     high = max(v for _, rows in panels for _, v in rows)
     height = top + row * max(len(rows) for _, rows in panels) + 10
@@ -136,7 +136,7 @@ def chart(title, panels, unit, digits=0):
             y, length = top + j * row, max(bar * value / high, 1)
             r = min(4, length)
             out.append(f'<text x="{x - 6}" y="{y + 13}" text-anchor="end" fill="#0b0b0b">{name}</text>')
-            out.append(f'<path d="M{x} {y}h{length - r:.1f}q{r} 0 {r} {r}v{18 - 2 * r}q0 {r} {-r} {r}H{x}z" fill="{"#2a78d6" if name == "itda" else "#b4b2aa"}"><title>{name}: {value:,.{digits}f} {unit}</title></path>')
+            out.append(f'<path d="M{x} {y}h{length - r:.1f}q{r} 0 {r} {r}v{18 - 2 * r}q0 {r} {-r} {r}H{x}z" fill="{"#2a78d6" if name == "net" else "#b4b2aa"}"><title>{name}: {value:,.{digits}f} {unit}</title></path>')
             out.append(f'<text x="{x + length + 6:.1f}" y="{y + 13}" fill="#52514e">{value:,.{digits}f}</text>')
     return "\n".join(out + ["</svg>", ""])
 
@@ -164,8 +164,8 @@ def report(data):
     c = data["config"]
     lines = ["# 벤치마크 결과", "", f"측정 시각: {data['date']} · 원본: [{data['raw']}]({data['raw']}) · 이 문서는 `bench/run.py`가 생성합니다.", "",
         "p50과 p99는 응답 시간을 짧은 것부터 줄 세웠을 때 50%와 99% 위치의 값입니다. p99 = 99%의 요청이 이 시간 안에 끝났다는 뜻이고, 느린 1%가 얼마나 느린지는 나타나지 않습니다.", "",
-        "본 문서는 itda와 다른 HTTP 서버, TCP echo 서버를 단일 스레드 조건에서 측정한 결과입니다.", "",
-        "## 비교 대상", "", "| 종류 | itda와 비교한 대상 |", "|---|---|",
+        "본 문서는 net과 다른 HTTP 서버, TCP echo 서버를 단일 스레드 조건에서 측정한 결과입니다.", "",
+        "## 비교 대상", "", "| 종류 | net과 비교한 대상 |", "|---|---|",
         "| HTTP/1.1 | Boost.Beast, Drogon, Go `net/http`, Rust `hyper` |", "| TCP echo | Boost.Asio, Go `net`, Rust `tokio` |", "",
         "## 측정 방법", "",
         f"- 서버는 `taskset`으로 vCPU {SERVER_CPU}에 고정하고, 부하 생성기는 vCPU {LOAD_CPUS}에서 실행합니다.",
@@ -192,13 +192,13 @@ def report(data):
     lines += ["", "## 비교할 때 주의할 점", "",
         "- 가상 머신의 loopback에서 서버와 부하 생성기를 함께 돌린 **상대 비교**이며 실제 네트워크 성능이 아닙니다.",
         "- vCPU가 물리 코어에 고정됐는지는 VM 안에서 확인하지 않았습니다.",
-        "- 기능 범위가 다름: itda HTTP는 라우터를 거치지 않는 `serve` 핸들러로 측정하며, TLS는 사용하지 않습니다.",
-        "- 타임아웃 설정이 다름: itda HTTP는 기본값, Beast는 읽기 전 30초 설정, Drogon·Go·hyper는 라이브러리 기본값, echo 서버는 모두 설정하지 않았습니다.",
+        "- 기능 범위가 다름: net HTTP는 라우터를 거치지 않는 `serve` 핸들러로 측정하며, TLS는 사용하지 않습니다.",
+        "- 타임아웃 설정이 다름: net HTTP는 기본값, Beast는 읽기 전 30초 설정, Drogon·Go·hyper는 라이브러리 기본값, echo 서버는 모두 설정하지 않았습니다.",
         "- 소켓 옵션(`TCP_NODELAY` 등)은 맞추지 않고 각 라이브러리의 기본값을 사용합니다.",
         "- 두 부하 생성기는 closed-loop라 서버 정지 시간이 지연에 적게 반영됩니다(coordinated omission).",
         "- 서버 CPU가 100%에 크게 못 미치는 항목은 서버 한계가 아니라 부하 생성기의 영향일 수 있습니다.",
         "- Ubuntu 패키지와 고정한 버전이라 각 라이브러리의 최신 버전 성능과 다를 수 있습니다.",
-        "", "## 재현", "", "```sh", "python3 libs/itda/bench/run.py", "```", ""]
+        "", "## 재현", "", "```sh", "python3 libs/net/bench/run.py", "```", ""]
     return "\n".join(lines)
 
 

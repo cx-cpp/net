@@ -1,4 +1,4 @@
-// WebSockets over HTTP/2 (RFC 8441) against itda, with Node's HTTP/2 client and frames written here.
+// WebSockets over HTTP/2 (RFC 8441) against net, with Node's HTTP/2 client and frames written here.
 // usage: node h2_websocket.js <origin> [ca file]; prints one JSON array [name, sent, got, ok] per check.
 const http2 = require('http2'), fs = require('fs'), zlib = require('zlib'), crypto = require('crypto');
 const [origin, ca] = process.argv.slice(2);

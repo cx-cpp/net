@@ -6,7 +6,7 @@
 
 `results.md`의 `bench/run.py`와 달리, 두 빌드를 번갈아 재는 A/B 방식입니다. 같은 빌드도 회차마다 ±4% 정도 흔들려서, 따로 잰 두 값을 비교하면 시간에 따른 흔들림이 차이처럼 보이기 때문입니다.
 
-- A = `51b5b38`(기준), B = 리팩터링 후. 둘 다 CMake Release, 서버는 `bench/cpp/itda_http.cpp`입니다.
+- A = `51b5b38`(기준), B = 리팩터링 후. 둘 다 CMake Release, 서버는 `bench/cpp/net_http.cpp`입니다.
 - 한 라운드: A 서버 시작 → 준비 운전 2초 → GET 8초 → POST 8초 → 종료, 이어서 B를 같은 순서로 잽니다.
 - 서버는 `taskset -c 0`, `wrk -t4 -c64`는 `taskset -c 1-4`에서 실행합니다.
 - GET은 `GET /`, POST는 1 KiB 본문의 `POST /`이며 응답은 둘 다 `hello, world\n`입니다.

@@ -18,7 +18,7 @@ HTTPS로 파일을 보낼 때 kTLS를 켜면 빨라지는지 잰 기록입니다
 ## 이유
 
 - 커널 6.8은 AES-GCM을 SSE 구현(`generic-gcm-aesni`)으로 처리합니다. OpenSSL 3.0.13은 AVX를 쓰는 구현이라 같은 CPU에서 더 빠릅니다. `sendfile`로 복사를 줄여 얻는 것보다 암호화에서 잃는 것이 컸습니다.
-- 16 KiB 파일은 `sendfile`을 쓰지 않는데도(64 KiB부터) 느렸습니다. kTLS를 켜면 OpenSSL의 소켓 입출력을 써야 해서 itda의 전송 합치기(`MSG_MORE`)가 빠지는 것이 원인으로 보입니다. 확인한 것은 아닙니다.
+- 16 KiB 파일은 `sendfile`을 쓰지 않는데도(64 KiB부터) 느렸습니다. kTLS를 켜면 OpenSSL의 소켓 입출력을 써야 해서 net의 전송 합치기(`MSG_MORE`)가 빠지는 것이 원인으로 보입니다. 확인한 것은 아닙니다.
 
 이득이 날 수 있는 조건(AVX 암호화가 들어간 새 커널, 암호화를 대신하는 네트워크 카드)은 시험하지 않았습니다.
 
@@ -29,5 +29,5 @@ HTTPS로 파일을 보낼 때 kTLS를 켜면 빨라지는지 잰 기록입니다
 - loopback입니다. 커널이 실제로 암호화하는지는 `/proc/net/tls_stat`으로 확인했고, 아니면 측정을 중단합니다.
 
 ```sh
-python3 libs/itda/bench/ktls.py build     # build: Release로 빌드한 디렉터리, 커널 tls 모듈 필요
+python3 libs/net/bench/ktls.py build     # build: Release로 빌드한 디렉터리, 커널 tls 모듈 필요
 ```

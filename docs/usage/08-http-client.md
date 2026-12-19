@@ -1,17 +1,17 @@
 # 8. HTTP 클라이언트
 
-HTTP 클라이언트는 서버에 요청을 보내고 응답을 수신합니다. `http://`와 `https://` 주소를 지원합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
+HTTP 클라이언트는 서버에 요청을 보내고 응답을 수신합니다. `http://`와 `https://` 주소를 지원합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda.hpp>
+#include <ieum/net.hpp>
 #include <cstdio>
 
-namespace itda = ieum::itda;
+namespace net = ieum::net;
 
 int main() {
-    auto response = itda::block_on(itda::http::get("http://127.0.0.1:8080/"));
+    auto response = net::block_on(net::http::get("http://127.0.0.1:8080/"));
     std::printf("%d %s\n", response.status, response.body.c_str());
 }
 ```
@@ -19,9 +19,9 @@ int main() {
 코루틴 안에서는 `co_await`를 사용합니다.
 
 ```cpp
-itda::Async<> job() {
-    auto created = co_await itda::http::post("http://127.0.0.1:8081/echo", R"({"a":1})", {.headers = {{"Content-Type", "application/json"}}});
-    auto answer = co_await itda::http::get("http://127.0.0.1:8081/hello/amy");
+net::Async<> job() {
+    auto created = co_await net::http::post("http://127.0.0.1:8081/echo", R"({"a":1})", {.headers = {{"Content-Type", "application/json"}}});
+    auto answer = co_await net::http::get("http://127.0.0.1:8081/hello/amy");
 }
 ```
 
@@ -55,8 +55,8 @@ itda::Async<> job() {
 `get`, `post`, `fetch`는 요청마다 새로 접속합니다. 같은 서버에 여러 번 요청하려면 `http::Client`를 사용하세요.
 
 ```cpp
-itda::Async<> job() {
-    itda::http::Client client({.timeout = std::chrono::seconds(5)});
+net::Async<> job() {
+    net::http::Client client({.timeout = std::chrono::seconds(5)});
     auto first = co_await client.get("https://example.com/a");
     auto second = co_await client.get("https://example.com/b");   // 같은 연결을 씁니다
 }
@@ -72,7 +72,7 @@ itda::Async<> job() {
 `client.with(이름, 값)`은 그 헤더를 함께 보내는 `Client` 복사본을 돌려줍니다. 원래 `client`는 바뀌지 않고, 연결은 함께 씁니다.
 
 ```cpp
-itda::Async<> add(itda::http::Client client, std::string token) {
+net::Async<> add(net::http::Client client, std::string token) {
     co_await client.with("Content-Type", "application/json").post("https://example.com/todos", R"({"title":"a"})");
     co_await client.with("Authorization", "Bearer " + token).with("X-Trace", "1").get("https://example.com/todos");
 }
@@ -87,7 +87,7 @@ itda::Async<> add(itda::http::Client client, std::string token) {
 `ClientOptions::max_redirects`를 지정하면 301, 302, 303, 307, 308 응답의 `Location`을 따라갑니다. 기본값 0은 첫 응답을 그대로 반환합니다.
 
 ```cpp
-auto response = co_await itda::http::get("http://example.com/", {.max_redirects = 5});
+auto response = co_await net::http::get("http://example.com/", {.max_redirects = 5});
 ```
 
 | 상황 | 동작 |
@@ -109,16 +109,16 @@ auto response = co_await itda::http::get("http://example.com/", {.max_redirects 
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.
 - 본문은 최대 `max_response_body`(기본 1 MiB)입니다. 넘으면 `std::runtime_error`를 던집니다. 본문은 전부 메모리에 담습니다.
 - `HEAD` 응답과 204, 304 응답은 본문을 읽지 않습니다.
-- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<ieum/itda/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
+- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<ieum/net/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
 
 ## https
 
-TLS 모듈을 빌드하고(`ITDA_TLS=ON`) `ieum::itda_tls`를 링크합니다. 소스에서 `<ieum/itda/tls.hpp>`를 포함하면 `https://` URL을 사용할 수 있습니다.
+TLS 모듈을 빌드하고(`IEUM_NET_TLS=ON`) `ieum::net_tls`를 링크합니다. 소스에서 `<ieum/net/tls.hpp>`를 포함하면 `https://` URL을 사용할 수 있습니다.
 
 ```cpp
-#include <ieum/itda/tls.hpp>
+#include <ieum/net/tls.hpp>
 
-auto response = itda::block_on(itda::http::get("https://example.com/"));
+auto response = net::block_on(net::http::get("https://example.com/"));
 ```
 
 - 서버 인증서와 이름을 항상 검증합니다. 검증을 끄는 옵션은 없습니다.
@@ -135,7 +135,7 @@ auto response = itda::block_on(itda::http::get("https://example.com/"));
 
 ```cpp
 try {
-    auto response = itda::block_on(itda::http::get(url, {.timeout = std::chrono::seconds(5)}));
+    auto response = net::block_on(net::http::get(url, {.timeout = std::chrono::seconds(5)}));
 } catch (const std::system_error &error) {
     if (error.code() == std::errc::timed_out) { /* 마감 */ }
 }
@@ -150,7 +150,7 @@ try {
 `ClientOptions::http2`를 켜면 HTTP/2를 사용합니다. 기본은 꺼짐입니다.
 
 ```cpp
-const itda::http::Client client({.http2 = true});
+const net::http::Client client({.http2 = true});
 auto response = co_await client.get("https://example.com/");
 ```
 

@@ -1,11 +1,11 @@
 #pragma once
-#include "ieum/itda/http.hpp"
+#include "ieum/net/http.hpp"
 #include <string>
 #include <string_view>
 #include <utility>
 
 // Reporting responses to the access log and the metrics.
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 struct MetricsAccess {
     static void count(const Metrics &metrics, const LogEntry &entry) noexcept;
@@ -40,4 +40,4 @@ private:
     Deadline start_{};
 };
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

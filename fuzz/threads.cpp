@@ -1,7 +1,7 @@
 // Built with ThreadSanitizer. Two event loops serve WebSockets that join one Group; other threads send, post and close while
 // the loops run, and handlers hand work to a thread pool. The input is the list of what the other threads do.
-#include "ieum/itda/http.hpp"
-#include "ieum/itda/offload.hpp"
+#include "ieum/net/http.hpp"
+#include "ieum/net/offload.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <future>
@@ -11,19 +11,19 @@
 #include <unistd.h>
 #include <vector>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
 namespace {
 struct Shared {
     http::Group group;
-    ieum::dure::Pool pool{2};
+    ieum::concurrency::Pool pool{2};
 };
 
-itda::Task<> join(http::WebSocket ws, Shared *shared) {
+net::Task<> join(http::WebSocket ws, Shared *shared) {
     shared->group.add(ws);
     while (auto message = co_await ws.receive()) {
-        const auto length = co_await itda::offload(shared->pool, [shared, text = *message] { return shared->group.post(text) + text.size(); });
+        const auto length = co_await net::offload(shared->pool, [shared, text = *message] { return shared->group.post(text) + text.size(); });
         ws.post(std::to_string(length));
     }
 }
@@ -38,7 +38,7 @@ void act(Shared &shared, std::string_view orders) {
         switch (order % 8) {
         case 0: ws.post(text); break;
         case 1: ws.post_binary(text); break;
-        case 2: itda::block_on(ws.send(text)); break;
+        case 2: net::block_on(ws.send(text)); break;
         case 3: shared.group.post(text); break;
         case 4: shared.group.post_binary(text); break;
         case 5: ws.close(1000, "bye"); break;
@@ -76,18 +76,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     router.websocket("/ws", join, &shared);
     // Each server thread owns its loop and destroys it as soon as run() returns, as http::run does. That is what releases a
     // thread still waiting in send(): a loop that is stopped but not destroyed never answers it.
-    std::array<std::promise<std::pair<std::uint16_t, itda::EventLoop::Remote>>, 2> ready;
+    std::array<std::promise<std::pair<std::uint16_t, net::EventLoop::Remote>>, 2> ready;
     std::vector<std::thread> servers, others;
     for (int i = 0; i < 2; ++i)
         servers.emplace_back([&, i] {
-            itda::EventLoop loop;
-            itda::TcpListener listener(loop, "127.0.0.1", 0);
+            net::EventLoop loop;
+            net::TcpListener listener(loop, "127.0.0.1", 0);
             loop.spawn(http::serve(loop, listener, router, {.write = std::chrono::milliseconds(20), .handler = std::chrono::milliseconds(0)}));
             ready[i].set_value({listener.port(), loop.remote()});
             loop.run();
         });
     std::array<std::uint16_t, 2> ports{};
-    std::array<std::optional<itda::EventLoop::Remote>, 2> remotes;
+    std::array<std::optional<net::EventLoop::Remote>, 2> remotes;
     for (int i = 0; i < 2; ++i) {
         auto [port, remote] = ready[i].get_future().get();
         ports[i] = port;
@@ -97,10 +97,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     others.emplace_back(act, std::ref(shared), orders.substr(0, orders.size() / 2));
     others.emplace_back(act, std::ref(shared), orders.substr(orders.size() / 2));
     if (data[0] & 0x80) { // one loop stops while the others still use its connections
-        remotes[0]->call([] { itda::EventLoop::current().stop(); });
+        remotes[0]->call([] { net::EventLoop::current().stop(); });
     }
     for (auto &thread : others) thread.join();
-    for (int i = 0; i < 2; ++i) remotes[i]->call([] { itda::EventLoop::current().stop(); });
+    for (int i = 0; i < 2; ++i) remotes[i]->call([] { net::EventLoop::current().stop(); });
     for (auto &thread : servers) thread.join();
     return 0;
 }

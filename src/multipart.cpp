@@ -2,7 +2,7 @@
 #include "text_internal.hpp"
 #include <utility>
 
-namespace ieum::itda::http {
+namespace ieum::net::http {
 
 namespace {
 constexpr std::size_t max_part_header = 8 * 1024;
@@ -136,7 +136,7 @@ MultipartDecoder::Event MultipartDecoder::next(Part &part, std::string &piece) {
 
 std::vector<Part> Request::multipart() const {
     const std::string boundary = detail::multipart_boundary(header("content-type"));
-    if (boundary.empty()) throw BadRequest("itda: not a multipart/form-data body");
+    if (boundary.empty()) throw BadRequest("net: not a multipart/form-data body");
     detail::MultipartDecoder decoder(boundary);
     decoder.feed(body);
     std::vector<Part> parts;
@@ -148,7 +148,7 @@ std::vector<Part> Request::multipart() const {
         case detail::MultipartDecoder::Event::data: break;
         case detail::MultipartDecoder::Event::part_end: parts.back().data = std::exchange(piece, {}); break;
         case detail::MultipartDecoder::Event::done: return parts;
-        case detail::MultipartDecoder::Event::need_more: case detail::MultipartDecoder::Event::error: throw BadRequest("itda: bad multipart body");
+        case detail::MultipartDecoder::Event::need_more: case detail::MultipartDecoder::Event::error: throw BadRequest("net: bad multipart body");
         }
     }
 }
@@ -202,4 +202,4 @@ Task<std::optional<Part>> Multipart::next() {
     co_return std::nullopt;
 }
 
-} // namespace ieum::itda::http
+} // namespace ieum::net::http

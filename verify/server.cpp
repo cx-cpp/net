@@ -1,24 +1,24 @@
 // A server with the features to check switched on; check.py starts it and talks to it with other programs.
-// It listens on 127.0.0.1 only. usage: itda_verify_server <port> <certificate dir> <public dir>
+// It listens on 127.0.0.1 only. usage: net_verify_server <port> <certificate dir> <public dir>
 // port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS,
 // port+4: HTTPS whose certificate is read again by /reload.
-#include <ieum/itda.hpp>
-#include <ieum/itda/compress.hpp>
-#include <ieum/itda/password.hpp>
-#include <ieum/itda/tls.hpp>
+#include <ieum/net.hpp>
+#include <ieum/net/compress.hpp>
+#include <ieum/net/password.hpp>
+#include <ieum/net/tls.hpp>
 #include <cstdio>
 #include <set>
 
-using namespace ieum::itda;
+using namespace ieum::net;
 using http::Request, http::Response;
 
 Response hello() { return Response::text("hello\n"); }
 Response whoami(Request request) { return Response::text("client=[" + request.client_name + "]\n"); }
 
 struct Line { std::string item; int count = 0; std::optional<std::string> note; };
-ITDA_JSON(Line, item, count, note)
+IEUM_JSON(Line, item, count, note)
 struct Order { std::string customer; std::vector<Line> lines; };
-ITDA_JSON(Order, customer, lines)
+IEUM_JSON(Order, customer, lines)
 
 // Reads an Order from the body and answers it back with the count added up.
 Response order(Request request) {
@@ -193,7 +193,7 @@ Task<> udp_echo(UdpSocket &socket) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return std::fputs("usage: itda_verify_server <port> <certificate dir> <public dir>\n", stderr), 2;
+    if (argc != 4) return std::fputs("usage: net_verify_server <port> <certificate dir> <public dir>\n", stderr), 2;
     const auto port = static_cast<std::uint16_t>(std::stoi(argv[1]));
     const std::string certs = std::string(argv[2]) + "/";
 
@@ -235,7 +235,7 @@ int main(int argc, char **argv) {
     loop.spawn(http::serve_tls(loop, ktls, kernel, router));
     TcpListener renewed(loop, "127.0.0.1", port + 4);
     loop.spawn(http::serve_tls(loop, renewed, **live->context, router));
-    TcpListener local(loop, "unix:" + certs + "itda.sock", 0);
+    TcpListener local(loop, "unix:" + certs + "net.sock", 0);
     loop.spawn(http::serve(loop, local, router));
     UdpSocket datagrams(loop, "::", port);
     loop.spawn(udp_echo(datagrams));

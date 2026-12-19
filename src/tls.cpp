@@ -1,4 +1,4 @@
-#include "ieum/itda/tls.hpp"
+#include "ieum/net/tls.hpp"
 #include "accept_internal.hpp"
 #include "client_internal.hpp"
 #include "http1_internal.hpp"
@@ -23,7 +23,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 
-namespace ieum::itda {
+namespace ieum::net {
 
 namespace {
 
@@ -31,7 +31,7 @@ namespace {
     char text[256];
     ERR_error_string_n(ERR_get_error(), text, sizeof text);
     ERR_clear_error();
-    throw std::runtime_error("itda: " + what + ": " + text);
+    throw std::runtime_error("net: " + what + ": " + text);
 }
 [[noreturn]] void throw_errc(std::errc code, const char *what) { throw std::system_error(std::make_error_code(code), what); }
 
@@ -58,7 +58,7 @@ long bio_ctrl(BIO *, int command, long, void *) { return command == BIO_CTRL_FLU
 
 BIO_METHOD *bio_method() {
     static BIO_METHOD *method = [] {
-        BIO_METHOD *m = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "itda-socket");
+        BIO_METHOD *m = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "net-socket");
         if (!m || !BIO_meth_set_create(m, bio_create) || !BIO_meth_set_read(m, bio_read) || !BIO_meth_set_write(m, bio_write) || !BIO_meth_set_ctrl(m, bio_ctrl)) throw std::bad_alloc();
         return m;
     }();
@@ -205,7 +205,7 @@ void use_certificate(SSL_CTX *ctx, const std::string &certificate_chain_pem, con
 
 // SNI moves a connection to another context, which then verifies the client, so every server context gets this.
 bool verify_clients(SSL_CTX *ctx, const std::string &ca_file, bool required) {
-    static constexpr unsigned char session[] = "itda"; // without it OpenSSL fails a resumed handshake that verifies the client
+    static constexpr unsigned char session[] = "net"; // without it OpenSSL fails a resumed handshake that verifies the client
     STACK_OF(X509_NAME) *names = SSL_load_client_CA_file(ca_file.c_str());
     if (!names || SSL_CTX_load_verify_locations(ctx, ca_file.c_str(), nullptr) != 1 || SSL_CTX_set_session_id_context(ctx, session, sizeof session - 1) != 1) {
         sk_X509_NAME_pop_free(names, X509_NAME_free);
@@ -260,7 +260,7 @@ SSL_CTX *TlsContext::make_server(const Files &files) {
 }
 
 void TlsContext::reload() {
-    if (client_side_) throw std::runtime_error("itda: reload is for server contexts");
+    if (client_side_) throw std::runtime_error("net: reload is for server contexts");
     const std::lock_guard lock(mutex_); // handshakes that are starting wait for the few files to be read
     std::vector<SSL_CTX *> fresh;
     fresh.reserve(names_.size() + 1);
@@ -295,7 +295,7 @@ TlsContext::TlsContext(ClientTag, const std::string &ca_file, const std::string 
 }
 
 void TlsContext::verify_with(const std::string &ca_file, bool required) {
-    if (client_side_) throw std::runtime_error("itda: client certificates are asked for by server contexts");
+    if (client_side_) throw std::runtime_error("net: client certificates are asked for by server contexts");
     if (!verify_clients(ctx_, ca_file, required)) fail_with_queue("loading the client CA certificates");
     for (const auto &entry : names_)
         if (!verify_clients(entry.ctx, ca_file, required)) fail_with_queue("loading the client CA certificates");
@@ -323,19 +323,19 @@ void TlsContext::staple(ssl_ctx_st *ctx, const std::string &response_file) {
         auto added = std::make_unique<detail::OcspStaple>();
         added->path = response_file;
         added->looked = Clock::now();
-        if (!added->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+        if (!added->load()) throw std::runtime_error("net: " + response_file + " is not a readable OCSP response");
         entry = added.get();
         staples_.push_back(std::move(added));
     } else {
         const std::lock_guard lock(entry->mutex);
-        if (!entry->load()) throw std::runtime_error("itda: " + response_file + " is not a readable OCSP response");
+        if (!entry->load()) throw std::runtime_error("net: " + response_file + " is not a readable OCSP response");
     }
     SSL_CTX_set_tlsext_status_cb(ctx, send_staple);
     SSL_CTX_set_tlsext_status_arg(ctx, entry);
 }
 
 void TlsContext::staple_ocsp(const std::string &response_file) {
-    if (client_side_) throw std::runtime_error("itda: staple_ocsp is for server contexts");
+    if (client_side_) throw std::runtime_error("net: staple_ocsp is for server contexts");
     staple(ctx_, response_file);
     files_.ocsp_response = response_file;
 }
@@ -346,8 +346,8 @@ TlsContext::~TlsContext() {
 }
 
 void TlsContext::add_certificate(const std::string &name, const std::string &certificate_chain_pem, const std::string &private_key_pem, const std::string &ocsp_response) {
-    if (client_side_) throw std::runtime_error("itda: add_certificate is for server contexts");
-    if (name.empty()) throw std::runtime_error("itda: add_certificate needs a server name");
+    if (client_side_) throw std::runtime_error("net: add_certificate is for server contexts");
+    if (name.empty()) throw std::runtime_error("net: add_certificate needs a server name");
     names_.reserve(names_.size() + 1); // so that nothing throws while the new context is unowned
     Name added{name, {certificate_chain_pem, private_key_pem, ocsp_response}, nullptr};
     added.ctx = make_server(added.files);
@@ -516,7 +516,7 @@ Task<bool> TlsStream::next(int result, const char *what, Deadline deadline) {
         const long verify = SSL_get_verify_result(ssl_);
         broken_ = true;
         ERR_clear_error();
-        if (verify != X509_V_OK && !SSL_is_server(ssl_)) throw std::runtime_error(std::string("itda: tls certificate verification failed: ") + X509_verify_cert_error_string(verify));
+        if (verify != X509_V_OK && !SSL_is_server(ssl_)) throw std::runtime_error(std::string("net: tls certificate verification failed: ") + X509_verify_cert_error_string(verify));
         throw_errc(std::errc::protocol_error, what);
     }
     }
@@ -545,7 +545,7 @@ void TlsStream::check_ocsp() {
     ERR_clear_error();
     if (status == Ocsp::good || (status == Ocsp::unknown && !require_ocsp_)) return;
     broken_ = true;
-    throw std::runtime_error(status == Ocsp::revoked ? "itda: tls certificate verification failed: revoked (OCSP)" : "itda: tls certificate verification failed: no current OCSP response");
+    throw std::runtime_error(status == Ocsp::revoked ? "net: tls certificate verification failed: revoked (OCSP)" : "net: tls certificate verification failed: no current OCSP response");
 }
 
 Task<std::size_t> TlsStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
@@ -665,4 +665,4 @@ Task<> serve_tls(EventLoop &loop, TcpListener &listener, TlsContext &context, Ha
 
 } // namespace http
 
-} // namespace ieum::itda
+} // namespace ieum::net

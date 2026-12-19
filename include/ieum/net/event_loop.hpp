@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/itda/task.hpp"
+#include "ieum/net/task.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -13,14 +13,14 @@
 #include <unordered_set>
 #include <vector>
 
-namespace ieum::itda {
+namespace ieum::net {
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 inline constexpr Deadline no_deadline = Deadline::max();
 
 namespace detail {
-class Ring;    // io_uring, in a library built with ITDA_IOURING
+class Ring;    // io_uring, in a library built with IEUM_NET_IOURING
 struct RingOp; // one recv or send of it
 } // namespace detail
 
@@ -29,7 +29,7 @@ class EventLoop {
 public:
     enum class Event { read, write };
 
-    // A wait of a task whose cancellation was asked for throws itda::Cancelled.
+    // A wait of a task whose cancellation was asked for throws net::Cancelled.
     struct IoAwaiter {
         EventLoop &loop;
         int fd;
@@ -158,7 +158,7 @@ public:
     void run();              // returns on stop() or when nothing is waiting
     void stop() noexcept;
     void forget(int fd) noexcept; // call before closing a watched fd
-    // Whether TCP reads and writes go through io_uring: the library was built with ITDA_IOURING and the kernel allows it.
+    // Whether TCP reads and writes go through io_uring: the library was built with IEUM_NET_IOURING and the kernel allows it.
     bool uses_io_uring() const noexcept { return ring_ != nullptr; }
 
 private:
@@ -225,12 +225,12 @@ private:
 };
 
 // Keeps the calling thread on one CPU; throws std::system_error for a CPU it may not use.
-// The helper threads of itda (name lookups, file reads, hashing) stay free to use the others.
+// The helper threads of net (name lookups, file reads, hashing) stay free to use the others.
 void pin_thread(int cpu);
 
 inline EventLoop::Remote EventLoop::remote() noexcept { return Remote{inbox_}; }
 
-// Waits without blocking other tasks, on the loop running this thread: co_await ieum::itda::sleep_for(200ms).
+// Waits without blocking other tasks, on the loop running this thread: co_await ieum::net::sleep_for(200ms).
 inline EventLoop::SleepAwaiter sleep_for(std::chrono::milliseconds duration) { return EventLoop::current().sleep_for(duration); }
 
 // Suspends the coroutine, calls start(done) and resumes it on this loop once done() is called, from any thread.
@@ -249,7 +249,7 @@ inline Task<> block_on_task(Task<> task, EventLoop &loop, std::optional<char> &,
 } // namespace detail
 
 // Runs a task on a fresh loop until it finishes and returns its result (or rethrows its exception). Blocks the calling thread:
-// handy in main() and scripts, e.g. auto response = ieum::itda::block_on(ieum::itda::http::get(url)).
+// handy in main() and scripts, e.g. auto response = ieum::net::block_on(ieum::net::http::get(url)).
 template <class T> T block_on(Task<T> task) {
     EventLoop loop;
     std::optional<std::conditional_t<std::is_void_v<T>, char, T>> value;
@@ -260,4 +260,4 @@ template <class T> T block_on(Task<T> task) {
     if constexpr (!std::is_void_v<T>) return std::move(*value);
 }
 
-} // namespace ieum::itda
+} // namespace ieum::net

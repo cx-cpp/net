@@ -6,14 +6,14 @@
 #include <charconv>
 #include <cstring>
 
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 namespace {
 using namespace h2;
 
 constexpr std::uint32_t stream_window = 1024 * 1024;
 
-[[noreturn]] void broken(const char *why) { throw std::runtime_error(std::string("itda: ") + why); }
+[[noreturn]] void broken(const char *why) { throw std::runtime_error(std::string("net: ") + why); }
 
 // One task may read and another write at the same time, as on a socket. Whoever queues a frame sends the queue unless the
 // other side is already doing so.
@@ -248,4 +248,4 @@ Task<Tunnel> open_tunnel(std::unique_ptr<Connection> connection, Url url, std::v
     co_return tunnel;
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

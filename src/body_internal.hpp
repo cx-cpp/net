@@ -7,7 +7,7 @@
 #include <system_error>
 
 // A request body that a handler taking http::Body reads itself, over HTTP/1.1.
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 // The unread part of a streamed request body. buffer holds what was received after the head.
 struct Incoming {
@@ -24,7 +24,7 @@ struct Incoming {
     BodyPace pace{};
 };
 
-[[noreturn]] inline void cut_short() { throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short"); }
+[[noreturn]] inline void cut_short() { throw std::system_error(std::make_error_code(std::errc::connection_reset), "net: the request body was cut short"); }
 
 // Returns as soon as there is something, within Timeouts::body.
 template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &stream, Incoming &in) {
@@ -65,8 +65,8 @@ template <class Stream> Task<std::optional<std::string>> receive_piece(Stream &s
 
 // One call of Body::next(). The stream and the buffer are touched only while the handler has not returned.
 template <class Stream> Task<std::optional<std::string>> read_piece(Stream &stream, std::shared_ptr<Incoming> in) {
-    if (in->closed) throw std::logic_error("itda: http::Body used after its handler returned");
-    if (in->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
+    if (in->closed) throw std::logic_error("net: http::Body used after its handler returned");
+    if (in->reading) throw std::logic_error("net: http::Body::next() called while another call is waiting");
     if (in->error) std::rethrow_exception(in->error);
     if (in->done) co_return std::nullopt;
     in->reading = true;
@@ -108,4 +108,4 @@ template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
     }
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

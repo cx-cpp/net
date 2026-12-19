@@ -1,5 +1,5 @@
 #include "../src/hpack.hpp"
-#include "ieum/itda/http.hpp"
+#include "ieum/net/http.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <cstdio>
@@ -14,7 +14,7 @@
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::itda;
+using namespace ieum::net;
 using namespace std::chrono_literals;
 using http::Request, http::Response;
 
@@ -237,7 +237,7 @@ std::string post(std::uint32_t id, const std::string &path, const std::vector<st
 
 void test_streamed_responses() {
     namespace fs = std::filesystem;
-    const auto dir = fs::temp_directory_path() / ("itda-h2-" + std::to_string(::getpid()));
+    const auto dir = fs::temp_directory_path() / ("net-h2-" + std::to_string(::getpid()));
     fs::create_directories(dir);
     const std::string big(300'000, 'f');
     {
@@ -383,8 +383,8 @@ void test_streamed_body_rate() {
 }
 
 Task<Response> wait_long(Request, State<Uploads> seen) {
-    try { co_await ieum::itda::sleep_for(std::chrono::seconds(30)); }
-    catch (const ieum::itda::Cancelled &) { ++seen->failed; throw; }
+    try { co_await ieum::net::sleep_for(std::chrono::seconds(30)); }
+    catch (const ieum::net::Cancelled &) { ++seen->failed; throw; }
     co_return Response::text("done");
 }
 

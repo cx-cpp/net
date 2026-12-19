@@ -1,16 +1,16 @@
 # 10. WebSocket
 
-WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. itda는 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
+WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. net은 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
-itda::Async<> echo(http::WebSocket ws) {
+net::Async<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive())   // 연결이 끝나면 std::nullopt
         co_await ws.send("echo: " + *message);
 }
@@ -62,7 +62,7 @@ ws.onopen = () => ws.send("hello");
 ## 여러 명에게 보내기: `http::Group`
 
 ```cpp
-itda::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
+net::Async<> chat(http::Request request, http::WebSocket ws, http::Group room) {
     const std::string name = request.param("name");
     room.add(ws);                                   // 연결이 끝나면 저절로 빠집니다
     while (auto message = co_await ws.receive())
@@ -147,7 +147,7 @@ std::string agreed = ws.protocol();                      // 합의하지 않았�
 
 ## 압축
 
-[압축 모듈](01-install.md)(`ITDA_ZLIB=ON`)을 링크하고 `<ieum/itda/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
+[압축 모듈](01-install.md)(`IEUM_NET_ZLIB=ON`)을 링크하고 `<ieum/net/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
 
 - 메시지마다 따로 압축합니다. 연결마다 압축 상태를 보관하지 않으므로 메모리가 늘지 않지만, 비슷한 짧은 메시지를 반복하면 압축률이 낮습니다.
 - 64바이트보다 짧거나 압축해도 줄지 않는 메시지는 그대로 보냅니다.

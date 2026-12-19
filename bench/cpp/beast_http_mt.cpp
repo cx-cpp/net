@@ -47,7 +47,7 @@ tcp::acceptor listen(asio::io_context &io, unsigned short port, bool reuse_port)
 
 // Usage: beast_http_mt <port> <threads> shared|reuseport
 // shared:    one io_context run by <threads> threads (Asio's usual multi-threaded model)
-// reuseport: one io_context and one SO_REUSEPORT acceptor per thread (the model itda uses)
+// reuseport: one io_context and one SO_REUSEPORT acceptor per thread (the model net uses)
 int main(int, char **argv) {
     const auto port = static_cast<unsigned short>(std::atoi(argv[1]));
     const int threads = std::atoi(argv[2]);

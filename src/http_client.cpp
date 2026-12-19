@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <sys/socket.h>
 
-namespace ieum::itda::http {
+namespace ieum::net::http {
 
 namespace detail {
 
@@ -21,7 +21,7 @@ bool value_ok(std::string_view s) noexcept { return std::ranges::none_of(s, [](u
 
 Url parse_url(const std::string &url) {
     const bool tls = url.starts_with("https://");
-    if (!tls && !url.starts_with("http://")) throw std::invalid_argument("itda: URL must start with http:// or https://");
+    if (!tls && !url.starts_with("http://")) throw std::invalid_argument("net: URL must start with http:// or https://");
     std::string rest = url.substr(tls ? 8 : 7);
     rest.erase(std::min(rest.find('#'), rest.size()));
     const auto slash = rest.find_first_of("/?");
@@ -36,7 +36,7 @@ Url parse_url(const std::string &url) {
     const auto close = bracketed ? out.authority.find(']') : std::string::npos;
     auto colon = out.authority.rfind(':');
     if (bracketed) {
-        if (close == std::string::npos || (close + 1 != out.authority.size() && out.authority[close + 1] != ':')) throw std::invalid_argument("itda: bad URL: " + url);
+        if (close == std::string::npos || (close + 1 != out.authority.size() && out.authority[close + 1] != ':')) throw std::invalid_argument("net: bad URL: " + url);
         out.host = out.authority.substr(1, close - 1);
         colon = close + 1 == out.authority.size() ? std::string::npos : close + 1;
     } else out.host = out.authority.substr(0, colon);
@@ -46,14 +46,14 @@ Url parse_url(const std::string &url) {
         const std::string_view digits = std::string_view(out.authority).substr(colon + 1);
         unsigned port = 0;
         const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), port);
-        if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || port == 0 || port > 65535) throw std::invalid_argument("itda: bad port in URL");
+        if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || port == 0 || port > 65535) throw std::invalid_argument("net: bad port in URL");
         out.port = static_cast<std::uint16_t>(port);
     }
-    if (out.host.empty() || bad_host || !visible(out.authority) || !visible(out.target) || out.authority.find('@') != std::string::npos) throw std::invalid_argument("itda: bad URL: " + url);
+    if (out.host.empty() || bad_host || !visible(out.authority) || !visible(out.target) || out.authority.find('@') != std::string::npos) throw std::invalid_argument("net: bad URL: " + url);
     return out;
 }
 
-[[noreturn]] void malformed(const char *why) { throw std::runtime_error(std::string("itda: malformed response: ") + why); }
+[[noreturn]] void malformed(const char *why) { throw std::runtime_error(std::string("net: malformed response: ") + why); }
 
 // Parses "HTTP/1.x SSS reason" and the header lines of text (which ends with an empty line).
 Response parse_response_head(std::string_view text) {
@@ -89,16 +89,16 @@ std::size_t content_length(const Response &response, std::size_t max_body) {
         if (h.value.empty() || error != std::errc{} || end != h.value.data() + h.value.size() || (found && *found != n)) malformed("bad Content-Length");
         found = n;
     }
-    if (found && *found > max_body) throw std::runtime_error("itda: response body is larger than max_response_body");
+    if (found && *found > max_body) throw std::runtime_error("net: response body is larger than max_response_body");
     return found.value_or(no_length);
 }
 
 void check_request(const std::string &method, const ClientOptions &options) {
-    if (!is_token(method)) throw std::invalid_argument("itda: bad method");
+    if (!is_token(method)) throw std::invalid_argument("net: bad method");
     for (const auto &h : options.headers) {
-        if (h.name.empty() || !visible(h.name) || h.name.find(':') != std::string::npos || !value_ok(h.value)) throw std::invalid_argument("itda: bad header: " + h.name);
+        if (h.name.empty() || !visible(h.name) || h.name.find(':') != std::string::npos || !value_ok(h.value)) throw std::invalid_argument("net: bad header: " + h.name);
         for (const char *own : {"host", "content-length", "transfer-encoding", "connection"})
-            if (iequals(h.name, own)) throw std::invalid_argument("itda: the client sets the " + h.name + " header itself");
+            if (iequals(h.name, own)) throw std::invalid_argument("net: the client sets the " + h.name + " header itself");
     }
 }
 
@@ -182,7 +182,7 @@ struct PlainConnection : detail::Connection {
 Task<std::unique_ptr<detail::Connection>> detail::open_connection(const Url &url, const ClientOptions &options, Deadline deadline) {
     if (!url.tls) co_return std::make_unique<PlainConnection>(co_await connect(options.unix_socket.empty() ? url.host : "unix:" + options.unix_socket, url.port, deadline));
     const auto https = g_https.load();
-    if (!https) throw std::invalid_argument("itda: https needs the TLS module: link ieum::itda_tls and include ieum/itda/tls.hpp");
+    if (!https) throw std::invalid_argument("net: https needs the TLS module: link ieum::net_tls and include ieum/net/tls.hpp");
     co_return co_await https(url.host, url.port, options, deadline);
 }
 
@@ -248,7 +248,7 @@ void unpack(const detail::Codec &codec, Response &response, std::size_t max_body
     if (response.body.empty() || !(detail::iequals(encoding, "gzip") || detail::iequals(encoding, "x-gzip") || detail::iequals(encoding, "deflate"))) return;
     std::string plain;
     const auto result = codec.inflate_body(encoding, response.body, plain, max_body);
-    if (result == detail::Inflated::too_large) throw std::runtime_error("itda: response body is larger than max_response_body");
+    if (result == detail::Inflated::too_large) throw std::runtime_error("net: response body is larger than max_response_body");
     if (result != detail::Inflated::ok) detail::malformed("bad compressed body");
     response.body = std::move(plain);
     std::erase_if(response.headers, [](const Header &h) { return detail::iequals(h.name, "content-encoding") || detail::iequals(h.name, "content-length"); });
@@ -313,4 +313,4 @@ Task<Response> Client::fetch(std::string method, std::string url, std::string bo
     return request_following(std::move(method), std::move(url), std::move(body), std::move(options), pool_);
 }
 
-} // namespace ieum::itda::http
+} // namespace ieum::net::http

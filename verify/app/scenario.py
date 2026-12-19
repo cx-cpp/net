@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Starts itda_verify_app and uses it the way people would, printing what was done and what came back.
+"""Starts net_verify_app and uses it the way people would, printing what was done and what came back.
 
-usage: scenario.py [path to itda_verify_app] [--soak MINUTES | --browser [SCREENSHOT.png]]
+usage: scenario.py [path to net_verify_app] [--soak MINUTES | --browser [SCREENSHOT.png]]
 
 --browser uses a real headless Chromium instead (browser.js; NODE_PATH has to reach the playwright package).
 """
@@ -13,7 +13,7 @@ from check import check, make_certificates, results, run, section  # noqa: E402
 
 args = sys.argv[1:]
 minutes = float(args[args.index("--soak") + 1]) if "--soak" in args else 0
-binary = os.path.abspath(args[0] if args and not args[0].startswith("--") else "build/itda_verify_app")
+binary = os.path.abspath(args[0] if args and not args[0].startswith("--") else "build/net_verify_app")
 PORT = 9400
 
 class Service:
@@ -151,7 +151,7 @@ def once(service, work, soaking):
     section("페이지")
     for option in ("--http2", "--http1.1"):
         status, version, body = service.curl("/", option)
-        check(f"첫 페이지 (HTTP/{version})", "GET /", f"{status}, {len(body)}바이트", status == 200 and b"itda app" in body)
+        check(f"첫 페이지 (HTTP/{version})", "GET /", f"{status}, {len(body)}바이트", status == 200 and b"net app" in body)
     section("채팅 (상대: Node 내장 WebSocket, HTTP/2 클라이언트)")
     chat(service)
     section("파일 공유")
@@ -197,7 +197,7 @@ def browser(service):
     if r.returncode or not r.stdout: check("브라우저 실행", "node browser.js", r.stderr[-600:], False)
 
 def main():
-    work = tempfile.mkdtemp(prefix="itda-app-", dir=os.path.dirname(binary))
+    work = tempfile.mkdtemp(prefix="net-app-", dir=os.path.dirname(binary))
     service = Service(work)
     try:
         if "--browser" in args:

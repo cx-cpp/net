@@ -1,4 +1,4 @@
-# itda 장시간 부하 시험
+# net 장시간 부하 시험
 
 서버를 정상 요청과 비정상 클라이언트로 계속 두들기면서 메모리, fd, 연결, 스레드 수가 늘어나는지 확인한 기록입니다. 측정일은 2026-12-13~14입니다.
 
@@ -19,14 +19,14 @@
 
 CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 TLS 모듈을 함께 씁니다. 라이브러리 커밋은 `9182c83`입니다. 그 뒤에 바뀐 라이브러리 코드(핸들러 등록 검사, WebSocket 프로토콜 위반 시 연결 종료 등)는 이 시험에 들어 있지 않습니다. 서버, 부하, 측정이 한 대의 loopback에서 동시에 돌았습니다.
 
-**서버** (`libs/itda/soak/server.cpp`)
+**서버** (`libs/net/soak/server.cpp`)
 
 - HTTP(9100)는 스레드 4개, HTTPS(9101)는 별도 스레드 1개입니다. HTTPS 인증서는 20초마다 다시 읽습니다.
 - 시간 제한을 짧게 줬습니다. `idle` 5초, `header` 2초, `body` 3초, `write` 5초, `handler` 1초, `ping` 5초. 제한에 걸려 닫히는 경로를 계속 지나가게 하려는 것입니다.
 - 미들웨어: CORS, 요청 수 제한, 거절하는 gate, 응답을 고치는 around.
 - 경로: 일반 응답, echo, JSON, 예외, 대기, 제한을 넘기는 핸들러, 업로드, 스트리밍 응답, 파일(300 KB), 로그인(비밀번호 검사와 세션), 와일드카드, multipart, 같은 서버를 호출하는 클라이언트(HTTP, HTTPS), WebSocket echo와 채팅.
 
-**부하** (`libs/itda/soak/load.py`)
+**부하** (`libs/net/soak/load.py`)
 
 | 종류 | 내용 |
 |---|---|
@@ -34,7 +34,7 @@ CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 T
 | 비정상 | 도중에 끊기(FIN과 RST), 쓰레기 바이트, slowloris, 응답을 읽지 않기, 업로드 중단, 깨진 TLS 핸드셰이크, WebSocket 비정상 종료와 무응답 |
 | 처리량 | 4시간 시험에만: `wrk` 400연결 30초(작은 응답)와 100연결 20초(300 KB 파일)를 번갈아 실행, 사이에 30초 휴지 |
 
-**측정** (`libs/itda/soak/monitor.sh`): 30초마다 RSS, fd 수, 스레드 수와 포트 9100의 TCP 소켓 상태를 기록했습니다. 9101의 소켓은 세지 않았습니다.
+**측정** (`libs/net/soak/monitor.sh`): 30초마다 RSS, fd 수, 스레드 수와 포트 9100의 TCP 소켓 상태를 기록했습니다. 9101의 소켓은 세지 않았습니다.
 
 ## 결과 (일반 빌드 4시간)
 
@@ -65,7 +65,7 @@ CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 T
 | 세션 확인 | 836,052 |
 | multipart 업로드 | 832,201 (스트리밍 multipart도 832,201) |
 | 중간에 끊은 요청 | 828,374 |
-| HTTPS 요청 | 310,397 (itda 클라이언트의 TLS 요청도 310,397) |
+| HTTPS 요청 | 310,397 (net 클라이언트의 TLS 요청도 310,397) |
 | HTTP/2 | 265,610 |
 | 업로드 중단 | 249,793 |
 | 요청 수 제한 확인 | 115,882 (429 응답 57,936) |
@@ -111,18 +111,18 @@ CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 T
 
 ## 실행 방법
 
-TLS와 압축 모듈까지 켠 라이브러리를 먼저 빌드하세요(`-DITDA_TLS=ON -DITDA_ZLIB=ON`).
+TLS와 압축 모듈까지 켠 라이브러리를 먼저 빌드하세요(`-DIEUM_NET_TLS=ON -DIEUM_NET_ZLIB=ON`).
 
 ```sh
-g++ -std=c++20 -O2 -pthread -Ilibs/itda/include -Iinclude libs/itda/soak/server.cpp \
-    build/libs/itda/libieum_itda_zlib.a build/libs/itda/libieum_itda_tls.a build/libs/itda/libieum_itda.a \
+g++ -std=c++20 -O2 -pthread -Ilibs/net/include -Iinclude libs/net/soak/server.cpp \
+    build/libs/net/libieum_net_zlib.a build/libs/net/libieum_net_tls.a build/libs/net/libieum_net.a \
     -lssl -lcrypto -lz -o soak_server
 mkdir www && head -c 300000 /dev/urandom > www/big.bin && echo small > www/small.txt
 openssl req -x509 -newkey rsa:2048 -nodes -keyout www/key.pem -out www/cert.pem -days 7 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost
 ./soak_server www &
-libs/itda/soak/monitor.sh $! 14500 > monitor.csv &               # 서버 PID, 초
-SOAK_CA=www/cert.pem python3 libs/itda/soak/load.py 14400        # 초. 1분마다 횟수를 출력합니다.
+libs/net/soak/monitor.sh $! 14500 > monitor.csv &               # 서버 PID, 초
+SOAK_CA=www/cert.pem python3 libs/net/soak/load.py 14400        # 초. 1분마다 횟수를 출력합니다.
 ```
 
 - `load.py`가 `BAD`로 시작하는 항목을 출력하면 예상과 다른 응답입니다.

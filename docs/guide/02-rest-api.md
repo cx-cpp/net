@@ -28,12 +28,12 @@ FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GI
 FetchContent_MakeAvailable(ieum)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda)
+target_link_libraries(myserver PRIVATE ieum::net)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -41,35 +41,35 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 코드
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 using http::Request, http::Response;
 
-// 응답과 저장에 쓰는 할 일입니다. ITDA_JSON에 적은 멤버가 JSON의 키가 됩니다.
+// 응답과 저장에 쓰는 할 일입니다. IEUM_JSON에 적은 멤버가 JSON의 키가 됩니다.
 struct Todo {
     std::int64_t id = 0;
     std::string title;
 };
-ITDA_JSON(Todo, id, title)
+IEUM_JSON(Todo, id, title)
 
 // 추가와 수정 요청의 본문입니다.
 struct NewTodo {
     std::string title;
 };
-ITDA_JSON(NewTodo, title)
+IEUM_JSON(NewTodo, title)
 
 struct App {
     std::map<std::int64_t, Todo> todos;
@@ -84,40 +84,40 @@ std::string title_of(const Request &request) {
 }
 
 // 경로의 :id를 꺼냅니다. 그런 할 일이 없으면 404로 응답합니다.
-std::int64_t id_of(const Request &request, itda::State<App> app) {
+std::int64_t id_of(const Request &request, net::State<App> app) {
     const std::int64_t id = request.param_int("id");
     if (!app->todos.contains(id)) throw http::Error(404, "no such todo");
     return id;
 }
 
-Response list_todos(itda::State<App> app) {
+Response list_todos(net::State<App> app) {
     std::vector<Todo> list;
     for (const auto &[id, todo] : app->todos) list.push_back(todo);
     return Response::json(list);
 }
 
-Response get_todo(Request request, itda::State<App> app) { return Response::json(app->todos[id_of(request, app)]); }
+Response get_todo(Request request, net::State<App> app) { return Response::json(app->todos[id_of(request, app)]); }
 
-Response add_todo(Request request, itda::State<App> app) {
+Response add_todo(Request request, net::State<App> app) {
     const Todo todo{app->next_id, title_of(request)};
     ++app->next_id;
     app->todos[todo.id] = todo;
     return Response::json(todo, 201);
 }
 
-Response update_todo(Request request, itda::State<App> app) {
+Response update_todo(Request request, net::State<App> app) {
     Todo &todo = app->todos[id_of(request, app)];
     todo.title = title_of(request);
     return Response::json(todo);
 }
 
-Response delete_todo(Request request, itda::State<App> app) {
+Response delete_todo(Request request, net::State<App> app) {
     app->todos.erase(id_of(request, app));
     return Response::text("", 204);
 }
 
 int main() {
-    itda::State<App> app;
+    net::State<App> app;
 
     http::Router router;
     router.get("/todos", list_todos, app)
@@ -155,12 +155,12 @@ $ curl http://localhost:8080/todos/1
 
 ## 알아 둘 것
 
-- `itda::State<App>`은 모든 핸들러가 함께 쓰는 객체입니다. 등록할 때 함수 뒤에 넘깁니다.
-- `ITDA_JSON(타입, 멤버...)`를 적은 구조체는 `request.json<타입>()`으로 읽고 `Response::json(값)`으로 보냅니다. 멤버가 빠졌거나 타입이 다르면 저절로 400입니다. 구조체로 만들지 않고 `request.json()["title"].as_string()`처럼 읽을 수도 있습니다.
+- `net::State<App>`은 모든 핸들러가 함께 쓰는 객체입니다. 등록할 때 함수 뒤에 넘깁니다.
+- `IEUM_JSON(타입, 멤버...)`를 적은 구조체는 `request.json<타입>()`으로 읽고 `Response::json(값)`으로 보냅니다. 멤버가 빠졌거나 타입이 다르면 저절로 400입니다. 구조체로 만들지 않고 `request.json()["title"].as_string()`처럼 읽을 수도 있습니다.
 - `throw http::Error(상태, 메시지)`는 그 상태와 `{"error": 메시지}`로 응답합니다. 잘못된 JSON과 정수가 아닌 `:id`는 저절로 400이 됩니다.
 - 할 일은 메모리에만 있어 서버를 끄면 사라집니다.
 - `http::run`에 `.threads`를 2 이상 지정하면 `App`을 `std::mutex`로 보호해야 합니다.
-- 데이터베이스처럼 기다려야 하는 블로킹 호출은 [`itda::offload`](../usage/04-http-server.md#블로킹-작업-넘기기-itdaoffload)로 넘기세요.
+- 데이터베이스처럼 기다려야 하는 블로킹 호출은 [`net::offload`](../usage/04-http-server.md#블로킹-작업-넘기기-netoffload)로 넘기세요.
 
 자세한 내용은 [HTTP 서버 사용법](../usage/04-http-server.md)과 [JSON 사용법](../usage/09-json.md)에 있습니다.
 

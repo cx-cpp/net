@@ -20,12 +20,12 @@ FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GI
 FetchContent_MakeAvailable(ieum)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda)
+target_link_libraries(myserver PRIVATE ieum::net)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -33,19 +33,19 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## 서버
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
-itda::Async<> chat(http::WebSocket ws, http::Group room) {
+net::Async<> chat(http::WebSocket ws, http::Group room) {
     room.add(ws);                            // 연결이 끝나면 저절로 빠집니다
     while (auto message = co_await ws.receive())
         room.post(*message);                 // 모두에게 보냅니다

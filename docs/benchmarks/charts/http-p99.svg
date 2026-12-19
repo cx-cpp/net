@@ -6,8 +6,8 @@
 <text x="94" y="71" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
 <path d="M100 58h4.7q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Rust hyper: 0.74 ms</title></path>
 <text x="114.7" y="71" fill="#52514e">0.74</text>
-<text x="94" y="97" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M100 84h4.8q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>itda: 0.75 ms</title></path>
+<text x="94" y="97" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M100 84h4.8q4 0 4 4v10q0 4 -4 4H100z" fill="#2a78d6"><title>net: 0.75 ms</title></path>
 <text x="114.8" y="97" fill="#52514e">0.75</text>
 <text x="94" y="123" text-anchor="end" fill="#0b0b0b">Boost.Beast</text>
 <path d="M100 110h10.2q4 0 4 4v10q0 4 -4 4H100z" fill="#b4b2aa"><title>Boost.Beast: 1.21 ms</title></path>
@@ -20,8 +20,8 @@
 <text x="140.2" y="175" fill="#52514e">2.91</text>
 <text x="520" y="46" fill="#52514e">연결 512개</text>
 <line x1="520" y1="54" x2="520" y2="190" stroke="#c3c2b7"/>
-<text x="514" y="71" text-anchor="end" fill="#0b0b0b">itda</text>
-<path d="M520 58h62.7q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>itda: 5.68 ms</title></path>
+<text x="514" y="71" text-anchor="end" fill="#0b0b0b">net</text>
+<path d="M520 58h62.7q4 0 4 4v10q0 4 -4 4H520z" fill="#2a78d6"><title>net: 5.68 ms</title></path>
 <text x="592.7" y="71" fill="#52514e">5.68</text>
 <text x="514" y="97" text-anchor="end" fill="#0b0b0b">Rust hyper</text>
 <path d="M520 84h63.3q4 0 4 4v10q0 4 -4 4H520z" fill="#b4b2aa"><title>Rust hyper: 5.73 ms</title></path>

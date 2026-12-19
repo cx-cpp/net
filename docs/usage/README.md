@@ -1,8 +1,8 @@
-# itda 사용법
+# net 사용법
 
 ## 개요
 
-itda는 C++20 표준을 기반으로 개발한 네트워크 라이브러리입니다. TCP 통신, HTTP 서버와 클라이언트, TLS, JSON 처리를 지원합니다.
+net은 C++20 표준을 기반으로 개발한 네트워크 라이브러리입니다. TCP 통신, HTTP 서버와 클라이언트, TLS, JSON 처리를 지원합니다.
 
 입출력은 이벤트 루프(event loop)를 기반으로 처리합니다. 이벤트 루프는 여러 연결의 입출력 준비 상태를 감시하고, 준비된 연결의 작업을 실행하는 반복 구조입니다. 대기가 필요한 작업은 코루틴(coroutine)으로 작성합니다. 코루틴은 실행을 중단했다가 이어서 실행할 수 있는 함수입니다.
 
@@ -11,15 +11,15 @@ itda는 C++20 표준을 기반으로 개발한 네트워크 라이브러리입�
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 
-namespace itda = ieum::itda;
-using itda::http::Response;
+namespace net = ieum::net;
+using net::http::Response;
 
 Response hello() { return Response::text("hello\n"); }
 
 int main() {
-    itda::http::run(8080, hello);
+    net::http::run(8080, hello);
 }
 ```
 
@@ -28,7 +28,7 @@ $ curl localhost:8080/
 hello
 ```
 
-이 문서의 예제는 별칭 `namespace itda = ieum::itda;`를 사용합니다. 라이브러리는 별칭을 선언하지 않습니다.
+이 문서의 예제는 별칭 `namespace net = ieum::net;`를 사용합니다. 라이브러리는 별칭을 선언하지 않습니다.
 
 ## 목차
 
@@ -58,7 +58,7 @@ hello
 | HTTP 클라이언트 | `http://`, `https://`, 연결 재사용(`http::Client`), 리다이렉트(선택), HTTP/2(선택), HTTP/2 위의 WebSocket(선택) | 파이프라이닝 |
 | TLS | TLS 1.2, TLS 1.3, SNI, 필수·선택 클라이언트 인증서(mTLS), CRL, OCSP stapling, kTLS(선택) | OCSP 서버에 직접 조회, 클라이언트 인증서의 OCSP |
 | 동시성 | 스레드별 이벤트 루프, 스레드 풀로 작업 넘기기, 핸들러 실행 시간 제한, 핸들러의 대기 취소 | 임의 작업의 취소 |
-| JSON | 값 타입, 구조체 변환(`ITDA_JSON`) | 멤버를 적지 않는 자동 변환 |
+| JSON | 값 타입, 구조체 변환(`IEUM_JSON`) | 멤버를 적지 않는 자동 변환 |
 
 ## 요구 사항
 

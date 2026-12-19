@@ -1,10 +1,10 @@
-#include "ieum/itda/tcp.hpp"
+#include "ieum/net/tcp.hpp"
 #include <array>
 #include <cstdio>
 #include <string>
 #include <system_error>
 
-using namespace ieum::itda;
+using namespace ieum::net;
 
 // Upper-cases each line; a client that stays silent for 5 seconds is disconnected.
 Async<> session(TcpStream stream) {

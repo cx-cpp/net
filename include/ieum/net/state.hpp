@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace ieum::itda {
+namespace ieum::net {
 
 template <class T> class State {
 public:
@@ -25,4 +25,4 @@ private:
     std::shared_ptr<T> value_;
 };
 
-} // namespace ieum::itda
+} // namespace ieum::net

@@ -6,7 +6,7 @@
 #include <charconv>
 #include <cstring>
 
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 using namespace h2;
 
@@ -433,7 +433,7 @@ Task<std::size_t> H2::tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> st
     stream->timed = false;
     while (stream->inbox.empty() && !stream->remote_closed && !stream->reset && !stream->timed) co_await stream->arrived.wait();
     stream->tunnel_deadline = no_deadline;
-    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the WebSocket stream was reset");
+    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "net: the WebSocket stream was reset");
     if (const auto n = std::min(buffer.size(), stream->inbox.size())) {
         std::memcpy(buffer.data(), stream->inbox.data(), n);
         stream->inbox.erase(0, n);
@@ -444,18 +444,18 @@ Task<std::size_t> H2::tunnel_read(std::uint32_t id, std::shared_ptr<H2Stream> st
         co_return n;
     }
     if (stream->remote_closed) co_return 0;
-    throw std::system_error(std::make_error_code(std::errc::timed_out), "itda: nothing from the WebSocket peer");
+    throw std::system_error(std::make_error_code(std::errc::timed_out), "net: nothing from the WebSocket peer");
 }
 
 Task<> H2::tunnel_write(std::uint32_t id, std::shared_ptr<H2Stream> stream, std::span<const std::byte> data) {
     if (!co_await send_data(id, stream, {reinterpret_cast<const char *>(data.data()), data.size()}, false))
-        throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the WebSocket stream was reset");
+        throw std::system_error(std::make_error_code(std::errc::connection_reset), "net: the WebSocket stream was reset");
 }
 
 Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr<H2Stream> stream) {
     // A Body that outlives its handler must not reach for the connection.
-    if (stream->closed) throw std::logic_error("itda: http::Body used after its handler returned");
-    if (stream->reading) throw std::logic_error("itda: http::Body::next() called while another call is waiting");
+    if (stream->closed) throw std::logic_error("net: http::Body used after its handler returned");
+    if (stream->reading) throw std::logic_error("net: http::Body::next() called while another call is waiting");
     if (std::exchange(stream->expect_continue, false) && stream->inbox.empty() && !stream->remote_closed && !stream->reset) send_continue(id);
     stream->reading = true;
     const auto start = Clock::now();
@@ -465,7 +465,7 @@ Task<std::optional<std::string>> H2::read_body(std::uint32_t id, std::shared_ptr
     stream->read_deadline = no_deadline;
     if (stream->closed) wake(*stream); // the handler returned and waits for this call
     if (stream->too_large) throw Error(413, "request body too large");
-    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "itda: the request body was cut short");
+    if (stream->reset) throw std::system_error(std::make_error_code(std::errc::connection_reset), "net: the request body was cut short");
     if (stream->inbox.empty()) co_return std::nullopt;
     std::string piece = std::exchange(stream->inbox, {});
     stream->pace.took(Clock::now() - start, piece.size());
@@ -650,4 +650,4 @@ Deadline H2::next_deadline() const {
     return now + std::clamp(std::min({timeouts_.body, timeouts_.body_rate_window, timeouts_.write, timeouts_.header, timeouts_.ping.count() ? timeouts_.ping : timeouts_.body}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

@@ -1,4 +1,4 @@
-// The HTTP/2 server that itda's client is checked against: Node's own, h2c on one port and TLS on another.
+// The HTTP/2 server that net's client is checked against: Node's own, h2c on one port and TLS on another.
 // Two more TLS ports echo WebSockets: one over HTTP/2 (extended CONNECT), one that takes them over HTTP/1.1 only.
 // usage: node h2_origin.js <certificate dir>; prints the four ports.
 const http2 = require('http2'), fs = require('fs'), zlib = require('zlib'), crypto = require('crypto');

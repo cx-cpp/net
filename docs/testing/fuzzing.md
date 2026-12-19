@@ -1,6 +1,6 @@
-# itda 퍼징
+# net 퍼징
 
-libFuzzer로 itda에 무작위 입력을 넣어 크래시, 메모리 오류, 잘못된 결과를 찾은 기록입니다. 측정일은 2026-12-11입니다.
+libFuzzer로 net에 무작위 입력을 넣어 크래시, 메모리 오류, 잘못된 결과를 찾은 기록입니다. 측정일은 2026-12-11입니다.
 
 ## 요약
 
@@ -54,7 +54,7 @@ CPU는 Intel i7-9750H(6코어), 컴파일러는 clang 18.1.3입니다. 처음 8�
 
 ## 커버리지
 
-위 실행으로 늘어난 입력 모음을 다시 실행해 측정한 줄 커버리지입니다. `libs/itda`의 `src`와 `include` 전체에서 92.3%입니다.
+위 실행으로 늘어난 입력 모음을 다시 실행해 측정한 줄 커버리지입니다. `libs/net`의 `src`와 `include` 전체에서 92.3%입니다.
 
 | 파일 | 줄 | 파일 | 줄 |
 |---|---|---|---|
@@ -129,14 +129,14 @@ clang과 libFuzzer가 필요합니다.
 sudo apt-get install -y clang libclang-rt-18-dev
 cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DIEUM_FUZZ=ON -DIEUM_BUILD_TESTS=OFF -DIEUM_BUILD_EXAMPLES=OFF
 cmake --build build-fuzz -j
-# TLS 대상(tls, fetch)은 -DITDA_TLS=ON, threads 대상은 -DIEUM_FUZZ_THREADS=ON을 추가해 따로 빌드합니다.
-python3 libs/itda/fuzz/seeds.py corpus
-build-fuzz/libs/itda/itda_fuzz_server -max_total_time=3600 -timeout=10 -dict=libs/itda/fuzz/http.dict corpus/server
+# TLS 대상(tls, fetch)은 -DIEUM_NET_TLS=ON, threads 대상은 -DIEUM_FUZZ_THREADS=ON을 추가해 따로 빌드합니다.
+python3 libs/net/fuzz/seeds.py corpus
+build-fuzz/libs/net/net_fuzz_server -max_total_time=3600 -timeout=10 -dict=libs/net/fuzz/http.dict corpus/server
 ```
 
 - 대상 이름을 바꿔 가며 실행하세요: `server`, `socket`, `files`, `split`, `hpack`, `json`, `client`, `message`, `multipart`, `tls`, `fetch`, `compress`, `threads`.
 - `threads`는 `-timeout=0`으로 실행하세요. 타이머 신호가 있으면 ThreadSanitizer가 잘못된 경고를 냅니다. `-dict` 옵션은 필요 없습니다.
 - 문제를 찾으면 `crash-...` 파일이 남습니다. 대상 프로그램에 그 파일을 인자로 주면 재현됩니다.
-- 고친 뒤에는 `libs/itda/tests`에 회귀 테스트를 추가하세요.
+- 고친 뒤에는 `libs/net/tests`에 회귀 테스트를 추가하세요.
 - CI는 push마다 대상 12개를 45초씩 실행합니다. 코드를 크게 바꾼 뒤에는 길게 실행하세요.
 - 입력 모음(`corpus`)은 저장소에 넣지 않았습니다. 새로 실행하면 `seeds.py`의 시작 입력부터 다시 늘어납니다.

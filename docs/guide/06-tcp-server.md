@@ -20,12 +20,12 @@ FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GI
 FetchContent_MakeAvailable(ieum)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::itda)
+target_link_libraries(myserver PRIVATE ieum::net)
 ```
 
 ### 첫 빌드
 
-서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 itda를 내려받아 컴파일하므로 시간이 걸립니다.
+서버 코드를 쓰기 전에 빈 `main.cpp`로 한 번 빌드합니다. 이때 net을 내려받아 컴파일하므로 시간이 걸립니다.
 
 ```sh
 echo 'int main() {}' > main.cpp
@@ -33,23 +33,23 @@ cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ```
 
-오류 없이 끝나면 itda의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
+오류 없이 끝나면 net의 헤더를 쓸 수 있습니다. `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`은 편집기가 헤더를 찾게 해 줍니다.
 
 ## TCP 코드
 
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/itda/tcp.hpp>
+#include <ieum/net/tcp.hpp>
 #include <array>
 #include <string>
 
-namespace itda = ieum::itda;
+namespace net = ieum::net;
 
-itda::Async<> session(itda::TcpStream stream) {
+net::Async<> session(net::TcpStream stream) {
     std::array<char, 1024> chunk;
     std::string pending;
-    while (auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), itda::Clock::now() + std::chrono::seconds(60))) {
+    while (auto n = co_await stream.read_some(std::as_writable_bytes(std::span(chunk)), net::Clock::now() + std::chrono::seconds(60))) {
         pending.append(chunk.data(), n);
         for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
             const std::string line = pending.substr(0, end + 1);
@@ -60,13 +60,13 @@ itda::Async<> session(itda::TcpStream stream) {
     }
 }
 
-itda::Async<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
+net::Async<> serve(net::EventLoop &loop, net::TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 
 int main() {
-    itda::EventLoop loop;
-    itda::TcpListener listener(loop, "127.0.0.1", 9000);
+    net::EventLoop loop;
+    net::TcpListener listener(loop, "127.0.0.1", 9000);
     loop.spawn(serve(loop, listener));
     loop.run();
 }
@@ -99,11 +99,11 @@ hello
 UDP는 연결 없이 데이터그램(한 덩어리의 메시지)을 주고받습니다. 도착이 보장되지 않는 대신 가볍습니다. 받은 것을 그대로 돌려주는 서버입니다. `main.cpp`를 아래 코드로 바꾸고 `cmake --build build -j`로 다시 빌드한 뒤 `./build/myserver`를 실행하세요.
 
 ```cpp
-#include <ieum/itda/udp.hpp>
+#include <ieum/net/udp.hpp>
 
-namespace itda = ieum::itda;
+namespace net = ieum::net;
 
-itda::Async<> echo(itda::UdpSocket &socket) {
+net::Async<> echo(net::UdpSocket &socket) {
     while (true) {
         const auto in = co_await socket.receive();
         co_await socket.send_to(in.data, in.host, in.port);
@@ -111,8 +111,8 @@ itda::Async<> echo(itda::UdpSocket &socket) {
 }
 
 int main() {
-    itda::EventLoop loop;
-    itda::UdpSocket socket(loop, "127.0.0.1", 9001);
+    net::EventLoop loop;
+    net::UdpSocket socket(loop, "127.0.0.1", 9001);
     loop.spawn(echo(socket));
     loop.run();
 }

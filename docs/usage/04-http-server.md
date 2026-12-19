@@ -1,17 +1,17 @@
 # 4. HTTP 서버
 
-itda의 HTTP 서버는 경로에 등록한 함수를 요청마다 호출합니다. 이 함수를 핸들러(handler)라고 합니다. 서버는 HTTP/2, HTTP/1.1, HTTP/1.0을 지원합니다. keep-alive(연결 하나로 여러 요청 처리)와 pipelining(응답을 기다리지 않고 보낸 요청 처리)을 지원합니다.
+net의 HTTP 서버는 경로에 등록한 함수를 요청마다 호출합니다. 이 함수를 핸들러(handler)라고 합니다. 서버는 HTTP/2, HTTP/1.1, HTTP/1.0을 지원합니다. keep-alive(연결 하나로 여러 요청 처리)와 pipelining(응답을 기다리지 않고 보낸 요청 처리)을 지원합니다.
 
-요청 해석, 응답 전송, 제한 시간 관리는 서버가 수행합니다. 핸들러는 `Request`를 받아 `Response`를 반환하는 부분만 담당합니다. 헤더는 `<ieum/itda/http.hpp>`입니다.
+요청 해석, 응답 전송, 제한 시간 관리는 서버가 수행합니다. 핸들러는 `Request`를 받아 `Response`를 반환하는 부분만 담당합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
-using itda::Json;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
+using net::Json;
 using http::Request, http::Response;
 
 struct App {
@@ -19,15 +19,15 @@ struct App {
 };
 
 Response hello() { return Response::text("hello\n"); }
-Response list_todos(itda::State<App> app) { return Response::json(app->todos); }
+Response list_todos(net::State<App> app) { return Response::json(app->todos); }
 
-Response add_todo(Request request, itda::State<App> app) {
+Response add_todo(Request request, net::State<App> app) {
     app->todos.push_back(request.json());
     return Response::json(app->todos, 201);
 }
 
 int main() {
-    itda::State<App> app;
+    net::State<App> app;
 
     http::Router router;
     router.get("/", hello)
@@ -45,18 +45,18 @@ int main() {
 |---|---|
 | `Response f()` | 요청을 사용하지 않습니다. |
 | `Response f(Request)` | 요청을 사용합니다. |
-| `itda::Async<Response> f(Request)` | `co_await`를 사용합니다. |
+| `net::Async<Response> f(Request)` | `co_await`를 사용합니다. |
 | `... f(Request, 값...)` 또는 `... f(값...)` | 등록할 때 지정한 값을 받습니다. |
-| `... f(itda::EventLoop &, Request)` | 이벤트 루프를 사용합니다. |
-| `itda::Async<Response> f(Request, http::Body)` | [본문을 조각으로 받습니다](#스트리밍-요청-본문). |
+| `... f(net::EventLoop &, Request)` | 이벤트 루프를 사용합니다. |
+| `net::Async<Response> f(Request, http::Body)` | [본문을 조각으로 받습니다](#스트리밍-요청-본문). |
 
 `Request`는 값 또는 `const Request &`로 받을 수 있습니다.
 
 기다리는 작업이 있으면 `Async<Response>`를 반환합니다.
 
 ```cpp
-itda::Async<Response> slow(Request) {
-    co_await itda::sleep_for(std::chrono::milliseconds(200));
+net::Async<Response> slow(Request) {
+    co_await net::sleep_for(std::chrono::milliseconds(200));
     co_return Response::text("done\n");
 }
 ```
@@ -66,9 +66,9 @@ itda::Async<Response> slow(Request) {
 `router.get(경로, 함수, 값...)`과 `http::run(포트, 함수, 값...)`은 함수 뒤의 값을 저장해 두고 요청 다음의 인자로 전달합니다.
 
 - 값으로 받는 인자는 요청마다 복사합니다.
-- 여러 요청이 같은 객체를 사용하려면 `itda::State<T>`를 전달합니다.
+- 여러 요청이 같은 객체를 사용하려면 `net::State<T>`를 전달합니다.
 - `State<T>`는 선언할 때 `T` 객체 하나를 만듭니다. 복사본은 모두 같은 객체를 가리킵니다. 멤버는 `->`로 접근합니다.
-- 생성자에 값이 필요하면 `itda::State<Db> db("board.db");`처럼 선언합니다(`v0.4.0`부터).
+- 생성자에 값이 필요하면 `net::State<Db> db("board.db");`처럼 선언합니다(`v0.4.0`부터).
 - 추가 값을 받는 함수는 `EventLoop &` 인자를 받을 수 없습니다.
 - 핸들러를 람다로 작성할 때, `co_await`를 사용하는 람다는 캡처를 사용하면 안 됩니다. 캡처는 코루틴에 복사되지 않습니다.
 
@@ -158,7 +158,7 @@ Response count() {
 }
 ```
 
-- 조각을 만들 때 대기하려면 함수가 `itda::Async<std::optional<std::string>>`을 반환합니다.
+- 조각을 만들 때 대기하려면 함수가 `net::Async<std::optional<std::string>>`을 반환합니다.
 - HTTP/1.1에는 chunked로 보냅니다. HTTP/1.0에는 연결을 닫아 끝을 알립니다.
 - 앞 조각을 보낸 뒤에 함수를 다시 호출합니다. 빈 문자열 조각은 건너뜁니다.
 - 함수가 예외를 던지면 마지막 조각 없이 연결을 닫습니다.
@@ -166,10 +166,10 @@ Response count() {
 
 ## 응답 압축
 
-[압축 모듈](01-install.md)(`ITDA_ZLIB=ON`)을 링크하고 `<ieum/itda/compress.hpp>`를 포함하면, gzip을 받겠다고 한 클라이언트에게 응답을 압축해서 보냅니다. 핸들러 코드는 바꾸지 않습니다. HTTP/1.1과 HTTP/2에 적용합니다.
+[압축 모듈](01-install.md)(`IEUM_NET_ZLIB=ON`)을 링크하고 `<ieum/net/compress.hpp>`를 포함하면, gzip을 받겠다고 한 클라이언트에게 응답을 압축해서 보냅니다. 핸들러 코드는 바꾸지 않습니다. HTTP/1.1과 HTTP/2에 적용합니다.
 
 ```cpp
-#include <ieum/itda/compress.hpp>   // 파일 하나에서 포함하면 됩니다
+#include <ieum/net/compress.hpp>   // 파일 하나에서 포함하면 됩니다
 ```
 
 다음을 모두 만족하는 응답을 압축합니다.
@@ -195,7 +195,7 @@ Response count() {
 핸들러에 `http::Body` 인자가 있으면 서버는 헤더를 받은 직후 핸들러를 호출합니다. 핸들러는 본문을 도착하는 대로 조각 단위로 읽습니다. 큰 업로드를 메모리에 모두 담지 않을 때 사용합니다. 인자가 없는 핸들러는 본문을 전부 받은 뒤에 호출합니다.
 
 ```cpp
-itda::Async<Response> upload(Request request, http::Body body) {
+net::Async<Response> upload(Request request, http::Body body) {
     std::size_t size = 0;
     while (auto piece = co_await body.next()) size += piece->size();   // piece는 std::string
     co_return Response::text("received " + std::to_string(size) + " bytes\n");
@@ -268,19 +268,19 @@ router.files("/assets", "dist", "public, max-age=31536000");   // 세 번째 인
 
 예제: [http_files.cpp](../../examples/http_files.cpp)
 
-## 블로킹 작업 넘기기: `itda::offload`
+## 블로킹 작업 넘기기: `net::offload`
 
-블로킹 호출은 이벤트 루프를 멈춥니다. `co_await itda::offload(pool, 작업)`은 작업을 [dure](../../../dure/README.md)의 스레드 풀에서 실행합니다. `<ieum/itda/offload.hpp>`를 포함하고 `ieum::itda`, `ieum::dure`를 링크합니다.
+블로킹 호출은 이벤트 루프를 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 [concurrency](../../../concurrency/README.md)의 스레드 풀에서 실행합니다. `<ieum/net/offload.hpp>`를 포함하고 `ieum::net`, `ieum::concurrency`를 링크합니다.
 
 ```cpp
 std::string read_slowly();
 
-itda::Async<Response> slow(Request, ieum::dure::Pool pool) {
-    const auto text = co_await itda::offload(pool, [] { return read_slowly(); });
+net::Async<Response> slow(Request, ieum::concurrency::Pool pool) {
+    const auto text = co_await net::offload(pool, [] { return read_slowly(); });
     co_return Response::text(text);
 }
 
-router.get("/slow", slow, ieum::dure::Pool(4));
+router.get("/slow", slow, ieum::concurrency::Pool(4));
 ```
 
 - 작업은 사용하는 데이터를 값으로 가져야 합니다.
@@ -341,7 +341,7 @@ http::run({.port = 8080, .timeouts = {.handler = 10s}}, router);
 시간이 넘으면 503과 `{"error":"handler timed out"}`을 보내고 연결을 닫은 뒤, 표준 오류에 메서드와 경로를 한 줄 남깁니다.
 
 ```text
-itda: handler timed out: GET /report
+net: handler timed out: GET /report
 ```
 
 - 503을 보낸 뒤 핸들러를 [취소](#작업-취소)합니다. 반환값과 예외는 버립니다.
@@ -351,13 +351,13 @@ itda: handler timed out: GET /report
 
 ### 작업 취소
 
-핸들러가 시간 제한을 넘기거나, HTTP/2 클라이언트가 요청을 취소하거나 연결을 닫으면 핸들러를 취소합니다. 핸들러가 기다리던 itda 작업은 `itda::Cancelled`를 던지고, 그 뒤의 대기도 모두 같은 예외를 던집니다.
+핸들러가 시간 제한을 넘기거나, HTTP/2 클라이언트가 요청을 취소하거나 연결을 닫으면 핸들러를 취소합니다. 핸들러가 기다리던 net 작업은 `net::Cancelled`를 던지고, 그 뒤의 대기도 모두 같은 예외를 던집니다.
 
 ```cpp
-itda::Async<Response> report(Request) {
+net::Async<Response> report(Request) {
     try {
-        co_await itda::sleep_for(std::chrono::seconds(60));
-    } catch (const itda::Cancelled &) {
+        co_await net::sleep_for(std::chrono::seconds(60));
+    } catch (const net::Cancelled &) {
         // 정리할 것이 있으면 여기서 합니다
         throw;
     }
@@ -367,7 +367,7 @@ itda::Async<Response> report(Request) {
 
 - 취소되는 대기: `sleep_for`, 소켓 읽기와 쓰기, `connect`, `http::get` 같은 클라이언트 호출, `readable`, `writable`. 핸들러가 `co_await`하는 `Async` 함수 안의 대기도 포함합니다.
 - `offload`는 스레드의 작업을 멈추지 못합니다. 작업이 끝난 뒤에 예외를 던집니다.
-- 취소 중에도 끝내야 하는 작업은 `itda::EventLoop::current().spawn(...)`으로 따로 띄우세요. 띄운 작업은 취소하지 않습니다.
+- 취소 중에도 끝내야 하는 작업은 `net::EventLoop::current().spawn(...)`으로 따로 띄우세요. 띄운 작업은 취소하지 않습니다.
 - HTTP/1.1에서 클라이언트가 먼저 연결을 끊은 것은 핸들러가 반환할 때까지 알지 못합니다. 이 경우는 시간 제한으로 취소합니다.
 - WebSocket 핸들러는 취소하지 않습니다.
 
@@ -398,13 +398,13 @@ itda::Async<Response> report(Request) {
 500을 보낼 때는 원인을 표준 오류에 한 줄 남깁니다. 쿼리는 적지 않고, 예외 메시지의 줄바꿈 같은 제어 문자는 공백으로 바꿉니다. 예외 메시지가 그대로 남으므로 비밀 값을 넣지 마세요.
 
 ```text
-itda: 500 GET /report: database is closed
+net: 500 GET /report: database is closed
 ```
 
-예외를 값으로 받으려면 `itda::attempt`를 사용합니다. `std::exception`이 발생하면 `std::nullopt`를 반환합니다. 반환값이 없는 함수는 `false`를 반환합니다. 함수 안에서 `co_await`는 사용할 수 없습니다.
+예외를 값으로 받으려면 `net::attempt`를 사용합니다. `std::exception`이 발생하면 `std::nullopt`를 반환합니다. 반환값이 없는 함수는 `false`를 반환합니다. 함수 안에서 `co_await`는 사용할 수 없습니다.
 
 ```cpp
-const auto number = itda::attempt([&] { return std::stod(text); });
+const auto number = net::attempt([&] { return std::stod(text); });
 if (!number) throw http::Error(400, "not a number");
 ```
 
@@ -421,20 +421,20 @@ if (!number) throw http::Error(400, "not a number");
 
 ## 루프를 직접 사용하기: `http::serve`
 
-같은 루프에서 다른 작업을 함께 실행할 때 사용합니다. 핸들러는 `itda::Async<Response>`를 반환해야 합니다.
+같은 루프에서 다른 작업을 함께 실행할 때 사용합니다. 핸들러는 `net::Async<Response>`를 반환해야 합니다.
 
 ```cpp
-#include <ieum/itda/http.hpp>
+#include <ieum/net/http.hpp>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 using http::Request, http::Response;
 
-itda::Async<Response> handle(Request) { co_return Response::text("hello\n"); }
+net::Async<Response> handle(Request) { co_return Response::text("hello\n"); }
 
 int main() {
-    itda::EventLoop loop;
-    itda::TcpListener listener(loop, "127.0.0.1", 8080);
+    net::EventLoop loop;
+    net::TcpListener listener(loop, "127.0.0.1", 8080);
     loop.spawn(http::serve(loop, listener, handle));
     loop.run();
 }

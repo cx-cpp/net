@@ -1,15 +1,15 @@
-#include "ieum/itda/json.hpp"
+#include "ieum/net/json.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <random>
 #include <stdexcept>
 
-namespace itda = ieum::itda;
+namespace net = ieum::net;
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #__VA_ARGS__); std::exit(1); } } while (0)
 
-using itda::Json;
+using net::Json;
 
 bool rejects(std::string_view text) {
     try { Json::parse(text); } catch (const std::invalid_argument &) { return true; }
@@ -105,9 +105,9 @@ void test_random() {
 
 namespace shop {
 struct Item { std::string name; int count = 0; std::optional<std::string> note; };
-ITDA_JSON(Item, name, count, note)
+IEUM_JSON(Item, name, count, note)
 struct Order { std::uint8_t table = 0; bool paid = false; double total = 0; std::vector<Item> items; std::map<std::string, std::vector<int>> extra; Json raw; };
-ITDA_JSON(Order, table, paid, total, items, extra, raw)
+IEUM_JSON(Order, table, paid, total, items, extra, raw)
 } // namespace shop
 
 // The message as<T>() fails with, or "" when it does not.
@@ -127,13 +127,13 @@ void test_structs() {
     CHECK(Json::parse("[[1],[]]").as<std::vector<std::vector<int>>>().size() == 2);
     CHECK(Json(std::vector<bool>{true}).dump() == "[true]" && Json(std::optional<int>()).is_null());
 
-    CHECK(refusal<shop::Item>(R"({"name":"a"})") == "itda: JSON .count: is missing");
-    CHECK(refusal<shop::Item>(R"({"name":1,"count":1})") == "itda: JSON .name: expected a string");
-    CHECK(refusal<shop::Item>(R"({"name":"a","count":1.5})") == "itda: JSON .count: expected a whole number");
-    CHECK(refusal<shop::Item>(R"({"name":"a","count":3000000000})") == "itda: JSON .count: number out of range");
-    CHECK(refusal<std::vector<shop::Item>>(R"([{"name":"a","count":1},{"name":"b","count":"2"}])") == "itda: JSON [1].count: expected a whole number");
-    CHECK(refusal<std::uint8_t>("-1") == "itda: JSON value: number out of range" && refusal<std::uint64_t>("1e300") != "");
-    CHECK(refusal<shop::Item>("[]") == "itda: JSON value: expected an object");
+    CHECK(refusal<shop::Item>(R"({"name":"a"})") == "net: JSON .count: is missing");
+    CHECK(refusal<shop::Item>(R"({"name":1,"count":1})") == "net: JSON .name: expected a string");
+    CHECK(refusal<shop::Item>(R"({"name":"a","count":1.5})") == "net: JSON .count: expected a whole number");
+    CHECK(refusal<shop::Item>(R"({"name":"a","count":3000000000})") == "net: JSON .count: number out of range");
+    CHECK(refusal<std::vector<shop::Item>>(R"([{"name":"a","count":1},{"name":"b","count":"2"}])") == "net: JSON [1].count: expected a whole number");
+    CHECK(refusal<std::uint8_t>("-1") == "net: JSON value: number out of range" && refusal<std::uint64_t>("1e300") != "");
+    CHECK(refusal<shop::Item>("[]") == "net: JSON value: expected an object");
 }
 
 int main() {

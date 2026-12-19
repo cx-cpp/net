@@ -4,23 +4,23 @@
 #include <charconv>
 #include <sys/socket.h>
 
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 using namespace h2;
 
 namespace {
 constexpr std::int64_t stream_window = 1024 * 1024, connection_window = 4 * 1024 * 1024;
 
-std::exception_ptr failed(const char *why) { return std::make_exception_ptr(std::runtime_error(std::string("itda: ") + why)); }
-std::exception_ptr timed_out() { return std::make_exception_ptr(std::system_error(std::make_error_code(std::errc::timed_out), "itda: no HTTP/2 response")); }
+std::exception_ptr failed(const char *why) { return std::make_exception_ptr(std::runtime_error(std::string("net: ") + why)); }
+std::exception_ptr timed_out() { return std::make_exception_ptr(std::system_error(std::make_error_code(std::errc::timed_out), "net: no HTTP/2 response")); }
 } // namespace
 
 struct H2Client::Wait {
     Stream &stream;
-    itda::detail::CancelState *cancel = nullptr;
+    net::detail::CancelState *cancel = nullptr;
     bool await_ready() const noexcept { return false; }
     template <class P> void await_suspend(std::coroutine_handle<P> h) {
-        cancel = itda::detail::cancel_of(h);
+        cancel = net::detail::cancel_of(h);
         if (cancel && cancel->cancelled) return stream.loop->resume_later(h);
         stream.waiter = h;
         if (cancel) cancel->arm([](void *s) { static_cast<Stream *>(s)->wake(); }, &stream);
@@ -382,4 +382,4 @@ Task<Response> H2Client::send(std::string method, Url url, const std::string &bo
     co_return std::move(stream->response);
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

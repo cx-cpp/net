@@ -1,7 +1,7 @@
-#include "ieum/itda/tcp.hpp"
+#include "ieum/net/tcp.hpp"
 #include "stream_internal.hpp"
 #include "worker_internal.hpp"
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
 #include "uring_internal.hpp"
 #endif
 #include <arpa/inet.h>
@@ -19,7 +19,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace ieum::itda {
+namespace ieum::net {
 
 namespace {
 [[noreturn]] void fail(const char *what) { throw std::system_error(errno, std::system_category(), what); }
@@ -30,7 +30,7 @@ bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABO
 // Every write is a whole piece of a message, so Nagle's algorithm would only hold the last part back until the peer's delayed ACK.
 void no_delay(int fd) noexcept { const int yes = 1; (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
 constexpr std::string_view unix_prefix = "unix:";
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
 // Larger writes are sent at once, not through the ring: the buffer then does not live until the next poll. With many held at
 // a time, glibc gave their memory back and faulted it in again for every batch, three times slower with 64 KiB responses.
 constexpr std::size_t ring_send_limit = 4 * 1024;
@@ -40,7 +40,7 @@ sockaddr_un unix_address(const std::string &host) {
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     const std::string path = host.substr(unix_prefix.size());
-    if (path.empty() || path.size() >= sizeof address.sun_path) throw std::invalid_argument("itda: a Unix socket path must have 1 to 107 bytes: " + host);
+    if (path.empty() || path.size() >= sizeof address.sun_path) throw std::invalid_argument("net: a Unix socket path must have 1 to 107 bytes: " + host);
     path.copy(address.sun_path, path.size());
     return address;
 }
@@ -72,7 +72,7 @@ Task<TcpStream> connect_unix(EventLoop &loop, std::string host, Deadline deadlin
 } // namespace
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
     while (loop_->uses_io_uring()) {
         detail::RingOp op{*loop_, fd_, EventLoop::Event::read, buffer.data(), buffer.size(), deadline, 0, drained_};
         const int n = co_await op;
@@ -100,7 +100,7 @@ namespace {
     if (n > 0) to.append(chunk, static_cast<std::size_t>(n));
     return n;
 }
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
 // io_uring takes the buffer when the read starts, so here it lives as long as the wait.
 Task<bool> append_through_ring(TcpStream &stream, std::string &to, Deadline deadline) {
     std::array<std::byte, 4096> chunk;
@@ -112,7 +112,7 @@ Task<bool> append_through_ring(TcpStream &stream, std::string &to, Deadline dead
 } // namespace
 
 Task<bool> detail::StreamAccess::append(TcpStream &stream, std::string &to, Deadline deadline) {
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
     if (stream.loop_->uses_io_uring()) co_return co_await append_through_ring(stream, to, deadline);
 #endif
     while (true) { // as read_some() does
@@ -127,7 +127,7 @@ Task<bool> detail::StreamAccess::append(TcpStream &stream, std::string &to, Dead
 }
 
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
-#ifdef ITDA_IOURING
+#ifdef IEUM_NET_IOURING
     while (loop_->uses_io_uring() && !data.empty() && data.size() < ring_send_limit) {
         detail::RingOp op{*loop_, fd_, EventLoop::Event::write, const_cast<std::byte *>(data.data()), data.size(), deadline, MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0)};
         const int n = co_await op;
@@ -180,10 +180,10 @@ Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, D
     if (lookup->code == EAI_NONAME) {
         hints.ai_flags = 0;
         const auto resolve = [lookup, hints, host, service] { lookup->code = ::getaddrinfo(host.c_str(), service.c_str(), &hints, &lookup->found); };
-        if (!co_await detail::run_aside(resolve, deadline)) throw std::system_error(std::make_error_code(std::errc::timed_out), "itda: resolving " + host);
+        if (!co_await detail::run_aside(resolve, deadline)) throw std::system_error(std::make_error_code(std::errc::timed_out), "net: resolving " + host);
     }
     addrinfo *const found = lookup->found;
-    if (lookup->code != 0 || !found) throw std::runtime_error("itda: cannot resolve " + host + ": " + ::gai_strerror(lookup->code));
+    if (lookup->code != 0 || !found) throw std::runtime_error("net: cannot resolve " + host + ": " + ::gai_strerror(lookup->code));
     int left = 0;
     for (const addrinfo *a = found; a; a = a->ai_next) ++left;
     std::error_code failure;
@@ -229,7 +229,7 @@ TcpListener::TcpListener(EventLoop &loop, const std::string &host, std::uint16_t
     socklen_t length = 0;
     if (::inet_pton(AF_INET, host.c_str(), &v4.sin_addr) == 1) { v4.sin_family = AF_INET; v4.sin_port = htons(port); length = sizeof v4; }
     else if (::inet_pton(AF_INET6, host.c_str(), &v6.sin6_addr) == 1) { v6.sin6_family = AF_INET6; v6.sin6_port = htons(port); length = sizeof v6; }
-    else throw std::invalid_argument("itda: bad IP address: " + host);
+    else throw std::invalid_argument("net: bad IP address: " + host);
     fd_ = ::socket(storage.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd_ < 0) fail("socket");
     const int yes = 1, no = 0;
@@ -263,4 +263,4 @@ Task<TcpStream> TcpListener::accept() {
     }
 }
 
-} // namespace ieum::itda
+} // namespace ieum::net

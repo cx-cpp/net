@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 // The client: pieces shared with the TLS module.
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 struct Url {
     std::string host, authority, target;
@@ -48,7 +48,7 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
         std::size_t end;
         while ((end = buffer.find("\r\n\r\n")) == std::string::npos) {
             if (buffer.size() > max_head_size) malformed("head too large");
-            if (!co_await fill(stream, buffer, deadline)) throw std::runtime_error("itda: connection closed before the response head");
+            if (!co_await fill(stream, buffer, deadline)) throw std::runtime_error("net: connection closed before the response head");
             if (received) received->started = true;
         }
         if (received) received->started = true;
@@ -66,12 +66,12 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
     }
     const std::string encoding = response.header("transfer-encoding");
     if (!encoding.empty()) {
-        if (!iequals(trim(encoding), "chunked")) throw std::runtime_error("itda: unsupported Transfer-Encoding: " + encoding);
+        if (!iequals(trim(encoding), "chunked")) throw std::runtime_error("net: unsupported Transfer-Encoding: " + encoding);
         ChunkedDecoder decoder(max_body);
         ChunkedDecoder::Status status;
         while ((status = decoder.feed(buffer, response.body)) == ChunkedDecoder::Status::need_more)
             if (!co_await fill(stream, buffer, deadline)) malformed("truncated chunked body");
-        if (status == ChunkedDecoder::Status::error && decoder.error() == 413) throw std::runtime_error("itda: response body is larger than max_response_body");
+        if (status == ChunkedDecoder::Status::error && decoder.error() == 413) throw std::runtime_error("net: response body is larger than max_response_body");
         if (status == ChunkedDecoder::Status::error) malformed("bad chunked body");
         reusable(buffer.empty());
         co_return response;
@@ -84,10 +84,10 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
         reusable(buffer.size() == length);
     } else { // no length: the body ends when the server closes
         while (co_await fill(stream, buffer, deadline))
-            if (buffer.size() > max_body) throw std::runtime_error("itda: response body is larger than max_response_body");
+            if (buffer.size() > max_body) throw std::runtime_error("net: response body is larger than max_response_body");
         response.body = std::move(buffer);
     }
     co_return response;
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

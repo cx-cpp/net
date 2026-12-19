@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <cstdlib>
 
-namespace detail = ieum::itda::http::detail;
-using ChunkedDecoder = ieum::itda::http::ChunkedDecoder;
+namespace detail = ieum::net::http::detail;
+using ChunkedDecoder = ieum::net::http::ChunkedDecoder;
 
 namespace {
 struct Result {

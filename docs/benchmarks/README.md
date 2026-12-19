@@ -2,7 +2,7 @@
 
 ## 개요
 
-본 문서는 itda의 성능 측정 결과와 방법을 정리합니다. 측정은 vCPU 6개 가상 머신의 loopback에서 수행했습니다. 서버끼리 비교하기 위한 값이며 실제 네트워크 성능을 의미하지 않습니다. itda는 라우터를 거치지 않는 핸들러로 측정했습니다.
+본 문서는 net의 성능 측정 결과와 방법을 정리합니다. 측정은 vCPU 6개 가상 머신의 loopback에서 수행했습니다. 서버끼리 비교하기 위한 값이며 실제 네트워크 성능을 의미하지 않습니다. net은 라우터를 거치지 않는 핸들러로 측정했습니다.
 
 ## 주요 결과
 
@@ -10,7 +10,7 @@ HTTP/1.1, 서버 스레드 1개, 연결 64개의 처리량입니다. 측정일�
 
 | 서버 | 처리량 (req/s) | p99 (ms) |
 |---|---|---|
-| itda | 106,780 | 0.75 |
+| net | 106,780 | 0.75 |
 | Rust hyper | 104,639 | 0.74 |
 | Drogon | 88,588 | 1.39 |
 | Boost.Beast | 69,916 | 1.21 |
@@ -36,7 +36,7 @@ p99는 요청의 99%가 완료되는 지연 시간을 의미합니다. 조건과
 
 | 문서 | 내용 |
 |---|---|
-| [itda 개선 전후 비교](itda-tuning.md) | epoll 등록 방식 변경의 영향 |
+| [net 개선 전후 비교](net-tuning.md) | epoll 등록 방식 변경의 영향 |
 | [p99 지연 분석](p99-analysis.md) | TCP echo의 p99 지연 원인과 수정 |
 | [TLS 리팩터링 전후 비교](tls-refactor-check.md) | 평문 경로의 성능 변화 확인 |
 | [내부 리팩터링 전후 비교](refactor-check.md) | 2026-12-11 소스 정리 뒤 `exchange()`의 처리량과 할당 횟수 확인 |
@@ -47,8 +47,8 @@ Ubuntu 24.04에서 확인했습니다. vCPU 5개 이상이 필요하며, 멀티�
 
 ```sh
 sudo apt-get install -y g++ cmake ninja-build libboost-dev libboost-system-dev golang-go cargo wrk libdrogon-dev libjsoncpp-dev uuid-dev zlib1g-dev libssl-dev libc-ares-dev libbrotli-dev libyaml-cpp-dev libpq-dev libsqlite3-dev libmariadb-dev libhiredis-dev
-python3 libs/itda/bench/run.py        # 단일 스레드
-python3 libs/itda/bench/threads.py    # 멀티스레드, 약 20분
+python3 libs/net/bench/run.py        # 단일 스레드
+python3 libs/net/bench/threads.py    # 멀티스레드, 약 20분
 ```
 
 | 명령 | 동작 |

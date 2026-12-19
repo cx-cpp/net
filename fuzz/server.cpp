@@ -3,28 +3,28 @@
 #include "http1_internal.hpp"
 #include "tree.hpp"
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
 namespace {
 http::Response hello(http::Request r) { return http::Response::text(r.header("x") + r.query("q") + r.path()); }
-itda::Task<http::Response> json(http::Request r) { co_return http::Response::json(r.json()); }
+net::Task<http::Response> json(http::Request r) { co_return http::Response::json(r.json()); }
 http::Response stream(http::Request) {
     return http::Response::stream("text/plain", [n = 0]() mutable -> std::optional<std::string> {
         if (n == 3) return std::nullopt;
         return std::string(static_cast<std::size_t>(++n) * 20'000, 's');
     });
 }
-itda::Task<http::Response> upload(http::Request, http::Body body) {
+net::Task<http::Response> upload(http::Request, http::Body body) {
     std::size_t size = 0;
     while (auto piece = co_await body.next()) size += piece->size();
     co_return http::Response::text(std::to_string(size));
 }
-itda::Task<> echo(http::WebSocket ws) {
+net::Task<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive()) co_await ws.send(*message);
 }
 // The rest of the WebSocket API, chosen by what the peer says.
-itda::Task<> talk(http::Request request, http::WebSocket ws) {
+net::Task<> talk(http::Request request, http::WebSocket ws) {
     http::Group group;
     group.add(ws);
     group.add(ws);
@@ -41,9 +41,9 @@ itda::Task<> talk(http::Request request, http::WebSocket ws) {
         else co_await ws.send(std::to_string(ws.binary()) + std::to_string(ws.is_open()) + std::to_string(ws.close_code()) + std::to_string(group.members().size()));
     }
 }
-itda::Task<> shout(http::WebSocket ws) { // never receives
+net::Task<> shout(http::WebSocket ws) { // never receives
     for (int i = 0; i < 3; ++i) co_await ws.send(std::string(200, 's'));
-    co_await itda::sleep_for(std::chrono::milliseconds(3));
+    co_await net::sleep_for(std::chrono::milliseconds(3));
 }
 http::Response reflect(http::Request r) {
     http::Response response = http::Response::text(std::to_string(r.query_int("n", 7)) + (r.has_query("v") ? "v" : "") + (r.has_header("x") ? "x" : ""));
@@ -51,16 +51,16 @@ http::Response reflect(http::Request r) {
     return response;
 }
 http::Response number(http::Request r) { return http::Response::text(std::to_string(r.param_int("id")) + (r.has_param("id") ? "!" : ""), 201); }
-itda::Task<http::Response> slow(http::Request) {
-    co_await itda::sleep_for(std::chrono::milliseconds(3));
+net::Task<http::Response> slow(http::Request) {
+    co_await net::sleep_for(std::chrono::milliseconds(3));
     co_return http::Response::text("late");
 }
-itda::Task<http::Response> ignore(http::Request, http::Body body) { // answers without reading all of it
+net::Task<http::Response> ignore(http::Request, http::Body body) { // answers without reading all of it
     co_await body.next();
     throw std::runtime_error("handler");
 }
 
-itda::Task<http::Response> form(http::Request request, http::Body body) {
+net::Task<http::Response> form(http::Request request, http::Body body) {
     http::Multipart parts(request, std::move(body));
     std::string out;
     while (auto part = co_await parts.next()) {
@@ -80,7 +80,7 @@ http::Response rest(http::Request r) {
     return response;
 }
 
-itda::Task<> session(itda::EventLoop &loop, FakeStream &fake, const http::Handler &handler) {
+net::Task<> session(net::EventLoop &loop, FakeStream &fake, const http::Handler &handler) {
     const http::Timeouts limits{.write = std::chrono::milliseconds(20), .handler = std::chrono::milliseconds(1), .ping = std::chrono::milliseconds(1000)};
     http::detail::Shared shared{handler, limits};
     shared.active = 1;
@@ -104,7 +104,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         return http::Handler(router);
     }();
     FakeStream fake(data, size);
-    itda::EventLoop loop;
+    net::EventLoop loop;
     loop.spawn(session(loop, fake, handler));
     loop.run();
     return 0;

@@ -11,7 +11,7 @@
 #include <sys/socket.h>
 
 // An HTTP/2 connection (RFC 9113). H2 holds the protocol state; one coroutine reads, one writes and each request runs in its own.
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 struct H2Stream {
     std::int64_t send_window = 0;
@@ -28,7 +28,7 @@ struct H2Stream {
     Deadline read_deadline = no_deadline;   // of the next() that is waiting
     BodyPace pace{};
     bool running = false;  // the handler has not returned
-    itda::detail::CancelState cancel{}; // of the handler
+    net::detail::CancelState cancel{}; // of the handler
     Signal arrived{};                       // data, the end of the body, or a read that finished
     // A WebSocket (RFC 8441): DATA frames both ways carry what a TCP connection would.
     bool tunnel = false, timed = false, ended = false; // timed: the deadline of the read passed; ended: END_STREAM was sent
@@ -178,4 +178,4 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     for (auto &[id, task] : h2->tasks) co_await Joined{task}; // the connection counts until its handlers end
 }
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail

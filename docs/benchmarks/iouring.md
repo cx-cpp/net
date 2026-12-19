@@ -1,6 +1,6 @@
 # io_uring
 
-`ITDA_IOURING=ON`으로 빌드하면 빨라지는지 잰 기록입니다. 측정일은 2026-12-13, 원본은 [raw/iouring-20261213-181848.json](raw/iouring-20261213-181848.json)입니다.
+`IEUM_NET_IOURING=ON`으로 빌드하면 빨라지는지 잰 기록입니다. 측정일은 2026-12-13, 원본은 [raw/iouring-20261213-181848.json](raw/iouring-20261213-181848.json)입니다.
 
 ## 결론
 
@@ -47,5 +47,5 @@
 - loopback입니다. 핸들러는 라우터를 거쳐 고정된 본문을 돌려줍니다. 다른 [벤치마크](README.md)와는 조건이 달라 수치를 직접 비교할 수 없습니다.
 
 ```sh
-python3 libs/itda/bench/iouring.py /tmp/iouring-bench     # 두 빌드를 만들고 측정합니다. wrk, 커널 5.19 이상 필요
+python3 libs/net/bench/iouring.py /tmp/iouring-bench     # 두 빌드를 만들고 측정합니다. wrk, 커널 5.19 이상 필요
 ```

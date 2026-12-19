@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Starts itda_verify_server and checks it with curl and with the small peers below, printing what was sent and received.
+"""Starts net_verify_server and checks it with curl and with the small peers below, printing what was sent and received.
 
-usage: check.py [path to itda_verify_server] [--serve]
+usage: check.py [path to net_verify_server] [--serve]
 --serve leaves the server running afterwards, so that requests can be sent by hand.
 """
 import base64, gzip, hashlib, json, os, shutil, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
-binary = os.path.abspath(args[0] if args else "build/itda_verify_server")
+binary = os.path.abspath(args[0] if args else "build/net_verify_server")
 PORT = 9300
 results = []
 
@@ -47,7 +47,7 @@ def make_certificates(d):
     for name in ("server", "revoked"):  # OCSP responses about the two server certificates, signed by the CA
         openssl("ocsp", "-index", "index.txt", "-CA", "ca.pem", "-rsigner", "ca.pem", "-rkey", "ca.key", "-issuer", "ca.pem", "-cert", f"{name}.pem", "-ndays", "2", "-respout", f"{name}.ocsp")
 
-# ---- a WebSocket peer written from RFC 6455 and 7692, sharing no code with itda
+# ---- a WebSocket peer written from RFC 6455 and 7692, sharing no code with net
 
 def read_exact(sock, n):
     data = b""
@@ -91,7 +91,7 @@ def inflate(data):
 def accept_of(key):
     return base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
 
-seen = {}  # what the python WebSocket server got from itda's client
+seen = {}  # what the python WebSocket server got from net's client
 
 class WsPeer(socketserver.BaseRequestHandler):
     def handle(self):
@@ -154,7 +154,7 @@ def ask(path, **query):
     return curl(path + "?" + urllib.parse.urlencode(query))[2].decode(errors="replace")
 
 def main():
-    work = tempfile.mkdtemp(prefix="itda-verify-", dir=os.path.dirname(binary))
+    work = tempfile.mkdtemp(prefix="net-verify-", dir=os.path.dirname(binary))
     certs, public = f"{work}/certs", f"{work}/public"
     os.makedirs(certs); os.makedirs(public)
     make_certificates(certs)
@@ -285,7 +285,7 @@ def service_checks(restart, certs, content, work):
     shutil.copy(f"{certs}/server.pem", f"{certs}/live.pem")
     shutil.copy(f"{certs}/server.key", f"{certs}/live.key")
 
-    section("TLS 세션 재사용 (itda 클라이언트 -> 파이썬 서버)")
+    section("TLS 세션 재사용 (net 클라이언트 -> 파이썬 서버)")
     peer = ThreadingHTTPServer(("127.0.0.1", 0), ResumedPeer)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(f"{certs}/server.pem", f"{certs}/server.key")
@@ -316,7 +316,7 @@ def service_checks(restart, certs, content, work):
     server.wait(timeout=5)
 
 def h2_checks(certs):
-    section("HTTP/2 클라이언트 (itda -> Node의 HTTP/2 서버)")
+    section("HTTP/2 클라이언트 (net -> Node의 HTTP/2 서버)")
     node = subprocess.Popen(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "h2_origin.js"), certs], stdout=subprocess.PIPE, text=True)
     try:
         plain, secure, sockets, old = node.stdout.readline().split()
@@ -347,7 +347,7 @@ def h2_checks(certs):
         got = curl("/seen", "--http2-prior-knowledge", port=int(plain))[2].decode()
         check("서버가 본 것", "Node 서버의 기록", got, "/never:8" in got and "/big:8" in got)
 
-        section("HTTP/2 위의 WebSocket 클라이언트 (itda -> Node의 HTTP/2 서버)")
+        section("HTTP/2 위의 WebSocket 클라이언트 (net -> Node의 HTTP/2 서버)")
         for port, way, label in ((sockets, "h2", "extended CONNECT"), (old, "h1", "extended CONNECT를 끈 서버에는 HTTP/1.1로 다시 연결")):
             got = ask("/ws-client", url=f"wss://localhost:{port}/", http2=1, ca=ca)
             time.sleep(0.3)
@@ -360,13 +360,13 @@ def h2_checks(certs):
         node.wait()
 
 def ocsp_checks(certs):
-    section("OCSP stapling: itda 서버 (상대: openssl s_client)")
+    section("OCSP stapling: net 서버 (상대: openssl s_client)")
     for port, name, expected in ((PORT + 1, "정상 인증서", "Cert Status: good"), (PORT + 2, "폐기된 인증서", "Cert Status: revoked")):
         r = subprocess.run(["openssl", "s_client", "-connect", f"127.0.0.1:{port}", "-status", "-CAfile", f"{certs}/ca.pem"], input="", capture_output=True, text=True, timeout=20)
         got = next((l.strip() for l in r.stdout.splitlines() if "Cert Status" in l), "응답 없음")
         check(f"{name}의 응답을 함께 보냄", f"s_client -status, 포트 {port}", got, expected in got)
 
-    section("OCSP 확인: itda 클라이언트 -> openssl s_server")
+    section("OCSP 확인: net 클라이언트 -> openssl s_server")
     ca = f"{certs}/ca.pem"
     cases = (("good 응답", "server", "server.ocsp", "status=200", "status=200"), ("응답 없음", "server", None, "status=200", "no current OCSP response"),
              ("revoked 응답", "revoked", "revoked.ocsp", "revoked (OCSP)", "revoked (OCSP)"), ("다른 인증서에 관한 응답", "server", "revoked.ocsp", "status=200", "no current OCSP response"))
@@ -450,13 +450,13 @@ def checks(restart, certs, public, content):
         check("맞지 않는 본문은 400과 위치", wrong, f"{status} {body.decode()}", status == 400 and where in body.decode())
 
     section("Unix 도메인 소켓 (상대: curl)")
-    local = ("--unix-socket", f"{certs}/itda.sock")
+    local = ("--unix-socket", f"{certs}/net.sock")
     status, _, body = curl("/hello", *local)
-    check("소켓 파일로 요청", "curl --unix-socket itda.sock /hello", f"{status} {body!r}", status == 200 and body == b"hello\n")
+    check("소켓 파일로 요청", "curl --unix-socket net.sock /hello", f"{status} {body!r}", status == 200 and body == b"hello\n")
     status, _, body = curl("/static/data.txt", *local)
     check("파일 전송", "GET /static/data.txt", f"{status}, {len(body)}바이트, 원본과 {'같음' if body == content else '다름'}", status == 200 and body == content)
-    status, _, body = curl("/get?" + urllib.parse.urlencode({"url": "http://localhost/hello", "unix": f"{certs}/itda.sock"}))
-    check("itda 클라이언트 -> 소켓 파일", "http://localhost/hello, ClientOptions::unix_socket", body.decode(), b"status=200 bytes=6" in body)
+    status, _, body = curl("/get?" + urllib.parse.urlencode({"url": "http://localhost/hello", "unix": f"{certs}/net.sock"}))
+    check("net 클라이언트 -> 소켓 파일", "http://localhost/hello, ClientOptions::unix_socket", body.decode(), b"status=200 bytes=6" in body)
 
     section("UDP (상대: 파이썬 소켓)")
     for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
@@ -524,7 +524,7 @@ def checks(restart, certs, public, content):
 
     ocsp_checks(certs)
 
-    section("HTTP 클라이언트 (itda -> 파이썬 서버)")
+    section("HTTP 클라이언트 (net -> 파이썬 서버)")
     origin = start(ThreadingHTTPServer(("127.0.0.1", 0), Origin))
     base = f"http://127.0.0.1:{origin}"
     server = restart()
@@ -557,7 +557,7 @@ def checks(restart, certs, public, content):
     else:
         check("HTTP/2 클라이언트", "node 명령이 없음", "건너뜀", None)
 
-    section("TCP: 쓰기만 닫기 (itda -> 파이썬 서버)")
+    section("TCP: 쓰기만 닫기 (net -> 파이썬 서버)")
     half = start(socketserver.ThreadingTCPServer(("127.0.0.1", 0), HalfPeer))
     got = ask("/half", port=half)
     check("shutdown_send 뒤에도 응답을 읽음", "'question' 전송 후 shutdown_send", got, got == "answer=got question then end of stream")
@@ -585,7 +585,7 @@ def checks(restart, certs, public, content):
     check("풀면 2 MiB인 메시지는 끊음", "압축된 0 바이트 2 MiB", f"close {int.from_bytes(got['payload'][:2], 'big')}", got["opcode"] == 8 and got["payload"][:2] == b"\x03\xf1")
     s.close()
 
-    section("WebSocket 클라이언트 (itda -> 파이썬 서버, itda 서버)")
+    section("WebSocket 클라이언트 (net -> 파이썬 서버, net 서버)")
     peer = start(socketserver.ThreadingTCPServer(("127.0.0.1", 0), WsPeer))
     got = ask("/ws-client", url=f"ws://127.0.0.1:{peer}/")
     check("연결하고 5000바이트 왕복", "connect_websocket, protocols={chat}", got, got == "protocol=chat echoed=yes")

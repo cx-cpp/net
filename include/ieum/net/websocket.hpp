@@ -1,11 +1,11 @@
 #pragma once
-#include "ieum/itda/task.hpp"
+#include "ieum/net/task.hpp"
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
-namespace ieum::itda::http {
+namespace ieum::net::http {
 
 namespace detail {
 struct WsState;
@@ -61,4 +61,4 @@ private:
     std::shared_ptr<detail::GroupState> state_;
 };
 
-} // namespace ieum::itda::http
+} // namespace ieum::net::http

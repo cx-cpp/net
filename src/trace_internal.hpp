@@ -1,6 +1,6 @@
 #pragma once
-// Built with ITDA_TRACE: where the loop spends its time. Without it the macros below are empty.
-#ifdef ITDA_TRACE
+// Built with IEUM_NET_TRACE: where the loop spends its time. Without it the macros below are empty.
+#ifdef IEUM_NET_TRACE
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <ctime>
 #include <mutex>
 
-namespace ieum::itda::detail::trace {
+namespace ieum::net::detail::trace {
 
 inline std::uint64_t now() noexcept { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return static_cast<std::uint64_t>(t.tv_sec) * 1'000'000'000u + static_cast<std::uint64_t>(t.tv_nsec); }
 
@@ -38,7 +38,7 @@ struct Report {
     ~Report() {
         const std::uint64_t start = now();
         for (int i = 0; i < 100'000; ++i) (void)now();
-        std::fprintf(stderr, "ITDA_TRACE {");
+        std::fprintf(stderr, "IEUM_NET_TRACE {");
         all.wait.print("wait"), all.batch.print("batch"), all.resume.print("resume"), all.lookup.print("lookup");
         std::fprintf(stderr, "\"clock_ns\": %llu}\n", static_cast<unsigned long long>((now() - start) / 100'000));
     }
@@ -59,13 +59,13 @@ inline void polled(std::uint64_t since, int events) noexcept {
     if (events > 0) local().wait.time(now() - since);
 }
 
-} // namespace ieum::itda::detail::trace
+} // namespace ieum::net::detail::trace
 
-#define ITDA_STAMP(name) const std::uint64_t name = ::ieum::itda::detail::trace::now()
-#define ITDA_SINCE(hist, name) ::ieum::itda::detail::trace::local().hist.time(::ieum::itda::detail::trace::now() - name)
-#define ITDA_POLLED(name, events) ::ieum::itda::detail::trace::polled(name, events)
+#define IEUM_NET_STAMP(name) const std::uint64_t name = ::ieum::net::detail::trace::now()
+#define IEUM_NET_SINCE(hist, name) ::ieum::net::detail::trace::local().hist.time(::ieum::net::detail::trace::now() - name)
+#define IEUM_NET_POLLED(name, events) ::ieum::net::detail::trace::polled(name, events)
 #else
-#define ITDA_STAMP(name)
-#define ITDA_SINCE(hist, name)
-#define ITDA_POLLED(name, events)
+#define IEUM_NET_STAMP(name)
+#define IEUM_NET_SINCE(hist, name)
+#define IEUM_NET_POLLED(name, events)
 #endif

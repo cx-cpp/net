@@ -1,9 +1,9 @@
-#include <ieum/itda.hpp>
+#include <ieum/net.hpp>
 
-using namespace ieum::itda;
+using namespace ieum::net;
 using http::Request, http::Response;
 
-Response status() { return Response::json(Json{{"service", "itda"}, {"ok", true}}); }
+Response status() { return Response::json(Json{{"service", "net"}, {"ok", true}}); }
 
 Response greet(Request request) {
     const Json body = request.json(); // a body that is not JSON is answered with 400

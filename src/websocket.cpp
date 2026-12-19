@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <sys/socket.h>
 
-namespace ieum::itda::http {
+namespace ieum::net::http {
 
 namespace {
 bool sendable(int code) noexcept { return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999); }
@@ -71,7 +71,7 @@ void close_on_owner(detail::WsState &state, int code, std::string_view reason) {
 
 Task<std::optional<std::string>> receive_message(std::shared_ptr<detail::WsState> state) {
     state->check_thread();
-    if (state->receiving) throw std::logic_error("itda: WebSocket::receive() called while another call is waiting");
+    if (state->receiving) throw std::logic_error("net: WebSocket::receive() called while another call is waiting");
     state->receiving = state->received = true;
     state->unwanted = false;
     while (state->inbox.empty() && state->open()) co_await state->incoming.wait();
@@ -98,7 +98,7 @@ std::string websocket_accept(std::string_view key) {
 }
 
 void WsState::check_thread() const {
-    if (std::this_thread::get_id() != owner) throw std::logic_error("itda: a WebSocket can only be used on the thread of its connection");
+    if (std::this_thread::get_id() != owner) throw std::logic_error("net: a WebSocket can only be used on the thread of its connection");
 }
 
 void WsState::push(int opcode, std::string_view payload) { // opcode may carry 0x40, the compression bit
@@ -351,7 +351,7 @@ bool WebSocket::is_open() const noexcept { return state_->ended == 0; }
 int WebSocket::close_code() const noexcept { return state_->ended; }
 
 void WebSocket::close(int code, std::string reason) {
-    if (!sendable(code)) throw std::invalid_argument("itda: bad WebSocket close code");
+    if (!sendable(code)) throw std::invalid_argument("net: bad WebSocket close code");
     // A control frame holds 125 bytes; cut between UTF-8 characters.
     std::size_t n = std::min<std::size_t>(reason.size(), 123);
     while (n < reason.size() && n > 0 && (static_cast<unsigned char>(reason[n]) & 0xc0) == 0x80) --n;
@@ -420,4 +420,4 @@ std::size_t Group::post_all(int opcode, const std::string &data) {
 std::size_t Group::post(const std::string &text) { return post_all(detail::ws_text, text); }
 std::size_t Group::post_binary(const std::string &data) { return post_all(detail::ws_binary, data); }
 
-} // namespace ieum::itda::http
+} // namespace ieum::net::http

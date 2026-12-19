@@ -12,36 +12,36 @@
 #include <variant>
 #include <vector>
 
-// ITDA_JSON(User, name, age) after a struct, in its namespace, lets it go to and from JSON: Json(user), json.as<User>(),
+// IEUM_JSON(User, name, age) after a struct, in its namespace, lets it go to and from JSON: Json(user), json.as<User>(),
 // Request::json<User>() and Response::json(user). Every listed member must be there, except a std::optional one; others are ignored.
 // Members may be bool, numbers, std::string, Json, std::vector, std::optional, std::map<std::string, T> and other such structs.
-#define ITDA_JSON(ItdaType, ...)                                                                                                   \
-    inline void itda_to_json(::ieum::itda::Json &json, const ItdaType &value) {                                                        \
-        json = ::ieum::itda::Json::object();                                                                                       \
-        ITDA_JSON_EACH(ITDA_JSON_WRITE, __VA_ARGS__)                                                                               \
+#define IEUM_JSON(NetType, ...)                                                                                                   \
+    inline void ieum_to_json(::ieum::net::Json &json, const NetType &value) {                                                        \
+        json = ::ieum::net::Json::object();                                                                                       \
+        IEUM_JSON_EACH(IEUM_JSON_WRITE, __VA_ARGS__)                                                                               \
     }                                                                                                                              \
-    inline void itda_from_json(const ::ieum::itda::Json &json, ItdaType &value, const std::string &path) {                              \
-        json.expect(::ieum::itda::Json::Type::object, path);                                                                       \
-        ITDA_JSON_EACH(ITDA_JSON_READ, __VA_ARGS__)                                                                                \
+    inline void ieum_from_json(const ::ieum::net::Json &json, NetType &value, const std::string &path) {                              \
+        json.expect(::ieum::net::Json::Type::object, path);                                                                       \
+        IEUM_JSON_EACH(IEUM_JSON_READ, __VA_ARGS__)                                                                                \
     }
-#define ITDA_JSON_WRITE(member) json.write_member(#member, value.member);
-#define ITDA_JSON_READ(member) json.read_member(#member, value.member, path);
-#define ITDA_JSON_EACH(macro, ...) __VA_OPT__(ITDA_JSON_EXPAND(ITDA_JSON_STEP(macro, __VA_ARGS__)))
-#define ITDA_JSON_STEP(macro, first, ...) macro(first) __VA_OPT__(ITDA_JSON_AGAIN ITDA_JSON_PARENS(macro, __VA_ARGS__))
-#define ITDA_JSON_AGAIN() ITDA_JSON_STEP
-#define ITDA_JSON_PARENS ()
-#define ITDA_JSON_EXPAND(...) ITDA_JSON_EXPAND2(ITDA_JSON_EXPAND2(ITDA_JSON_EXPAND2(ITDA_JSON_EXPAND2(__VA_ARGS__))))
-#define ITDA_JSON_EXPAND2(...) ITDA_JSON_EXPAND1(ITDA_JSON_EXPAND1(ITDA_JSON_EXPAND1(ITDA_JSON_EXPAND1(__VA_ARGS__))))
-#define ITDA_JSON_EXPAND1(...) __VA_ARGS__
+#define IEUM_JSON_WRITE(member) json.write_member(#member, value.member);
+#define IEUM_JSON_READ(member) json.read_member(#member, value.member, path);
+#define IEUM_JSON_EACH(macro, ...) __VA_OPT__(IEUM_JSON_EXPAND(IEUM_JSON_STEP(macro, __VA_ARGS__)))
+#define IEUM_JSON_STEP(macro, first, ...) macro(first) __VA_OPT__(IEUM_JSON_AGAIN IEUM_JSON_PARENS(macro, __VA_ARGS__))
+#define IEUM_JSON_AGAIN() IEUM_JSON_STEP
+#define IEUM_JSON_PARENS ()
+#define IEUM_JSON_EXPAND(...) IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(__VA_ARGS__))))
+#define IEUM_JSON_EXPAND2(...) IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(__VA_ARGS__))))
+#define IEUM_JSON_EXPAND1(...) __VA_ARGS__
 
-namespace ieum::itda {
+namespace ieum::net {
 
 class Json;
 
 namespace detail {
 template <class T> concept JsonStruct = requires(Json &json, const Json &from, T &value, const std::string &path) {
-    itda_to_json(json, std::as_const(value));
-    itda_from_json(from, value, path);
+    ieum_to_json(json, std::as_const(value));
+    ieum_from_json(from, value, path);
 };
 template <class T> inline constexpr bool is_vector = false;
 template <class T, class A> inline constexpr bool is_vector<std::vector<T, A>> = true;
@@ -75,9 +75,9 @@ public:
     // An array or object as it is, moved in rather than rebuilt member by member as the template below would.
     Json(Array items) : value_(std::move(items)) {}
     Json(Object members) : value_(std::move(members)) {}
-    // A struct named in ITDA_JSON, or a std::vector, std::optional or std::map<std::string, T> of anything a Json is built from.
+    // A struct named in IEUM_JSON, or a std::vector, std::optional or std::map<std::string, T> of anything a Json is built from.
     template <detail::JsonConvertible T> Json(const T &value) {
-        if constexpr (detail::JsonStruct<T>) itda_to_json(*this, value);
+        if constexpr (detail::JsonStruct<T>) ieum_to_json(*this, value);
         else if constexpr (detail::is_optional<T>) { if (value) *this = Json(*value); }
         else if constexpr (detail::is_vector<T>) {
             Array items;
@@ -90,7 +90,7 @@ public:
 
     static Json array(Array items = {}) { Json json; json.value_ = std::move(items); return json; }
     static Json object() { Json json; json.value_ = Object{}; return json; }
-    static Json parse(std::string_view text); // throws std::invalid_argument("itda: bad JSON at offset N: ...")
+    static Json parse(std::string_view text); // throws std::invalid_argument("net: bad JSON at offset N: ...")
 
     Type type() const noexcept { return static_cast<Type>(value_.index()); }
     bool is_null() const noexcept { return type() == Type::null; }
@@ -116,7 +116,7 @@ public:
     const Array &items() const noexcept;                // empty unless this is an array
     const Object &members() const noexcept;             // empty unless this is an object
 
-    // The value as a T: anything listed at ITDA_JSON. Throws std::invalid_argument naming the place, e.g. "itda: JSON .items[2].name:
+    // The value as a T: anything listed at IEUM_JSON. Throws std::invalid_argument naming the place, e.g. "net: JSON .items[2].name:
     // expected a string", for a missing member, another type or a number that does not fit.
     template <class T> T as() const {
         T value{};
@@ -128,7 +128,7 @@ public:
 
     friend bool operator==(const Json &a, const Json &b) { return a.value_ == b.value_; }
 
-    // Used by ITDA_JSON.
+    // Used by IEUM_JSON.
     void expect(Type wanted, const std::string &path) const { if (type() != wanted) mismatch(path, wanted); }
     template <class T> void write_member(const char *name, const T &value) {
         if constexpr (detail::is_optional<T>) { if (!value) return; }
@@ -145,7 +145,7 @@ public:
 
 private:
     [[noreturn]] static void fail(const std::string &path, const std::string &what) {
-        throw std::invalid_argument("itda: JSON " + (path.empty() ? std::string("value") : path) + ": " + what);
+        throw std::invalid_argument("net: JSON " + (path.empty() ? std::string("value") : path) + ": " + what);
     }
     [[noreturn]] static void mismatch(const std::string &path, Type wanted) {
         static constexpr const char *names[] = {"null", "a boolean", "a whole number", "a number", "a string", "an array", "an object"};
@@ -180,8 +180,8 @@ private:
             value.clear();
             for (const auto &[key, item] : members()) item.read_into(value[key], path + "." + key);
         } else {
-            static_assert(detail::JsonStruct<T>, "itda: describe the type with ITDA_JSON(Type, members...)");
-            itda_from_json(*this, value, path);
+            static_assert(detail::JsonStruct<T>, "net: describe the type with IEUM_JSON(Type, members...)");
+            ieum_from_json(*this, value, path);
         }
     }
 
@@ -192,4 +192,4 @@ inline Json::Json(std::initializer_list<std::pair<std::string, Json>> members) :
     for (const auto &member : members) std::get<Object>(value_).insert_or_assign(member.first, member.second);
 }
 
-} // namespace ieum::itda
+} // namespace ieum::net

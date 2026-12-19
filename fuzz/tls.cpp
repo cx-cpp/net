@@ -2,27 +2,27 @@
 // TLS at all. The first three bytes pick the client, the SNI name and how the bytes are damaged.
 #include "certs.hpp"
 #include "http1_internal.hpp"
-#include "ieum/itda/tls.hpp"
+#include "ieum/net/tls.hpp"
 #include <algorithm>
 #include <array>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <sys/socket.h>
 
-namespace itda = ieum::itda;
-namespace http = ieum::itda::http;
+namespace net = ieum::net;
+namespace http = ieum::net::http;
 
 namespace {
 struct Choice {
     std::uint8_t client, name, damage;
 };
 
-itda::Task<> serve(itda::TcpStream tcp, itda::TlsContext &context, const http::Handler &handler, std::string expected, bool checked) {
+net::Task<> serve(net::TcpStream tcp, net::TlsContext &context, const http::Handler &handler, std::string expected, bool checked) {
     const http::Timeouts limits{.write = std::chrono::milliseconds(100), .handler = std::chrono::milliseconds(0)};
     try {
-        itda::TlsStream stream(std::move(tcp), context);
+        net::TlsStream stream(std::move(tcp), context);
         stream.offer_http2();
-        co_await stream.handshake(itda::Clock::now() + std::chrono::milliseconds(100));
+        co_await stream.handshake(net::Clock::now() + std::chrono::milliseconds(100));
         if (checked && stream.client_name() != expected) std::abort(); // the CN of the certificate the client proved it has
         http::detail::Shared shared{handler, limits};
         shared.active = 1;
@@ -32,12 +32,12 @@ itda::Task<> serve(itda::TcpStream tcp, itda::TlsContext &context, const http::H
     } catch (const std::system_error &) {}
 }
 
-itda::Task<> raw(itda::TcpStream &stream, std::string_view input) {
-    co_await stream.write_all(std::as_bytes(std::span(input)), itda::Clock::now() + std::chrono::milliseconds(100));
+net::Task<> raw(net::TcpStream &stream, std::string_view input) {
+    co_await stream.write_all(std::as_bytes(std::span(input)), net::Clock::now() + std::chrono::milliseconds(100));
 }
 
 // An OpenSSL client on memory buffers, so that what it sends can be damaged on the way.
-itda::Task<> client(itda::EventLoop &loop, itda::TcpStream tcp, SSL_CTX *ctx, Choice choice, std::string_view input) {
+net::Task<> client(net::EventLoop &loop, net::TcpStream tcp, SSL_CTX *ctx, Choice choice, std::string_view input) {
     static const std::string names[] = {"", "localhost", "a.example.org", "A.EXAMPLE.ORG", "b.a.example.org", "exact.test", ".", std::string(200, 'x'), "*.example.org"};
     SSL *ssl = SSL_new(ctx);
     BIO *in = BIO_new(BIO_s_mem()), *out = BIO_new(BIO_s_mem());
@@ -47,7 +47,7 @@ itda::Task<> client(itda::EventLoop &loop, itda::TcpStream tcp, SSL_CTX *ctx, Ch
     const std::string_view offer = choice.name & 0x80 ? std::string_view("\x02h2\x08http/1.1") : choice.name & 0x40 ? std::string_view("\x02xx") : std::string_view();
     if (!offer.empty()) SSL_set_alpn_protos(ssl, reinterpret_cast<const unsigned char *>(offer.data()), static_cast<unsigned>(offer.size()));
     std::size_t sent = 0; // bytes put on the wire, to find the one to damage
-    const auto flush = [&]() -> itda::Task<> {
+    const auto flush = [&]() -> net::Task<> {
         char *data;
         const long n = BIO_get_mem_data(out, &data);
         std::string wire(data, static_cast<std::size_t>(n));
@@ -71,7 +71,7 @@ itda::Task<> client(itda::EventLoop &loop, itda::TcpStream tcp, SSL_CTX *ctx, Ch
             }
             if (done != 1 && SSL_get_error(ssl, done) != SSL_ERROR_WANT_READ) break;
             co_await flush();
-            const std::size_t n = co_await tcp.read_some(buffer, itda::Clock::now() + std::chrono::milliseconds(20));
+            const std::size_t n = co_await tcp.read_some(buffer, net::Clock::now() + std::chrono::milliseconds(20));
             if (!n) break;
             if (written) { round = 0; continue; } // only draining now
             BIO_write(in, buffer.data(), static_cast<int>(n));
@@ -80,17 +80,17 @@ itda::Task<> client(itda::EventLoop &loop, itda::TcpStream tcp, SSL_CTX *ctx, Ch
     SSL_free(ssl);
     ERR_clear_error();
     tcp.close();
-    co_await itda::sleep_for(std::chrono::milliseconds(2));
+    co_await net::sleep_for(std::chrono::milliseconds(2));
     loop.stop();
 }
 
 struct Setup {
     Certs certs;
-    itda::TlsContext open{certs.cert("server"), certs.key("server")}, strict{certs.cert("server"), certs.key("server")};
+    net::TlsContext open{certs.cert("server"), certs.key("server")}, strict{certs.cert("server"), certs.key("server")};
     SSL_CTX *clients[6]{};
     http::Handler handler;
     Setup() {
-        for (itda::TlsContext *context : {&open, &strict}) {
+        for (net::TlsContext *context : {&open, &strict}) {
             context->add_certificate("*.example.org", certs.cert("utf8"), certs.key("utf8"));
             context->add_certificate("exact.test", certs.cert("long"), certs.key("long"));
         }
@@ -119,17 +119,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     const int who = (choice.client & 0x0f) % 6;
     int fds[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, fds) != 0) std::abort();
-    itda::EventLoop loop;
+    net::EventLoop loop;
     const std::string expected = strict && who < 5 ? setup.certs.kinds[who].expected : "";
-    loop.spawn(serve(itda::TcpStream(loop, fds[0]), strict ? setup.strict : setup.open, setup.handler, expected, !plain));
+    loop.spawn(serve(net::TcpStream(loop, fds[0]), strict ? setup.strict : setup.open, setup.handler, expected, !plain));
     if (plain) { // not TLS
-        loop.spawn([](itda::EventLoop &l, itda::TcpStream tcp, std::string_view bytes) -> itda::Task<> {
+        loop.spawn([](net::EventLoop &l, net::TcpStream tcp, std::string_view bytes) -> net::Task<> {
             try { co_await raw(tcp, bytes); } catch (const std::system_error &) {}
             tcp.close();
-            co_await itda::sleep_for(std::chrono::milliseconds(2));
+            co_await net::sleep_for(std::chrono::milliseconds(2));
             l.stop();
-        }(loop, itda::TcpStream(loop, fds[1]), input));
-    } else loop.spawn(client(loop, itda::TcpStream(loop, fds[1]), setup.clients[who], choice, input));
+        }(loop, net::TcpStream(loop, fds[1]), input));
+    } else loop.spawn(client(loop, net::TcpStream(loop, fds[1]), setup.clients[who], choice, input));
     loop.run();
     return 0;
 }

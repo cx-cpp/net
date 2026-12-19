@@ -1,29 +1,29 @@
 # 3. TCP
 
-`TcpListener`는 연결 요청을 수락하는 서버 소켓입니다. `TcpStream`은 연결 하나의 읽기와 쓰기를 수행합니다. 두 타입은 비동기 방식으로 동작하며 `co_await`로 사용합니다. 헤더는 `<ieum/itda/tcp.hpp>`입니다.
+`TcpListener`는 연결 요청을 수락하는 서버 소켓입니다. `TcpStream`은 연결 하나의 읽기와 쓰기를 수행합니다. 두 타입은 비동기 방식으로 동작하며 `co_await`로 사용합니다. 헤더는 `<ieum/net/tcp.hpp>`입니다.
 
 ## 최소 예제
 
 받은 데이터를 그대로 돌려주는 echo 서버입니다.
 
 ```cpp
-#include <ieum/itda/tcp.hpp>
+#include <ieum/net/tcp.hpp>
 #include <array>
 
-namespace itda = ieum::itda;
+namespace net = ieum::net;
 
-itda::Async<> session(itda::TcpStream stream) {
+net::Async<> session(net::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
 
-itda::Async<> serve(itda::EventLoop &loop, itda::TcpListener &listener) {
+net::Async<> serve(net::EventLoop &loop, net::TcpListener &listener) {
     while (true) loop.spawn(session(co_await listener.accept()));
 }
 
 int main() {
-    itda::EventLoop loop;
-    itda::TcpListener listener(loop, "127.0.0.1", 9000);
+    net::EventLoop loop;
+    net::TcpListener listener(loop, "127.0.0.1", 9000);
     loop.spawn(serve(loop, listener));
     loop.run();
 }
@@ -48,10 +48,10 @@ printf 'hello' | nc -q1 127.0.0.1 9000
 주소를 `"unix:/경로"`로 쓰면 TCP 대신 Unix 도메인 소켓을 사용합니다. 같은 컴퓨터의 프로세스끼리 통신할 때 씁니다(예: 리버스 프록시 뒤의 서버).
 
 ```cpp
-itda::TcpListener listener(loop, "unix:/run/app/app.sock", 0);
-itda::TcpStream stream = co_await itda::connect("unix:/run/app/app.sock", 0);
-itda::http::run({.host = "unix:/run/app/app.sock", .threads = 4}, router);
-auto reply = co_await itda::http::get("http://localhost/hello", {.unix_socket = "/run/app/app.sock"});
+net::TcpListener listener(loop, "unix:/run/app/app.sock", 0);
+net::TcpStream stream = co_await net::connect("unix:/run/app/app.sock", 0);
+net::http::run({.host = "unix:/run/app/app.sock", .threads = 4}, router);
+auto reply = co_await net::http::get("http://localhost/hello", {.unix_socket = "/run/app/app.sock"});
 ```
 
 - 포트는 사용하지 않고 `listener.port()`는 0입니다. 경로는 107바이트까지입니다.
@@ -60,13 +60,13 @@ auto reply = co_await itda::http::get("http://localhost/hello", {.unix_socket = 
 
 ## UDP
 
-`UdpSocket`은 헤더 `<ieum/itda/udp.hpp>`에 있습니다(`<ieum/itda.hpp>`에 포함).
+`UdpSocket`은 헤더 `<ieum/net/udp.hpp>`에 있습니다(`<ieum/net.hpp>`에 포함).
 
 ```cpp
-itda::Async<> echo(itda::EventLoop &loop) {
-    itda::UdpSocket socket(loop, "::", 9000);           // IPv4와 IPv6를 모두 받음
+net::Async<> echo(net::EventLoop &loop) {
+    net::UdpSocket socket(loop, "::", 9000);           // IPv4와 IPv6를 모두 받음
     while (true) {
-        const itda::Datagram in = co_await socket.receive();
+        const net::Datagram in = co_await socket.receive();
         co_await socket.send_to(in.data, in.host, in.port);
     }
 }
@@ -99,10 +99,10 @@ itda::Async<> echo(itda::EventLoop &loop) {
 
 마감 시각(deadline)은 작업이 끝나야 하는 시점을 의미합니다.
 
-`read_some`, `write_all`, `connect`의 마지막 인자는 절대 시각입니다. 기본값은 `itda::no_deadline`(마감 없음)입니다.
+`read_some`, `write_all`, `connect`의 마지막 인자는 절대 시각입니다. 기본값은 `net::no_deadline`(마감 없음)입니다.
 
 ```cpp
-auto n = co_await stream.read_some(buffer, itda::Clock::now() + std::chrono::seconds(5));
+auto n = co_await stream.read_some(buffer, net::Clock::now() + std::chrono::seconds(5));
 ```
 
 - 마감이 지나면 `std::system_error`(`std::errc::timed_out`)를 던집니다.
@@ -112,7 +112,7 @@ auto n = co_await stream.read_some(buffer, itda::Clock::now() + std::chrono::sec
 ## connect: 서버에 접속하기
 
 ```cpp
-itda::TcpStream stream = co_await itda::connect("127.0.0.1", 9000, itda::Clock::now() + std::chrono::seconds(3));
+net::TcpStream stream = co_await net::connect("127.0.0.1", 9000, net::Clock::now() + std::chrono::seconds(3));
 ```
 
 | 호출 | 설명 |

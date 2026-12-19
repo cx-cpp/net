@@ -1,22 +1,22 @@
 # 7. TLS
 
-TLS(Transport Layer Security)는 통신 내용을 암호화하고 상대를 인증하는 프로토콜입니다. itda의 TLS 모듈은 HTTPS 서버와 TLS 연결을 지원합니다. 이 모듈은 선택 사항이며 OpenSSL 3을 기반으로 합니다. 헤더는 `<ieum/itda/tls.hpp>`입니다.
+TLS(Transport Layer Security)는 통신 내용을 암호화하고 상대를 인증하는 프로토콜입니다. net의 TLS 모듈은 HTTPS 서버와 TLS 연결을 지원합니다. 이 모듈은 선택 사항이며 OpenSSL 3을 기반으로 합니다. 헤더는 `<ieum/net/tls.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/itda/tls.hpp>
+#include <ieum/net/tls.hpp>
 
-namespace itda = ieum::itda;
-using itda::http::Request, itda::http::Response;
+namespace net = ieum::net;
+using net::http::Request, net::http::Response;
 
-itda::Async<Response> handle(Request) { co_return Response::text("hello over tls\n"); }
+net::Async<Response> handle(Request) { co_return Response::text("hello over tls\n"); }
 
 int main() {
-    itda::EventLoop loop;
-    itda::TlsContext context("cert.pem", "key.pem");
-    itda::TcpListener listener(loop, "127.0.0.1", 8443);
-    loop.spawn(itda::http::serve_tls(loop, listener, context, handle));
+    net::EventLoop loop;
+    net::TlsContext context("cert.pem", "key.pem");
+    net::TcpListener listener(loop, "127.0.0.1", 8443);
+    loop.spawn(net::http::serve_tls(loop, listener, context, handle));
     loop.run();
 }
 ```
@@ -31,12 +31,12 @@ curl --cacert cert.pem https://localhost:8443/
 sudo apt-get install -y libssl-dev
 ```
 
-`add_subdirectory` 또는 `FetchContent`를 호출하기 전에 옵션을 켜고 `ieum::itda_tls`를 링크합니다.
+`add_subdirectory` 또는 `FetchContent`를 호출하기 전에 옵션을 켜고 `ieum::net_tls`를 링크합니다.
 
 ```cmake
-set(ITDA_TLS ON)
+set(IEUM_NET_TLS ON)
 FetchContent_MakeAvailable(ieum)
-target_link_libraries(app PRIVATE ieum::itda_tls)
+target_link_libraries(app PRIVATE ieum::net_tls)
 ```
 
 옵션 없이 헤더만 포함하면 링크 오류가 발생합니다.
@@ -65,7 +65,7 @@ chmod 600 key.pem
 서버 하나에서 도메인 여러 개를 받으려면 `add_certificate`로 이름마다 인증서를 추가하세요. 클라이언트가 보낸 SNI 이름으로 인증서를 고릅니다.
 
 ```cpp
-itda::TlsContext context("default.pem", "default.key");
+net::TlsContext context("default.pem", "default.key");
 context.add_certificate("example.com", "example.pem", "example.key");
 context.add_certificate("*.example.org", "org.pem", "org.key");
 ```
@@ -82,9 +82,9 @@ context.add_certificate("*.example.org", "org.pem", "org.key");
 `require_client_certificate`를 호출하면 지정한 CA가 서명한 인증서를 가진 클라이언트만 접속할 수 있습니다. 핸들러에서는 `Request::client_name`으로 인증서의 CN을 읽습니다.
 
 ```cpp
-itda::Async<Response> handle(Request request) { co_return Response::text("hello " + request.client_name); }
+net::Async<Response> handle(Request request) { co_return Response::text("hello " + request.client_name); }
 
-itda::TlsContext context("server.pem", "server.key");
+net::TlsContext context("server.pem", "server.key");
 context.require_client_certificate("client-ca.pem");
 ```
 
@@ -97,10 +97,10 @@ context.require_client_certificate("client-ca.pem");
 클라이언트는 `ClientOptions`에 인증서와 키를 지정합니다.
 
 ```cpp
-itda::http::ClientOptions options;
+net::http::ClientOptions options;
 options.certificate = "client.pem";
 options.private_key = "client.key";
-auto response = co_await itda::http::get("https://example.com/", options);
+auto response = co_await net::http::get("https://example.com/", options);
 ```
 
 ## 인증서 폐기 목록 (CRL)
@@ -127,7 +127,7 @@ context.add_certificate("example.com", "ex.pem", "ex.key", "ex.ocsp");       // 
 http::run({.port = 8443, .certificate = "cert.pem", .private_key = "key.pem", .ocsp_response = "server.ocsp"}, router);
 ```
 
-응답 파일(DER)은 인증 기관에서 받아 둡니다. itda는 가져오지 않습니다.
+응답 파일(DER)은 인증 기관에서 받아 둡니다. net은 가져오지 않습니다.
 
 ```sh
 openssl ocsp -issuer chain.pem -cert cert.pem -url <인증서에 적힌 OCSP 주소> -respout server.ocsp
@@ -178,9 +178,9 @@ Async<> serve_tls(EventLoop &, TcpListener &, TlsContext &, Handler, Timeouts = 
 직접 만든 프로토콜을 TLS로 전송할 때 사용합니다.
 
 ```cpp
-itda::Async<> session(itda::TcpStream tcp, itda::TlsContext &context) {
-    itda::TlsStream stream(std::move(tcp), context);
-    co_await stream.handshake(itda::Clock::now() + std::chrono::seconds(5));
+net::Async<> session(net::TcpStream tcp, net::TlsContext &context) {
+    net::TlsStream stream(std::move(tcp), context);
+    co_await stream.handshake(net::Clock::now() + std::chrono::seconds(5));
     std::array<std::byte, 4096> buffer;
     while (auto n = co_await stream.read_some(buffer)) co_await stream.write_all(std::span(buffer).first(n));
 }
@@ -198,9 +198,9 @@ itda::Async<> session(itda::TcpStream tcp, itda::TlsContext &context) {
 클라이언트 쪽은 서버 이름을 지정합니다. 이 이름으로 SNI를 보내고 인증서를 검증합니다.
 
 ```cpp
-itda::TlsContext context(itda::TlsContext::client);   // 시스템 인증서 저장소
-itda::TcpStream tcp = co_await itda::connect("example.com", 443);
-itda::TlsStream stream(std::move(tcp), context, "example.com");
+net::TlsContext context(net::TlsContext::client);   // 시스템 인증서 저장소
+net::TcpStream tcp = co_await net::connect("example.com", 443);
+net::TlsStream stream(std::move(tcp), context, "example.com");
 co_await stream.handshake();
 ```
 

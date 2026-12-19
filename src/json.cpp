@@ -1,9 +1,9 @@
-#include "ieum/itda/json.hpp"
+#include "ieum/net/json.hpp"
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
 
-namespace ieum::itda {
+namespace ieum::net {
 
 namespace {
 
@@ -25,7 +25,7 @@ public:
 private:
     static constexpr int max_depth = 200;
 
-    [[noreturn]] void fail(const char *why) const { throw std::invalid_argument("itda: bad JSON at offset " + std::to_string(at_) + ": " + why); }
+    [[noreturn]] void fail(const char *why) const { throw std::invalid_argument("net: bad JSON at offset " + std::to_string(at_) + ": " + why); }
     void skip_space() { while (at_ < text_.size() && (text_[at_] == ' ' || text_[at_] == '\t' || text_[at_] == '\n' || text_[at_] == '\r')) ++at_; }
     bool eat(char c) { if (at_ < text_.size() && text_[at_] == c) { ++at_; return true; } return false; }
     void expect(char c, const char *why) { if (!eat(c)) fail(why); }
@@ -272,7 +272,7 @@ bool Json::contains(std::string_view key) const noexcept { return is_object() &&
 
 Json &Json::operator[](std::string_view key) {
     if (is_null()) value_ = Object{};
-    if (!is_object()) throw std::logic_error("itda: Json is not an object");
+    if (!is_object()) throw std::logic_error("net: Json is not an object");
     auto &object = std::get<Object>(value_);
     const auto found = object.find(key);
     return found != object.end() ? found->second : object.emplace(std::string(key), Json()).first->second;
@@ -287,7 +287,7 @@ const Json &Json::operator[](std::string_view key) const {
 
 Json &Json::operator[](std::size_t index) {
     if (is_null()) value_ = Array{};
-    if (!is_array()) throw std::logic_error("itda: Json is not an array");
+    if (!is_array()) throw std::logic_error("net: Json is not an array");
     auto &array = std::get<Array>(value_);
     if (index >= array.size()) array.resize(index + 1);
     return array[index];
@@ -301,7 +301,7 @@ const Json &Json::operator[](std::size_t index) const {
 
 void Json::push_back(Json item) {
     if (is_null()) value_ = Array{};
-    if (!is_array()) throw std::logic_error("itda: Json is not an array");
+    if (!is_array()) throw std::logic_error("net: Json is not an array");
     std::get<Array>(value_).push_back(std::move(item));
 }
 
@@ -315,4 +315,4 @@ std::string Json::dump(int indent) const {
     return out;
 }
 
-} // namespace ieum::itda
+} // namespace ieum::net

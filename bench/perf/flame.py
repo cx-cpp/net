@@ -38,8 +38,8 @@ def main():
             if w >= 1:
                 deepest[0] = max(deepest[0], depth)
                 color = "#b4b2aa" if name.startswith("[kernel") else "#2a78d6" if "ieum::" in name else "#e3a857"
-                text = escape(name.replace("ieum::itda::", ""))
-                label = f'<text x="{x + 3:.1f}" y="{{y}}">{escape(name.replace("ieum::itda::", "")[: int(w / 6.5)])}</text>' if w > 30 else ""
+                text = escape(name.replace("ieum::net::", ""))
+                label = f'<text x="{x + 3:.1f}" y="{{y}}">{escape(name.replace("ieum::net::", "")[: int(w / 6.5)])}</text>' if w > 30 else ""
                 boxes.append((depth, f'<g><title>{text}: {100 * kid["n"] / total:.2f}%</title><rect x="{x:.1f}" y="{{top}}" width="{w - 0.5:.1f}" height="{ROW - 1}" fill="{color}"/>{label}</g>'))
                 draw(kid, x, depth + 1)
             x += w
@@ -47,7 +47,7 @@ def main():
     draw(root, 0, 0)
     height = 40 + ROW * (deepest[0] + 1)
     print(f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" font-family="sans-serif" font-size="11" fill="#0b0b0b">')
-    print(f'<rect width="100%" height="100%" fill="#fcfcfb"/><text x="6" y="18" font-size="14">{escape(sys.argv[1])} (파랑 itda, 회색 커널, 주황 그 밖. 폭은 CPU 시간)</text>')
+    print(f'<rect width="100%" height="100%" fill="#fcfcfb"/><text x="6" y="18" font-size="14">{escape(sys.argv[1])} (파랑 net, 회색 커널, 주황 그 밖. 폭은 CPU 시간)</text>')
     for depth, box in boxes:
         top = height - ROW * (depth + 1) - 4
         print(box.replace("{top}", str(top)).replace("{y}", str(top + 12)))

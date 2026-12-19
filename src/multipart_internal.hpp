@@ -1,10 +1,10 @@
 #pragma once
-#include "ieum/itda/http.hpp"
+#include "ieum/net/http.hpp"
 #include <string>
 #include <string_view>
 
 // Incremental parser of a multipart/form-data body (RFC 7578).
-namespace ieum::itda::http::detail {
+namespace ieum::net::http::detail {
 
 // The boundary of a Content-Type, empty unless it is multipart/form-data with a usable one.
 std::string multipart_boundary(std::string_view content_type);
@@ -22,4 +22,4 @@ private:
     std::string delimiter_, buffer_;
 };
 
-} // namespace ieum::itda::http::detail
+} // namespace ieum::net::http::detail
