@@ -11,14 +11,14 @@ cmake_minimum_required(VERSION 3.22)
 project(app LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.4.0)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/cx-cpp/cx.git GIT_TAG v0.5.0)
 FetchContent_MakeAvailable(cx)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE cx::net)
 ```
 
-이 문서는 릴리스 `v0.4.0`을 기준으로 합니다. 버전별 변경점은 [CHANGELOG](../../../../CHANGELOG.md)에 있습니다. 아직 릴리스하지 않은 코드를 쓰려면 `GIT_TAG`에 `main`이나 커밋 해시를 지정하세요.
+이 문서는 릴리스 `v0.5.0`을 기준으로 합니다. 버전별 변경점은 [CHANGELOG](../../../../CHANGELOG.md)에 있습니다. 아직 릴리스하지 않은 코드를 쓰려면 `GIT_TAG`에 `main`이나 커밋 해시를 지정하세요.
 
 ## add_subdirectory
 
