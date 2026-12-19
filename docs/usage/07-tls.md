@@ -1,13 +1,13 @@
 # 7. TLS
 
-TLS(Transport Layer Security)는 통신 내용을 암호화하고 상대를 인증하는 프로토콜입니다. net의 TLS 모듈은 HTTPS 서버와 TLS 연결을 지원합니다. 이 모듈은 선택 사항이며 OpenSSL 3을 기반으로 합니다. 헤더는 `<ieum/net/tls.hpp>`입니다.
+TLS(Transport Layer Security)는 통신 내용을 암호화하고 상대를 인증하는 프로토콜입니다. net의 TLS 모듈은 HTTPS 서버와 TLS 연결을 지원합니다. 이 모듈은 선택 사항이며 OpenSSL 3을 기반으로 합니다. 헤더는 `<cx/net/tls.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net/tls.hpp>
+#include <cx/net/tls.hpp>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 using net::http::Request, net::http::Response;
 
 net::Async<Response> handle(Request) { co_return Response::text("hello over tls\n"); }
@@ -31,12 +31,12 @@ curl --cacert cert.pem https://localhost:8443/
 sudo apt-get install -y libssl-dev
 ```
 
-`add_subdirectory` 또는 `FetchContent`를 호출하기 전에 옵션을 켜고 `ieum::net_tls`를 링크합니다.
+`add_subdirectory` 또는 `FetchContent`를 호출하기 전에 옵션을 켜고 `cx::net_tls`를 링크합니다.
 
 ```cmake
-set(IEUM_NET_TLS ON)
-FetchContent_MakeAvailable(ieum)
-target_link_libraries(app PRIVATE ieum::net_tls)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
+target_link_libraries(app PRIVATE cx::net_tls)
 ```
 
 옵션 없이 헤더만 포함하면 링크 오류가 발생합니다.

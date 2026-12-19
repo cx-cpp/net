@@ -4,7 +4,7 @@
 #include "websocket_internal.hpp"
 #include <random>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 
@@ -140,4 +140,4 @@ Task<WebSocket> connect_websocket(std::string url, ClientOptions options) {
     co_return start_session(std::move(connection), state, std::move(buffer));
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

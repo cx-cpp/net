@@ -2,15 +2,15 @@
 
 net의 HTTP 서버는 경로에 등록한 함수를 요청마다 호출합니다. 이 함수를 핸들러(handler)라고 합니다. 서버는 HTTP/2, HTTP/1.1, HTTP/1.0을 지원합니다. keep-alive(연결 하나로 여러 요청 처리)와 pipelining(응답을 기다리지 않고 보낸 요청 처리)을 지원합니다.
 
-요청 해석, 응답 전송, 제한 시간 관리는 서버가 수행합니다. 핸들러는 `Request`를 받아 `Response`를 반환하는 부분만 담당합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
+요청 해석, 응답 전송, 제한 시간 관리는 서버가 수행합니다. 핸들러는 `Request`를 받아 `Response`를 반환하는 부분만 담당합니다. 헤더는 `<cx/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 using net::Json;
 using http::Request, http::Response;
 
@@ -166,10 +166,10 @@ Response count() {
 
 ## 응답 압축
 
-[압축 모듈](01-install.md)(`IEUM_NET_ZLIB=ON`)을 링크하고 `<ieum/net/compress.hpp>`를 포함하면, gzip을 받겠다고 한 클라이언트에게 응답을 압축해서 보냅니다. 핸들러 코드는 바꾸지 않습니다. HTTP/1.1과 HTTP/2에 적용합니다.
+[압축 모듈](01-install.md)(`CX_NET_ZLIB=ON`)을 링크하고 `<cx/net/compress.hpp>`를 포함하면, gzip을 받겠다고 한 클라이언트에게 응답을 압축해서 보냅니다. 핸들러 코드는 바꾸지 않습니다. HTTP/1.1과 HTTP/2에 적용합니다.
 
 ```cpp
-#include <ieum/net/compress.hpp>   // 파일 하나에서 포함하면 됩니다
+#include <cx/net/compress.hpp>   // 파일 하나에서 포함하면 됩니다
 ```
 
 다음을 모두 만족하는 응답을 압축합니다.
@@ -270,17 +270,17 @@ router.files("/assets", "dist", "public, max-age=31536000");   // 세 번째 인
 
 ## 블로킹 작업 넘기기: `net::offload`
 
-블로킹 호출은 이벤트 루프를 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 [concurrency](../../../concurrency/README.md)의 스레드 풀에서 실행합니다. `<ieum/net/offload.hpp>`를 포함하고 `ieum::net`, `ieum::concurrency`를 링크합니다.
+블로킹 호출은 이벤트 루프를 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 [concurrency](../../../concurrency/README.md)의 스레드 풀에서 실행합니다. `<cx/net/offload.hpp>`를 포함하고 `cx::net`, `cx::concurrency`를 링크합니다.
 
 ```cpp
 std::string read_slowly();
 
-net::Async<Response> slow(Request, ieum::concurrency::Pool pool) {
+net::Async<Response> slow(Request, cx::concurrency::Pool pool) {
     const auto text = co_await net::offload(pool, [] { return read_slowly(); });
     co_return Response::text(text);
 }
 
-router.get("/slow", slow, ieum::concurrency::Pool(4));
+router.get("/slow", slow, cx::concurrency::Pool(4));
 ```
 
 - 작업은 사용하는 데이터를 값으로 가져야 합니다.
@@ -424,10 +424,10 @@ if (!number) throw http::Error(400, "not a number");
 같은 루프에서 다른 작업을 함께 실행할 때 사용합니다. 핸들러는 `net::Async<Response>`를 반환해야 합니다.
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 using http::Request, http::Response;
 
 net::Async<Response> handle(Request) { co_return Response::text("hello\n"); }

@@ -1,11 +1,11 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "lru_internal.hpp"
 #include <cerrno>
 #include <mutex>
 #include <sys/random.h>
 #include <system_error>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 // 256 random bits as hex: not to be guessed.
@@ -100,4 +100,4 @@ std::size_t Sessions::size() const {
     return store_->sessions.size();
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

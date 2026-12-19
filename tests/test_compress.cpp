@@ -1,4 +1,4 @@
-#include "ieum/net/compress.hpp"
+#include "cx/net/compress.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -10,7 +10,7 @@
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::net;
+using namespace cx::net;
 using namespace std::chrono_literals;
 using http::WebSocket;
 

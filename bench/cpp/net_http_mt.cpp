@@ -1,7 +1,7 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <cstdlib>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 // Usage: net_http_mt <port> <threads>
 int main(int, char **argv) {

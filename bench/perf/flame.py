@@ -37,9 +37,9 @@ def main():
             w = WIDTH * kid["n"] / total
             if w >= 1:
                 deepest[0] = max(deepest[0], depth)
-                color = "#b4b2aa" if name.startswith("[kernel") else "#2a78d6" if "ieum::" in name else "#e3a857"
-                text = escape(name.replace("ieum::net::", ""))
-                label = f'<text x="{x + 3:.1f}" y="{{y}}">{escape(name.replace("ieum::net::", "")[: int(w / 6.5)])}</text>' if w > 30 else ""
+                color = "#b4b2aa" if name.startswith("[kernel") else "#2a78d6" if "cx::" in name else "#e3a857"
+                text = escape(name.replace("cx::net::", ""))
+                label = f'<text x="{x + 3:.1f}" y="{{y}}">{escape(name.replace("cx::net::", "")[: int(w / 6.5)])}</text>' if w > 30 else ""
                 boxes.append((depth, f'<g><title>{text}: {100 * kid["n"] / total:.2f}%</title><rect x="{x:.1f}" y="{{top}}" width="{w - 0.5:.1f}" height="{ROW - 1}" fill="{color}"/>{label}</g>'))
                 draw(kid, x, depth + 1)
             x += w

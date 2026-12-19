@@ -1,7 +1,7 @@
 // Built with ThreadSanitizer. Two event loops serve WebSockets that join one Group; other threads send, post and close while
 // the loops run, and handlers hand work to a thread pool. The input is the list of what the other threads do.
-#include "ieum/net/http.hpp"
-#include "ieum/net/offload.hpp"
+#include "cx/net/http.hpp"
+#include "cx/net/offload.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <future>
@@ -11,13 +11,13 @@
 #include <unistd.h>
 #include <vector>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 namespace {
 struct Shared {
     http::Group group;
-    ieum::concurrency::Pool pool{2};
+    cx::concurrency::Pool pool{2};
 };
 
 net::Task<> join(http::WebSocket ws, Shared *shared) {

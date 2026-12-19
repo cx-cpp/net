@@ -1,10 +1,10 @@
 #pragma once
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <string>
 #include <unordered_set>
 
 // What a server knows about its connections, for shutdown(). All of it belongs to the thread of the loop.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 class H2;
 struct WsState;
@@ -39,4 +39,4 @@ struct Live {
 
 void drain(Shared &shared) noexcept; // stops accepting and drains every connection
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

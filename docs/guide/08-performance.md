@@ -23,12 +23,12 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(IEUM_NET_ZLIB ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+set(CX_NET_ZLIB ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net ieum::net_zlib ieum::concurrency)
+target_link_libraries(myserver PRIVATE cx::net cx::net_zlib cx::concurrency)
 ```
 
 ### 첫 빌드
@@ -50,19 +50,19 @@ cmake --build build -j
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
-#include <ieum/net/compress.hpp>   // 응답 압축
-#include <ieum/net/offload.hpp>    // 블로킹 작업 넘기기
+#include <cx/net/http.hpp>
+#include <cx/net/compress.hpp>   // 응답 압축
+#include <cx/net/offload.hpp>    // 블로킹 작업 넘기기
 #include <chrono>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 struct Item { int id = 0; std::string name; };
-IEUM_JSON(Item, id, name)
+CX_JSON(Item, id, name)
 
 http::Response items() {
     std::vector<Item> list;
@@ -75,7 +75,7 @@ std::string read_report() {
     return "report\n";
 }
 
-net::Async<http::Response> report(ieum::concurrency::Pool pool) {
+net::Async<http::Response> report(cx::concurrency::Pool pool) {
     const auto text = co_await net::offload(pool, [] { return read_report(); });
     co_return http::Response::text(text);
 }
@@ -83,7 +83,7 @@ net::Async<http::Response> report(ieum::concurrency::Pool pool) {
 int main() {
     http::Router router;
     router.get("/items", items);
-    router.get("/report", report, ieum::concurrency::Pool(4));
+    router.get("/report", report, cx::concurrency::Pool(4));
     http::run({.port = 8080, .threads = 4}, router);
 }
 ```
@@ -99,7 +99,7 @@ cmake --build build -j
 
 ## 응답 압축
 
-`<ieum/net/compress.hpp>`를 포함하면 gzip을 받겠다는 클라이언트에게 1 KiB 이상의 텍스트·JSON 응답을 압축해서 보냅니다. 핸들러는 바꾸지 않습니다.
+`<cx/net/compress.hpp>`를 포함하면 gzip을 받겠다는 클라이언트에게 1 KiB 이상의 텍스트·JSON 응답을 압축해서 보냅니다. 핸들러는 바꾸지 않습니다.
 
 ```console
 $ curl -s -o /dev/null -w '%{size_download}\n' http://localhost:8080/items
@@ -118,7 +118,7 @@ $ curl -s -o /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: gzip' http:/
 
 ## 블로킹 작업 넘기기
 
-핸들러 안에서 오래 기다리는 함수를 부르면 그 루프의 모든 연결이 함께 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 다른 스레드에서 실행하고, 그동안 루프는 다른 요청을 처리합니다. `ieum::concurrency`를 함께 링크합니다.
+핸들러 안에서 오래 기다리는 함수를 부르면 그 루프의 모든 연결이 함께 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 다른 스레드에서 실행하고, 그동안 루프는 다른 요청을 처리합니다. `cx::concurrency`를 함께 링크합니다.
 
 아래 요청이 1초를 기다리는 동안에도 `/items`는 바로 응답합니다.
 
@@ -129,7 +129,7 @@ report
 
 ## io_uring
 
-`CMakeLists.txt`의 `FetchContent_MakeAvailable` 위에 `set(IEUM_NET_IOURING ON)`을 넣으면, 평문 TCP의 읽기와 쓰기에 io_uring을 사용합니다. 코드는 바꾸지 않습니다. Linux 5.19 이상이 필요하고, 쓸 수 없는 환경(Docker 기본 설정 등)에서는 자동으로 epoll을 사용합니다.
+`CMakeLists.txt`의 `FetchContent_MakeAvailable` 위에 `set(CX_NET_IOURING ON)`을 넣으면, 평문 TCP의 읽기와 쓰기에 io_uring을 사용합니다. 코드는 바꾸지 않습니다. Linux 5.19 이상이 필요하고, 쓸 수 없는 환경(Docker 기본 설정 등)에서는 자동으로 epoll을 사용합니다.
 
 [측정](../benchmarks/iouring.md)에서는 작은 응답과 연결 16~512개에서 11~29% 빨랐고, 연결 2000개에서는 8% 느렸습니다. HTTPS에는 효과가 없습니다. 켜기 전과 후를 직접 재 보고 정하세요.
 

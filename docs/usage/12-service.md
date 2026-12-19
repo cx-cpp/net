@@ -145,7 +145,7 @@ sessions.end(request, response);                           // 로그아웃: 지�
 
 ## 비밀번호
 
-`<ieum/net/password.hpp>`는 비밀번호를 scrypt로 저장합니다. TLS 모듈(`IEUM_NET_TLS=ON`, `ieum::net_tls`)에 들어 있습니다.
+`<cx/net/password.hpp>`는 비밀번호를 scrypt로 저장합니다. TLS 모듈(`CX_NET_TLS=ON`, `cx::net_tls`)에 들어 있습니다.
 
 ```cpp
 const std::string stored = co_await net::hash_password(password);       // 가입: stored를 저장
@@ -205,9 +205,9 @@ net::Async<Response> upload(http::Request request, http::Body body) {
 `Options::monitor`에 지정합니다. 지정하지 않으면 아무것도 기록하지 않습니다.
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace http = ieum::net::http;
+namespace http = cx::net::http;
 
 // /metrics는 같은 컴퓨터에서만 볼 수 있게 합니다.
 std::optional<http::Response> local_only(const http::Request &request) {
@@ -266,10 +266,10 @@ void report_errors(const http::LogEntry &entry) {
 
 | 이름 | 종류 | 내용 |
 |---|---|---|
-| `ieum_net_requests_total{status}` | counter | 상태별 응답 수 |
-| `ieum_net_request_duration_seconds` | histogram | 걸린 시간. 1 ms, 5 ms, 10 ms, 50 ms, 100 ms, 500 ms, 1초, 5초 |
-| `ieum_net_connections` | gauge | 열려 있는 연결 |
-| `ieum_net_connections_rejected_total` | counter | `max_connections`를 넘어 거절한 연결 |
+| `cx_net_requests_total{status}` | counter | 상태별 응답 수 |
+| `cx_net_request_duration_seconds` | histogram | 걸린 시간. 1 ms, 5 ms, 10 ms, 50 ms, 100 ms, 500 ms, 1초, 5초 |
+| `cx_net_connections` | gauge | 열려 있는 연결 |
+| `cx_net_connections_rejected_total` | counter | `max_connections`를 넘어 거절한 연결 |
 
 경로별 값은 없습니다.
 

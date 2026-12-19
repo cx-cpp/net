@@ -1,10 +1,10 @@
 #pragma once
-#include "ieum/net/event_loop.hpp"
+#include "cx/net/event_loop.hpp"
 #include <cstdint>
 #include <string>
 #include <utility>
 
-namespace ieum::net {
+namespace cx::net {
 
 // One received datagram and where it came from.
 struct Datagram {
@@ -46,4 +46,4 @@ private:
     EventLoop::Budget budget_;
 };
 
-} // namespace ieum::net
+} // namespace cx::net

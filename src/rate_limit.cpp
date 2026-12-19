@@ -1,4 +1,4 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "lru_internal.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -7,7 +7,7 @@
 #include <mutex>
 #include <netinet/in.h>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 // The peer's address; of an IPv6 address the first 64 bits, since one client usually has that whole network.
@@ -74,4 +74,4 @@ Gate rate_limit(RateLimit options) {
     };
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

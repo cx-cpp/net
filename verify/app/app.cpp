@@ -1,21 +1,21 @@
 // A small service that uses the features together, written as a user of net would: chat, file sharing and a notes API over HTTPS.
 // usage: net_verify_app <port> <certificate dir> <file dir>
-#include <ieum/net/compress.hpp>
-#include <ieum/net/http.hpp>
-#include <ieum/net/tls.hpp>
+#include <cx/net/compress.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/tls.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
 
-using namespace ieum::net;
+using namespace cx::net;
 using http::Request, http::Response, http::Error;
 namespace fs = std::filesystem;
 
 struct Note { int id = 0; std::string text; };
-IEUM_JSON(Note, id, text)
+CX_JSON(Note, id, text)
 struct NewNote { std::string text; };
-IEUM_JSON(NewNote, text)
+CX_JSON(NewNote, text)
 
 struct App {
     fs::path files;

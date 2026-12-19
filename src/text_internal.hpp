@@ -3,7 +3,7 @@
 #include <string_view>
 
 // Character rules of HTTP text, shared by the server, the client and HTTP/2.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 inline char lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 inline bool iequals(std::string_view a, std::string_view b) noexcept { return std::ranges::equal(a, b, {}, lower, lower); }
@@ -19,4 +19,4 @@ inline std::string_view trim(std::string_view s) noexcept {
     return s;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

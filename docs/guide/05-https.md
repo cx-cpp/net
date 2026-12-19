@@ -16,12 +16,12 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(IEUM_NET_TLS ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net ieum::net_tls)
+target_link_libraries(myserver PRIVATE cx::net cx::net_tls)
 ```
 
 ### 첫 빌드
@@ -48,10 +48,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
-#include <ieum/net/tls.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/tls.hpp>
 
-namespace http = ieum::net::http;
+namespace http = cx::net::http;
 
 http::Response hello() { return http::Response::text("hello\n"); }
 

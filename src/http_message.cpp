@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 // Parsing and writing HTTP/1.1 messages, and the accessors of Request and Response.
-namespace ieum::net::http {
+namespace cx::net::http {
 
 using detail::failed, detail::iequals, detail::is_token, detail::is_value, detail::is_target, detail::lower, detail::trim;
 
@@ -362,4 +362,4 @@ ChunkedDecoder::Status ChunkedDecoder::feed(std::string &buffer, std::string &bo
     }
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

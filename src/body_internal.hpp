@@ -7,7 +7,7 @@
 #include <system_error>
 
 // A request body that a handler taking http::Body reads itself, over HTTP/1.1.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 // The unread part of a streamed request body. buffer holds what was received after the head.
 struct Incoming {
@@ -108,4 +108,4 @@ template <class Stream> Task<> drain(Stream &stream, Incoming &in) {
     }
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

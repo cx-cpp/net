@@ -4,7 +4,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace ieum::net {
+namespace cx::net {
 
 // try/catch as a value: the result of work(), or std::nullopt if it threw a std::exception (false for void work).
 // For plain functions only: work() cannot co_await.
@@ -17,4 +17,4 @@ template <class F> auto attempt(F work) {
     }
 }
 
-} // namespace ieum::net
+} // namespace cx::net

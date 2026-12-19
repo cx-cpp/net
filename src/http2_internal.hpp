@@ -11,7 +11,7 @@
 #include <sys/socket.h>
 
 // An HTTP/2 connection (RFC 9113). H2 holds the protocol state; one coroutine reads, one writes and each request runs in its own.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 struct H2Stream {
     std::int64_t send_window = 0;
@@ -178,4 +178,4 @@ template <class Stream> Task<> h2_session(Stream &stream, const Handler &handler
     for (auto &[id, task] : h2->tasks) co_await Joined{task}; // the connection counts until its handlers end
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

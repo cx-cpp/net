@@ -1,16 +1,16 @@
 # 3. TCP
 
-`TcpListener`는 연결 요청을 수락하는 서버 소켓입니다. `TcpStream`은 연결 하나의 읽기와 쓰기를 수행합니다. 두 타입은 비동기 방식으로 동작하며 `co_await`로 사용합니다. 헤더는 `<ieum/net/tcp.hpp>`입니다.
+`TcpListener`는 연결 요청을 수락하는 서버 소켓입니다. `TcpStream`은 연결 하나의 읽기와 쓰기를 수행합니다. 두 타입은 비동기 방식으로 동작하며 `co_await`로 사용합니다. 헤더는 `<cx/net/tcp.hpp>`입니다.
 
 ## 최소 예제
 
 받은 데이터를 그대로 돌려주는 echo 서버입니다.
 
 ```cpp
-#include <ieum/net/tcp.hpp>
+#include <cx/net/tcp.hpp>
 #include <array>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 net::Async<> session(net::TcpStream stream) {
     std::array<std::byte, 4096> buffer;
@@ -60,7 +60,7 @@ auto reply = co_await net::http::get("http://localhost/hello", {.unix_socket = "
 
 ## UDP
 
-`UdpSocket`은 헤더 `<ieum/net/udp.hpp>`에 있습니다(`<ieum/net.hpp>`에 포함).
+`UdpSocket`은 헤더 `<cx/net/udp.hpp>`에 있습니다(`<cx/net.hpp>`에 포함).
 
 ```cpp
 net::Async<> echo(net::EventLoop &loop) {

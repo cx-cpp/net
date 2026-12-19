@@ -1,12 +1,12 @@
 #pragma once
-#include "ieum/net/event_loop.hpp"
-#include "ieum/net/task.hpp"
+#include "cx/net/event_loop.hpp"
+#include "cx/net/task.hpp"
 #include <coroutine>
 #include <optional>
 #include <vector>
 
 // Ways for a coroutine to wait on other coroutines, shared by the HTTP/1.1, HTTP/2 and WebSocket code.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 // Coroutines waiting for a change; they check their condition again when resumed.
 struct Signal {
@@ -62,4 +62,4 @@ template <class T> struct Within {
 };
 template <class T> Within(EventLoop &, Task<T> &, Deadline) -> Within<T>;
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

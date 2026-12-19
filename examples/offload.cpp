@@ -1,12 +1,12 @@
-#include <ieum/net/http.hpp>
-#include <ieum/net/offload.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/offload.hpp>
 
 #include <chrono>
 #include <cstdio>
 #include <thread>
 
-namespace net = ieum::net;
-namespace concurrency = ieum::concurrency;
+namespace net = cx::net;
+namespace concurrency = cx::concurrency;
 using net::http::Request, net::http::Response;
 
 Response fast(Request) { return Response::text("fast\n"); }

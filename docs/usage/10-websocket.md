@@ -1,14 +1,14 @@
 # 10. WebSocket
 
-WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. net은 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
+WebSocket은 연결 하나를 열어 두고 서버와 클라이언트가 아무 때나 메시지를 보내는 방식입니다. 채팅, 알림처럼 서버가 먼저 보내야 하는 서비스에 사용합니다. net은 WebSocket(RFC 6455) 서버와 [클라이언트](#클라이언트)를 지원합니다. 헤더는 `<cx/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 net::Async<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive())   // 연결이 끝나면 std::nullopt
@@ -147,7 +147,7 @@ std::string agreed = ws.protocol();                      // 합의하지 않았�
 
 ## 압축
 
-[압축 모듈](01-install.md)(`IEUM_NET_ZLIB=ON`)을 링크하고 `<ieum/net/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
+[압축 모듈](01-install.md)(`CX_NET_ZLIB=ON`)을 링크하고 `<cx/net/compress.hpp>`를 포함하면, 상대가 지원할 때 permessage-deflate(RFC 7692)를 사용합니다. 서버와 클라이언트 모두 적용하며 코드는 바꾸지 않습니다.
 
 - 메시지마다 따로 압축합니다. 연결마다 압축 상태를 보관하지 않으므로 메모리가 늘지 않지만, 비슷한 짧은 메시지를 반복하면 압축률이 낮습니다.
 - 64바이트보다 짧거나 압축해도 줄지 않는 메시지는 그대로 보냅니다.

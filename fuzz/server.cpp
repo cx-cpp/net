@@ -3,8 +3,8 @@
 #include "http1_internal.hpp"
 #include "tree.hpp"
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 namespace {
 http::Response hello(http::Request r) { return http::Response::text(r.header("x") + r.query("q") + r.path()); }

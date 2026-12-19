@@ -1,7 +1,7 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <cstdio>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 using net::http::Response;
 
 // A body made piece by piece: curl -N http://127.0.0.1:8084/ticks

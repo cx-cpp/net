@@ -4,14 +4,14 @@
 #include <cstdlib>
 #include <string>
 
-namespace detail = ieum::net::http::detail;
+namespace detail = cx::net::http::detail;
 using Event = detail::MultipartDecoder::Event;
 
 namespace {
 // What the decoder says about the body fed in pieces of this size, as one string.
 std::string parse(const std::string &boundary, std::string_view body, std::size_t piece) {
     detail::MultipartDecoder decoder(boundary);
-    ieum::net::http::Part part;
+    cx::net::http::Part part;
     std::string out, data;
     std::size_t at = 0;
     while (true) {

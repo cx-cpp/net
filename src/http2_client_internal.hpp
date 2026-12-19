@@ -6,7 +6,7 @@
 
 // The client side of an HTTP/2 connection. Requests share it; a reading and a writing task run only while there is work,
 // and an idle connection is parked, so that it does not keep the loop running.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 class H2Client : public std::enable_shared_from_this<H2Client> {
 public:
@@ -62,4 +62,4 @@ private:
     bool reading_ = false, writing_ = false, dead_ = false, goaway_ = false;
 };
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

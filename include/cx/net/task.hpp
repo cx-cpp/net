@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace ieum::net {
+namespace cx::net {
 
 template <class T = void> class Task;
 template <class T = void> using Async = Task<T>; // the name used in examples: Async<Response>, Async<>
@@ -118,4 +118,4 @@ template <class T> Task<T> Promise<T>::get_return_object() noexcept { return Tas
 inline Task<void> Promise<void>::get_return_object() noexcept { return Task<void>{std::coroutine_handle<Promise<void>>::from_promise(*this)}; }
 } // namespace detail
 
-} // namespace ieum::net
+} // namespace cx::net

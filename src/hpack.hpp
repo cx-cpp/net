@@ -1,12 +1,12 @@
 #pragma once
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <deque>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // HTTP/2 header compression (RFC 7541).
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 std::optional<std::string> huffman_decode(std::string_view data); // std::nullopt for a bad code or padding
 
@@ -27,4 +27,4 @@ private:
 // Appends one field. Nothing is indexed or Huffman coded, so the encoder has no state.
 void hpack_encode(std::string &out, std::string_view name, std::string_view value);
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

@@ -4,7 +4,7 @@ HTTP 연결 처리를 템플릿으로 옮긴 커밋(`ebc6442`)이 평문 경로�
 
 ## 측정 조건의 주의
 
-이후 측정은 커밋된 소스 그대로가 아닙니다. 측정하는 동안 작업 트리에 아직 커밋되지 않은 `http::run` 원콜 API가 `include/ieum/net/http.hpp`와 `src/http.cpp`에 추가되어 있었고, `results.md`의 소스 해시(`de3d6fc08c61`)에 그 변경이 들어 있습니다. 추가된 코드는 `serve`의 연결 처리 경로 밖입니다.
+이후 측정은 커밋된 소스 그대로가 아닙니다. 측정하는 동안 작업 트리에 아직 커밋되지 않은 `http::run` 원콜 API가 `include/cx/net/http.hpp`와 `src/http.cpp`에 추가되어 있었고, `results.md`의 소스 해시(`de3d6fc08c61`)에 그 변경이 들어 있습니다. 추가된 코드는 `serve`의 연결 처리 경로 밖입니다.
 
 ## 결과
 

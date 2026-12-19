@@ -1,14 +1,14 @@
 # 9. JSON
 
-JSON(JavaScript Object Notation)은 텍스트 기반 데이터 형식입니다. `Json`은 JSON 값 하나를 표현하는 타입이며 외부 라이브러리에 의존하지 않습니다. 헤더는 `<ieum/net/json.hpp>`입니다.
+JSON(JavaScript Object Notation)은 텍스트 기반 데이터 형식입니다. `Json`은 JSON 값 하나를 표현하는 타입이며 외부 라이브러리에 의존하지 않습니다. 헤더는 `<cx/net/json.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net/json.hpp>
+#include <cx/net/json.hpp>
 #include <cstdio>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 int main() {
     net::Json user{{"name", "amy"}, {"age", 7}};
@@ -60,13 +60,13 @@ int main() {
 
 ## 구조체 변환
 
-구조체 뒤에 `IEUM_JSON(타입, 멤버...)`를 적으면 JSON과 서로 바꿀 수 있습니다. 구조체와 같은 네임스페이스에 적으세요.
+구조체 뒤에 `CX_JSON(타입, 멤버...)`를 적으면 JSON과 서로 바꿀 수 있습니다. 구조체와 같은 네임스페이스에 적으세요.
 
 ```cpp
 struct Line { std::string item; int count = 0; std::optional<std::string> note; };
-IEUM_JSON(Line, item, count, note)
+CX_JSON(Line, item, count, note)
 struct Order { std::string customer; std::vector<Line> lines; };
-IEUM_JSON(Order, customer, lines)
+CX_JSON(Order, customer, lines)
 
 Order order = net::Json::parse(text).as<Order>();
 std::string out = net::Json(order).dump();
@@ -77,7 +77,7 @@ net::http::Response handle(net::http::Request request) {
 }
 ```
 
-- 멤버 타입: `bool`, 정수, 실수, `std::string`, `net::Json`, `std::vector`, `std::optional`, `std::map<std::string, T>`, `IEUM_JSON`을 적은 다른 구조체.
+- 멤버 타입: `bool`, 정수, 실수, `std::string`, `net::Json`, `std::vector`, `std::optional`, `std::map<std::string, T>`, `CX_JSON`을 적은 다른 구조체.
 - 적은 멤버는 모두 있어야 합니다. `std::optional`은 없거나 `null`이면 비우고, 비어 있으면 JSON에 넣지 않습니다. 적지 않은 키는 무시합니다.
 - 타입이 다르거나 범위를 넘으면 위치를 알려 주는 `std::invalid_argument`를 던집니다. 예: `net: JSON .lines[0].count: expected a whole number`
 - `enum`과 `private` 멤버는 지원하지 않습니다.
@@ -107,4 +107,4 @@ net::http::Response add_user(net::http::Request request) {
 - 객체의 키는 정렬해 저장합니다.
 - 2^63 이상의 정수는 실수로 읽습니다.
 - 문자열의 UTF-8 유효성을 검사하지 않습니다.
-- 구조체 변환은 `IEUM_JSON`에 멤버를 직접 적어야 합니다. C++20에는 리플렉션이 없습니다.
+- 구조체 변환은 `CX_JSON`에 멤버를 직접 적어야 합니다. C++20에는 리플렉션이 없습니다.

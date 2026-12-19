@@ -136,7 +136,7 @@ Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz, vCPU 6(kvm 가상 머신), Linux 6.8.0
 | plain | net | 64 | 2.03 | recvfrom 1.00, sendto 1.00, epoll_wait 0.02 |
 | plain | net io_uring | 64 | 0.26 | brk 0.23, io_uring_enter 0.03 |
 
-## 루프 계측 (`IEUM_NET_TRACE` 빌드, epoll)
+## 루프 계측 (`CX_NET_TRACE` 빌드, epoll)
 
 닫힌 루프 최대 부하입니다. 시간은 `clock_gettime` 한 번의 비용(마지막 열)을 뺀 평균입니다. 재개 시간은 `co_await`가 다시 걸리기 전까지이고, 그 안의 `send` 등이 포함됩니다.
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "coroutine_internal.hpp"
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include <vector>
 
 // A WebSocket connection (RFC 6455). One task reads and one writes; handlers only touch WsState, never the stream.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 enum Opcode { ws_continuation = 0, ws_text = 1, ws_binary = 2, ws_close = 8, ws_ping = 9, ws_pong = 10 };
 
@@ -199,4 +199,4 @@ template <class Stream> Task<> ws_session(Stream &stream, std::shared_ptr<WsStat
     state->notify_all();
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

@@ -1,5 +1,5 @@
-#include "ieum/net/password.hpp"
-#include "ieum/net/http.hpp"
+#include "cx/net/password.hpp"
+#include "cx/net/http.hpp"
 #include "worker_internal.hpp"
 #include <algorithm>
 #include <atomic>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace ieum::net {
+namespace cx::net {
 
 namespace {
 constexpr std::size_t max_password = 1024, salt_size = 16, hash_size = 32, max_waiting = 64;
@@ -100,4 +100,4 @@ Task<bool> verify_password(std::string password, std::string stored) {
     });
 }
 
-} // namespace ieum::net
+} // namespace cx::net

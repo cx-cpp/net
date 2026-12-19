@@ -1,15 +1,15 @@
 # 2. Async와 EventLoop
 
-`Async<T>`는 `T`를 반환하는 코루틴 타입을 의미합니다. `EventLoop`는 코루틴과 입출력을 실행하는 이벤트 루프입니다. 코루틴은 `co_await`에서 실행을 중단하며, 그동안 이벤트 루프는 다른 작업을 실행합니다. 헤더는 `<ieum/net/event_loop.hpp>`입니다.
+`Async<T>`는 `T`를 반환하는 코루틴 타입을 의미합니다. `EventLoop`는 코루틴과 입출력을 실행하는 이벤트 루프입니다. 코루틴은 `co_await`에서 실행을 중단하며, 그동안 이벤트 루프는 다른 작업을 실행합니다. 헤더는 `<cx/net/event_loop.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net.hpp>
+#include <cx/net.hpp>
 #include <chrono>
 #include <cstdio>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 net::Async<int> add(int a, int b) { co_return a + b; }
 
@@ -66,10 +66,10 @@ int main() {
 HTTP 서버는 `http::run`이 SIGINT와 SIGTERM을 처리하며, [처리 중인 요청을 마친 뒤](12-service.md#종료) 반환합니다. 루프를 직접 사용할 때는 시그널 핸들러에서 `stop()`을 호출합니다.
 
 ```cpp
-#include <ieum/net.hpp>
+#include <cx/net.hpp>
 #include <csignal>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 net::EventLoop *g_loop = nullptr;
 

@@ -16,11 +16,11 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net)
+target_link_libraries(myserver PRIVATE cx::net)
 ```
 
 ### 첫 빌드
@@ -40,13 +40,13 @@ cmake --build build -j
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 // 폴더 밖에 저장하지 못하게 이름을 검사합니다.
 bool safe_name(const std::string &name) {

@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 // The access log and the metrics.
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 constexpr std::array<std::pair<long, const char *>, 8> buckets{{{1'000, "0.001"}, {5'000, "0.005"}, {10'000, "0.01"}, {50'000, "0.05"}, {100'000, "0.1"}, {500'000, "0.5"}, {1'000'000, "1"}, {5'000'000, "5"}}}; // microseconds
@@ -138,20 +138,20 @@ struct Metrics::Store {
 Metrics::Metrics() : store_(std::make_shared<Store>()) {}
 
 std::string Metrics::text() const {
-    std::string out = "# TYPE ieum_net_requests_total counter\n";
+    std::string out = "# TYPE cx_net_requests_total counter\n";
     for (std::size_t i = 0; i < store_->status.size(); ++i)
-        if (const auto n = store_->status[i].load(std::memory_order_relaxed)) out += "ieum_net_requests_total{status=\"" + std::to_string(i + 100) + "\"} " + std::to_string(n) + "\n";
-    out += "# TYPE ieum_net_request_duration_seconds histogram\n";
+        if (const auto n = store_->status[i].load(std::memory_order_relaxed)) out += "cx_net_requests_total{status=\"" + std::to_string(i + 100) + "\"} " + std::to_string(n) + "\n";
+    out += "# TYPE cx_net_request_duration_seconds histogram\n";
     std::uint64_t total = 0;
     for (std::size_t i = 0; i <= buckets.size(); ++i) {
         total += store_->time[i].load(std::memory_order_relaxed);
-        out += "ieum_net_request_duration_seconds_bucket{le=\"" + std::string(i < buckets.size() ? buckets[i].second : "+Inf") + "\"} " + std::to_string(total) + "\n";
+        out += "cx_net_request_duration_seconds_bucket{le=\"" + std::string(i < buckets.size() ? buckets[i].second : "+Inf") + "\"} " + std::to_string(total) + "\n";
     }
     char sum[32];
     std::snprintf(sum, sizeof sum, "%.6f", static_cast<double>(store_->microseconds.load(std::memory_order_relaxed)) / 1e6);
-    out += "ieum_net_request_duration_seconds_sum " + std::string(sum) + "\nieum_net_request_duration_seconds_count " + std::to_string(total) + "\n";
-    out += "# TYPE ieum_net_connections gauge\nieum_net_connections " + std::to_string(store_->connections.load(std::memory_order_relaxed)) + "\n";
-    out += "# TYPE ieum_net_connections_rejected_total counter\nieum_net_connections_rejected_total " + std::to_string(store_->rejected.load(std::memory_order_relaxed)) + "\n";
+    out += "cx_net_request_duration_seconds_sum " + std::string(sum) + "\ncx_net_request_duration_seconds_count " + std::to_string(total) + "\n";
+    out += "# TYPE cx_net_connections gauge\ncx_net_connections " + std::to_string(store_->connections.load(std::memory_order_relaxed)) + "\n";
+    out += "# TYPE cx_net_connections_rejected_total counter\ncx_net_connections_rejected_total " + std::to_string(store_->rejected.load(std::memory_order_relaxed)) + "\n";
     return out;
 }
 
@@ -180,4 +180,4 @@ void Report::finish() noexcept {
 }
 } // namespace detail
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

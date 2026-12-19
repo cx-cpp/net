@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <sys/socket.h>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace detail {
 
@@ -182,7 +182,7 @@ struct PlainConnection : detail::Connection {
 Task<std::unique_ptr<detail::Connection>> detail::open_connection(const Url &url, const ClientOptions &options, Deadline deadline) {
     if (!url.tls) co_return std::make_unique<PlainConnection>(co_await connect(options.unix_socket.empty() ? url.host : "unix:" + options.unix_socket, url.port, deadline));
     const auto https = g_https.load();
-    if (!https) throw std::invalid_argument("net: https needs the TLS module: link ieum::net_tls and include ieum/net/tls.hpp");
+    if (!https) throw std::invalid_argument("net: https needs the TLS module: link cx::net_tls and include cx/net/tls.hpp");
     co_return co_await https(url.host, url.port, options, deadline);
 }
 
@@ -313,4 +313,4 @@ Task<Response> Client::fetch(std::string method, std::string url, std::string bo
     return request_following(std::move(method), std::move(url), std::move(body), std::move(options), pool_);
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

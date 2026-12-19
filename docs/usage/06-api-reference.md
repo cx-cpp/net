@@ -1,8 +1,8 @@
 # 6. API 레퍼런스
 
-본 문서는 net의 공개 API를 헤더별로 정리합니다. 공개 타입은 `ieum::net`, HTTP 타입은 `ieum::net::http`에 있습니다. `<ieum/net.hpp>`는 TLS와 `offload`를 제외한 헤더를 모두 포함합니다.
+본 문서는 net의 공개 API를 헤더별로 정리합니다. 공개 타입은 `cx::net`, HTTP 타입은 `cx::net::http`에 있습니다. `<cx/net.hpp>`는 TLS와 `offload`를 제외한 헤더를 모두 포함합니다.
 
-## `<ieum/net/task.hpp>`
+## `<cx/net/task.hpp>`
 
 | 이름 | 설명 |
 |---|---|
@@ -12,19 +12,19 @@
 | `Task<T>::ready(value)` | 이미 끝난 작업. 코루틴 프레임을 할당하지 않습니다. |
 | `Cancelled` | 취소된 핸들러의 대기가 던지는 예외. [작업 취소](04-http-server.md#작업-취소) |
 
-## `<ieum/net/state.hpp>`
+## `<cx/net/state.hpp>`
 
 | 이름 | 설명 |
 |---|---|
 | `State<T>` | `T` 객체 하나를 공유하는 핸들. 선언할 때 객체를 만들며 괄호 안의 인자는 `T`의 생성자에 넘깁니다. `->`, `*`로 접근합니다. |
 
-## `<ieum/net/attempt.hpp>`
+## `<cx/net/attempt.hpp>`
 
 | 이름 | 설명 |
 |---|---|
 | `attempt(work)` | `work()`의 결과를 `std::optional`로 반환합니다. `std::exception`이 발생하면 `std::nullopt`, 반환값이 없는 함수는 `bool` |
 
-## `<ieum/net/event_loop.hpp>`
+## `<cx/net/event_loop.hpp>`
 
 | 이름 | 설명 |
 |---|---|
@@ -44,13 +44,13 @@
 | `net::sleep_for(ms)` | 현재 루프에서 대기 |
 | `net::block_on(task)` | 새 루프에서 실행하고 결과를 반환합니다. |
 
-## `<ieum/net/offload.hpp>` (concurrency 필요)
+## `<cx/net/offload.hpp>` (concurrency 필요)
 
 | 이름 | 설명 |
 |---|---|
 | `offload(pool, work)` | `work`를 스레드 풀에서 실행하고 결과를 `co_await`로 받습니다. |
 
-## `<ieum/net/tcp.hpp>`
+## `<cx/net/tcp.hpp>`
 
 | 이름 | 설명 |
 |---|---|
@@ -69,7 +69,7 @@
 | `park()`, `resume(loop)` | 유휴 연결을 루프에서 떼었다가 다시 붙입니다. 루프가 끝난 뒤에도 보관할 때 씁니다. |
 | `Async<TcpStream> connect(host, port, Deadline)` | 접속. `EventLoop &`를 첫 인자로 받는 형태도 있습니다. |
 
-## `<ieum/net/http.hpp>`
+## `<cx/net/http.hpp>`
 
 ### 요청과 응답
 
@@ -126,14 +126,14 @@
 | `ChunkedDecoder` | `ChunkedDecoder(max_size = max_body_size)`, `feed(buffer, body)`, `error()` |
 | `url_decode(text, plus_as_space = false)` | 퍼센트 디코딩 |
 
-## `<ieum/net/tls.hpp>` (`IEUM_NET_TLS=ON`)
+## `<cx/net/tls.hpp>` (`CX_NET_TLS=ON`)
 
 | 이름 | 설명 |
 |---|---|
 | `TlsContext(certificate_chain_pem, private_key_pem)` | 서버 설정. 인자는 파일 경로입니다. |
 | `TlsContext::reload()` | 인증서, 키, CA, CRL, OCSP 파일을 다시 읽습니다. |
 | `TlsStream::reuse_session(key)`, `resumed()` | 클라이언트의 TLS 세션 재사용 |
-| `hash_password(password)`, `verify_password(password, stored)` | `<ieum/net/password.hpp>`. [비밀번호](12-service.md#비밀번호) |
+| `hash_password(password)`, `verify_password(password, stored)` | `<cx/net/password.hpp>`. [비밀번호](12-service.md#비밀번호) |
 | `TlsContext(TlsContext::client, ca_file = "", certificate = "", private_key = "")` | 클라이언트 설정 |
 | `add_certificate(name, certificate_chain_pem, private_key_pem)` | 서버 설정에 SNI 이름별 인증서를 추가합니다. |
 | `require_client_certificate(ca_file)` | 클라이언트 인증서를 요구합니다. 핸들러는 `Request::client_name`으로 CN을 읽습니다. |
@@ -150,10 +150,10 @@
 
 이 헤더를 포함하면 HTTP 클라이언트가 `https://`를 지원합니다.
 
-## `<ieum/net/compress.hpp>` (`IEUM_NET_ZLIB=ON`)
+## `<cx/net/compress.hpp>` (`CX_NET_ZLIB=ON`)
 
 함수는 없습니다. 포함하면 [HTTP 서버의 응답 압축](04-http-server.md#응답-압축), [HTTP 클라이언트](08-http-client.md)의 gzip·deflate 해제, [WebSocket](10-websocket.md#압축)의 permessage-deflate가 켜집니다.
 
-## `<ieum/net/json.hpp>`
+## `<cx/net/json.hpp>`
 
 [9장](09-json.md)에 있습니다.

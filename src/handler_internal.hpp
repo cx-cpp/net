@@ -8,7 +8,7 @@
 #include <string_view>
 
 // Running a request's handler, shared by HTTP/1.1 and HTTP/2.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 struct Outcome {
     Response response;      // always valid: a broken response or an unexpected exception becomes a 500
@@ -88,4 +88,4 @@ private:
     std::optional<EventLoop::Sleepers::iterator> timer_;
 };
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

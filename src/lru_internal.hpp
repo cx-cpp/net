@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace ieum::net::detail {
+namespace cx::net::detail {
 
 // A map of at most `most` entries; when a new one would be too many, the one unused for longest goes.
 template <class T> class Lru {
@@ -39,4 +39,4 @@ private:
     std::unordered_map<std::string_view, typename std::list<std::pair<std::string, T>>::iterator> index_;
 };
 
-} // namespace ieum::net::detail
+} // namespace cx::net::detail

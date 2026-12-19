@@ -6,7 +6,7 @@
 #include <system_error>
 
 // Accepting connections, for the plain and TLS servers.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 std::size_t default_max_connections() noexcept;
 void remember(EventLoop &loop, const std::shared_ptr<Shared> &shared); // so that shutdown() finds it
@@ -41,4 +41,4 @@ template <class Make> Task<> accept_loop(EventLoop &loop, TcpListener &listener,
     }
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

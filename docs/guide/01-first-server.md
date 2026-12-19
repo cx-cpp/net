@@ -14,11 +14,11 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net)
+target_link_libraries(myserver PRIVATE cx::net)
 ```
 
 ### 첫 빌드
@@ -38,9 +38,9 @@ cmake --build build -j
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace http = ieum::net::http;
+namespace http = cx::net::http;
 
 http::Response hello() { return http::Response::text("hello\n"); }
 
@@ -75,7 +75,7 @@ hello
 
 | 증상 | 확인할 것 |
 |---|---|
-| `ieum/net/http.hpp: No such file or directory` | `g++ main.cpp`를 직접 실행하면 헤더를 찾지 못합니다. `cmake --build build`로 빌드하세요. |
+| `cx/net/http.hpp: No such file or directory` | `g++ main.cpp`를 직접 실행하면 헤더를 찾지 못합니다. `cmake --build build`로 빌드하세요. |
 | `address already in use` | 서버가 이미 켜져 있습니다. 끄거나 포트를 바꾸세요. |
 | 다른 컴퓨터에서 접속이 안 됨 | 기본은 이 컴퓨터에서만 접속됩니다. [5번](05-https.md#다른-컴퓨터에서-접속하기)을 보세요. |
 | 편집기에서 헤더에 빨간 줄 | `build/compile_commands.json`이 생겼는지 확인하고 언어 서버를 다시 시작하세요. |

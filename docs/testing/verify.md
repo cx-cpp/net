@@ -5,7 +5,7 @@
 ## 실행
 
 ```bash
-cmake -S . -B build -DIEUM_NET_TLS=ON -DIEUM_NET_ZLIB=ON
+cmake -S . -B build -DCX_NET_TLS=ON -DCX_NET_ZLIB=ON
 cmake --build build -j
 python3 libs/net/verify/check.py build/net_verify_server
 ```

@@ -1,9 +1,9 @@
 #pragma once
-#include "ieum/net/state.hpp"
-#include "ieum/net/attempt.hpp"
-#include "ieum/net/json.hpp"
-#include "ieum/net/tcp.hpp"
-#include "ieum/net/websocket.hpp"
+#include "cx/net/state.hpp"
+#include "cx/net/attempt.hpp"
+#include "cx/net/json.hpp"
+#include "cx/net/tcp.hpp"
+#include "cx/net/websocket.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 inline constexpr std::size_t max_head_size = 8 * 1024;
 inline constexpr std::size_t max_body_size = 1024 * 1024; // the default of Limits::max_body, and of a client's response
@@ -100,7 +100,7 @@ struct Request {
     std::vector<Part> multipart() const; // the parts of a multipart/form-data body; throws BadRequest when it is not one
     std::string path() const { return std::string(path_view()); } // target without the query string
     Json json() const; // throws BadRequest when the body is not valid JSON
-    // The body as a struct named in IEUM_JSON (see Json::as); throws BadRequest when it does not fit.
+    // The body as a struct named in CX_JSON (see Json::as); throws BadRequest when it does not fit.
     template <class T> T json() const {
         const Json value = json();
         try { return value.template as<T>(); }
@@ -148,7 +148,7 @@ struct Response {
     static Response json(std::string body, int status = 200) { return make("application/json", std::move(body), status); } // body is sent as is
     static Response json(const char *body, int status = 200) { return make("application/json", body, status); }
     static Response json(const Json &value, int status = 200) { auto body = value.dump(); body += '\n'; return make("application/json", std::move(body), status); } // ends the line, for curl
-    template <::ieum::net::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
+    template <::cx::net::detail::JsonConvertible T> static Response json(const T &value, int status = 200) { return json(Json(value), status); }
     static Response redirect(std::string location, int status = 302) { return Response{.status = status, .headers = {{"Location", std::move(location)}}}; }
 
 private:
@@ -260,7 +260,7 @@ class Metrics {
 public:
     Metrics();
     Response operator()() const; // as a handler
-    std::string text() const;    // ieum_net_requests_total{status}, ieum_net_request_duration_seconds, ieum_net_connections, ieum_net_connections_rejected_total
+    std::string text() const;    // cx_net_requests_total{status}, cx_net_request_duration_seconds, cx_net_connections, cx_net_connections_rejected_total
 
 private:
     friend struct detail::MetricsAccess;
@@ -283,7 +283,7 @@ Task<bool> shutdown(std::chrono::milliseconds timeout = std::chrono::seconds(10)
 // Accepts connections until the loop stops or shutdown() is called.
 Task<> serve(EventLoop &loop, TcpListener &listener, Handler handler, Timeouts timeouts = {}, Limits limits = {}, Monitor monitor = {});
 
-// Client: no redirects, no connection reuse; https:// needs the TLS module (link ieum::net_tls and include ieum/net/tls.hpp). The response body is limited to max_body_size.
+// Client: no redirects, no connection reuse; https:// needs the TLS module (link cx::net_tls and include cx/net/tls.hpp). The response body is limited to max_body_size.
 // Throws std::invalid_argument for a bad URL, method or header, std::system_error on socket errors or timeout, std::runtime_error for a malformed response.
 struct ClientOptions {
     std::chrono::milliseconds timeout{30'000}; // the whole exchange, including connecting
@@ -343,7 +343,7 @@ struct Options {
     std::size_t threads = 1; // above 1: that many loops on their own threads, each with a SO_REUSEPORT listener and its own copy of the handler
     Timeouts timeouts{};
     Limits limits{};
-    std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs IEUM_NET_TLS and #include <ieum/net/tls.hpp>
+    std::string certificate{}, private_key{}; // PEM files: serve HTTPS. Needs CX_NET_TLS and #include <cx/net/tls.hpp>
     bool ktls = false;                        // with HTTPS: TlsContext::enable_ktls, where OpenSSL and the kernel can
     std::string ocsp_response{};              // with HTTPS: TlsContext::staple_ocsp
     // SIGINT and SIGTERM let requests finish for this long (see shutdown()); a second signal stops at once, and so does 0.
@@ -404,7 +404,7 @@ template <class F, class... Args> WebSocketHandler websocket(F f, Args... args) 
 }
 
 template <class R> inline constexpr bool is_reply = std::is_same_v<R, Task<Response>> || std::is_convertible_v<R, Response>;
-#define IEUM_NET_REPLY_MESSAGE "net: a handler must return http::Response or net::Async<http::Response>: wrap the value, as in http::Response::text(string) or http::Response::json(value)"
+#define CX_NET_REPLY_MESSAGE "net: a handler must return http::Response or net::Async<http::Response>: wrap the value, as in http::Response::text(string) or http::Response::json(value)"
 
 template <class F> Handler streaming(F call) {
     using R = std::invoke_result_t<const F &, Request &&, Body &&>;
@@ -412,7 +412,7 @@ template <class F> Handler streaming(F call) {
     else if constexpr (is_reply<R>)
         return StreamingHandler{[call = std::move(call)](Request &&request, Body &&body) { return Task<Response>::ready(call(std::move(request), std::move(body))); }};
     else {
-        static_assert(never<F>, IEUM_NET_REPLY_MESSAGE);
+        static_assert(never<F>, CX_NET_REPLY_MESSAGE);
         return {};
     }
 }
@@ -429,11 +429,11 @@ template <class F> Handler buffered(F f) {
     if constexpr (std::is_same_v<R, Task<Response>>) return call;
     else if constexpr (is_reply<R>) return [call](Request &&request) { return Task<Response>::ready(call(std::move(request))); };
     else {
-        static_assert(never<F>, IEUM_NET_REPLY_MESSAGE);
+        static_assert(never<F>, CX_NET_REPLY_MESSAGE);
         return {};
     }
 }
-#undef IEUM_NET_REPLY_MESSAGE
+#undef CX_NET_REPLY_MESSAGE
 
 template <class F> Handler adapt(F f) {
     if constexpr (std::is_same_v<F, Router>) return f; // not wrapped, so the server can ask it about each route
@@ -643,4 +643,4 @@ template <class F> Router &Router::use(std::string prefix, F middleware) {
 template <class F, class... Args> void run(const Options &options, F handler, Args... args) { detail::run_impl(options, detail::adapt(detail::bind(std::move(handler), std::move(args)...))); }
 template <class F, class... Args> void run(std::uint16_t port, F handler, Args... args) { run(Options{.port = port}, std::move(handler), std::move(args)...); }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

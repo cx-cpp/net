@@ -1,7 +1,7 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 net::Async<> echo(http::WebSocket ws) {
     while (auto message = co_await ws.receive()) co_await ws.send("echo: " + *message);

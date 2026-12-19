@@ -1,6 +1,6 @@
 # io_uring
 
-`IEUM_NET_IOURING=ON`으로 빌드하면 빨라지는지 잰 기록입니다. 측정일은 2026-12-13, 원본은 [raw/iouring-20261213-181848.json](raw/iouring-20261213-181848.json)입니다.
+`CX_NET_IOURING=ON`으로 빌드하면 빨라지는지 잰 기록입니다. 측정일은 2026-12-13, 원본은 [raw/iouring-20261213-181848.json](raw/iouring-20261213-181848.json)입니다.
 
 ## 결론
 

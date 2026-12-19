@@ -72,7 +72,7 @@ TCP/IP는 특정 함수가 아니라 전반이 비싸졌습니다. 요청당 캐
 
 ## 쓸 수 없는 환경
 
-`io_uring_setup`만 거부하는 seccomp 필터(`EPERM`, `ENOSYS`) 아래에서 `IEUM_NET_IOURING=ON` 테스트가 11/11 통과했습니다. 같은 필터에서 `IEUM_NET_EXPECT_IOURING=1`은 실패하므로 epoll로 내려간 것이 맞습니다.
+`io_uring_setup`만 거부하는 seccomp 필터(`EPERM`, `ENOSYS`) 아래에서 `CX_NET_IOURING=ON` 테스트가 11/11 통과했습니다. 같은 필터에서 `CX_NET_EXPECT_IOURING=1`은 실패하므로 epoll로 내려간 것이 맞습니다.
 
 ## 기본값으로 켜면 생기는 문제
 

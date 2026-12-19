@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The same HTTP server built with epoll and with io_uring (IEUM_NET_IOURING), on one core, with wrk on the others.
+"""The same HTTP server built with epoll and with io_uring (CX_NET_IOURING), on one core, with wrk on the others.
 
 usage: iouring.py <work dir>   builds both libraries under the work dir. Needs wrk, cmake and Linux 5.19 or newer.
 """
@@ -21,12 +21,12 @@ CPUS = os.cpu_count()
 
 def build(name):
     out = WORK / name
-    subprocess.run(["cmake", "-S", str(REPO), "-B", str(out), "-DCMAKE_BUILD_TYPE=Release", "-DIEUM_BUILD_TESTS=OFF", "-DIEUM_BUILD_EXAMPLES=OFF",
-                    f"-DIEUM_NET_IOURING={BUILDS[name]}"], check=True, capture_output=True)
-    subprocess.run(["cmake", "--build", str(out), "-j", "--target", "ieum_net"], check=True, capture_output=True)
+    subprocess.run(["cmake", "-S", str(REPO), "-B", str(out), "-DCMAKE_BUILD_TYPE=Release", "-DCX_BUILD_TESTS=OFF", "-DCX_BUILD_EXAMPLES=OFF",
+                    f"-DCX_NET_IOURING={BUILDS[name]}"], check=True, capture_output=True)
+    subprocess.run(["cmake", "--build", str(out), "-j", "--target", "cx_net"], check=True, capture_output=True)
     server = out / "iouring_server"
     subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{NET / 'include'}", f"-I{REPO / 'include'}", str(BENCH / "iouring/server.cpp"),
-                    str(out / "libs/net/libieum_net.a"), "-pthread", "-o", str(server)], check=True)
+                    str(out / "libs/net/libcx_net.a"), "-pthread", "-o", str(server)], check=True)
     return server
 
 

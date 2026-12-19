@@ -1,4 +1,4 @@
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "../src/http_internal.hpp"
 #include <sys/un.h>
 #include <fstream>
@@ -24,11 +24,11 @@
 #include <tuple>
 #include <unistd.h>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stdout, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::net;
+using namespace cx::net;
 
 #define CHECK_THROWS(expr) do { bool threw = false; try { expr; } catch (const std::exception &) { threw = true; } CHECK(threw); } while (0)
 
@@ -311,9 +311,9 @@ Task<http::Response> slow_handle(const http::Request &r, int &finished) {
     try {
         // A wait for another thread cannot be interrupted, so this one keeps its connection slot until the thread is done.
         if (r.path_view() == "/slow-stubborn")
-            co_await ieum::net::suspend_until([](std::function<void()> done) { std::thread([done] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); done(); }).detach(); });
+            co_await cx::net::suspend_until([](std::function<void()> done) { std::thread([done] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); done(); }).detach(); });
         else if (r.path_view().starts_with("/slow")) co_await sleep_for(std::chrono::milliseconds(400));
-    } catch (const ieum::net::Cancelled &) {
+    } catch (const cx::net::Cancelled &) {
         ++g_cancelled;
         throw;
     }
@@ -394,14 +394,14 @@ void test_handler_time_limit() {
 // A handler over its limit is cancelled: what it waits on throws, through the tasks it awaits, while a task it spawned goes on.
 struct Seen { int cancelled = 0, after = 0, spawned = 0; };
 
-Task<> detached_work(ieum::net::State<Seen> seen) {
+Task<> detached_work(cx::net::State<Seen> seen) {
     co_await sleep_for(std::chrono::milliseconds(150));
     ++seen->spawned;
 }
 
 Task<> nested_wait(int fd) { co_await EventLoop::current().readable(fd); }
 
-Task<http::Response> cancel_me(http::Request request, ieum::net::State<Seen> seen, int fd) {
+Task<http::Response> cancel_me(http::Request request, cx::net::State<Seen> seen, int fd) {
     EventLoop::current().spawn(detached_work(seen));
     const std::string kind = request.query("kind", "");
     try {
@@ -409,14 +409,14 @@ Task<http::Response> cancel_me(http::Request request, ieum::net::State<Seen> see
         if (kind == "read") co_await nested_wait(fd);
         if (kind == "fetch") co_await http::get(request.query("url", ""));
         if (kind == "spin") while (true) co_await sleep_for(std::chrono::milliseconds(1));
-    } catch (const ieum::net::Cancelled &) { ++seen->cancelled; }
-    try { co_await sleep_for(std::chrono::milliseconds(1)); } catch (const ieum::net::Cancelled &) { ++seen->after; } // every later wait throws too
+    } catch (const cx::net::Cancelled &) { ++seen->cancelled; }
+    try { co_await sleep_for(std::chrono::milliseconds(1)); } catch (const cx::net::Cancelled &) { ++seen->after; } // every later wait throws too
     co_return http::Response::text("late");
 }
 
 void test_cancellation() {
     using namespace std::chrono_literals;
-    ieum::net::State<Seen> seen;
+    cx::net::State<Seen> seen;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0), silent(loop, "127.0.0.1", 0);
     int quiet[2];
@@ -688,7 +688,7 @@ void test_streaming_and_files() {
               return http::Response::stream("text/plain", [done = false]() mutable -> Task<std::optional<std::string>> {
                   if (done) co_return std::nullopt;
                   done = true;
-                  co_await ieum::net::sleep_for(std::chrono::milliseconds(5));
+                  co_await cx::net::sleep_for(std::chrono::milliseconds(5));
                   co_return "later";
               });
           })
@@ -857,12 +857,12 @@ void test_response_helpers() {
 
 http::Response greet(http::Request request, std::string greeting) { return http::Response::text(greeting + " " + request.param("name")); }
 Task<http::Response> bump(http::Request, std::shared_ptr<int> counter, int step) {
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(1));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(1));
     co_return http::Response::text(std::to_string(*counter += step));
 }
 // The request taken by reference must still be there after the handler suspends.
 Task<http::Response> echo_later(const http::Request &request, std::string greeting) {
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(1));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(1));
     co_return http::Response::text(greeting + " " + request.header("x-name"));
 }
 Task<> check_bound_arguments() {
@@ -891,7 +891,7 @@ http::Response show(http::Request request) {
 http::Response parse_body(http::Request request) { return http::Response::json(request.json()); }
 
 struct Counter { int value = 0; };
-http::Response count_up(ieum::net::State<Counter> counter) { return http::Response::text(std::to_string(++counter->value)); }
+http::Response count_up(cx::net::State<Counter> counter) { return http::Response::text(std::to_string(++counter->value)); }
 
 struct Named {
     Named() = default;
@@ -902,7 +902,7 @@ struct Named {
 struct Pair { std::string first; int second = 0; };
 
 void test_state_arguments() {
-    using ieum::net::State;
+    using cx::net::State;
     State<Named> named("board.db");
     CHECK(named->name == "board.db" && named->size == 1);
     const State<Named> both("a", 2);
@@ -917,9 +917,9 @@ void test_state_arguments() {
 }
 
 void test_state() {
-    static_assert(std::is_same_v<ieum::net::Async<>, ieum::net::Task<>>);
-    ieum::net::State<Counter> counter;
-    ieum::net::State<Counter> copy = std::move(counter); // a moved-from handle stays usable
+    static_assert(std::is_same_v<cx::net::Async<>, cx::net::Task<>>);
+    cx::net::State<Counter> counter;
+    cx::net::State<Counter> copy = std::move(counter); // a moved-from handle stays usable
     CHECK(&*copy == &*counter);
 
     http::Router router;
@@ -1042,9 +1042,9 @@ void test_route_method() {
 }
 
 void test_helpers() {
-    CHECK(ieum::net::attempt([] { return 5; }) == 5);
-    CHECK(!ieum::net::attempt([] { return std::stoi("x"); }));
-    CHECK(ieum::net::attempt([] {}) && !ieum::net::attempt([] { throw std::runtime_error("no"); }));
+    CHECK(cx::net::attempt([] { return 5; }) == 5);
+    CHECK(!cx::net::attempt([] { return std::stoi("x"); }));
+    CHECK(cx::net::attempt([] {}) && !cx::net::attempt([] { throw std::runtime_error("no"); }));
 
     http::Router router;
     router.get("/none", no_arguments).get("/state", only_state, std::string("kept")).get("/items/:id", show).post("/json", parse_body);
@@ -1391,7 +1391,7 @@ void test_ipv6_client() {
 // Streaming request bodies: what the handlers saw, for the checks after the server stopped.
 struct Uploads { int completed = 0, failed = 0, resumed = 0; };
 
-Task<http::Response> upload(http::Request request, http::Body body, ieum::net::State<Uploads> seen) {
+Task<http::Response> upload(http::Request request, http::Body body, cx::net::State<Uploads> seen) {
     std::size_t size = 0, sum = 0;
     try {
         while (auto piece = co_await body.next()) {
@@ -1427,7 +1427,7 @@ Task<http::Response> swallow(http::Request, http::Body body) {
 Task<http::Response> upload_slowly(const http::Request &request, http::Body body, std::string tag) {
     std::string all;
     while (auto piece = co_await body.next()) all += *piece;
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(150));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(150));
     co_return http::Response::text(tag + " " + request.header("host") + " " + all);
 }
 
@@ -1444,7 +1444,7 @@ std::string in_chunks(const std::string &path, const std::string &body) {
     return post_head(path, "Transfer-Encoding: chunked\r\n") + encode_chunked(body, rng, true, true);
 }
 
-http::Router upload_router(ieum::net::State<Uploads> seen) {
+http::Router upload_router(cx::net::State<Uploads> seen) {
     http::Router router;
     router.post("/upload", upload, seen).post("/only", upload_only).post("/reject", reject).post("/one", read_one)
           .post("/swallow", swallow).post("/slowly", upload_slowly, std::string("tag"));
@@ -1453,7 +1453,7 @@ http::Router upload_router(ieum::net::State<Uploads> seen) {
 }
 
 void test_streaming_body() {
-    ieum::net::State<Uploads> seen;
+    cx::net::State<Uploads> seen;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0), alone(loop, "127.0.0.1", 0), wrapped(loop, "127.0.0.1", 0);
     constexpr std::size_t limit = 4 * 1024 * 1024;
@@ -1531,7 +1531,7 @@ void test_streaming_body() {
 // Timeouts::body is for each piece and the handler time limit does not apply.
 void test_streaming_body_timeouts() {
     using namespace std::chrono_literals;
-    ieum::net::State<Uploads> seen;
+    cx::net::State<Uploads> seen;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0);
     loop.spawn(http::serve(loop, listener, upload_router(seen), {.body = 200ms, .handler = 50ms}));
@@ -1554,7 +1554,7 @@ void test_streaming_body_timeouts() {
 // A streamed body has to keep up Limits::min_body_rate, however short the wait for each piece is.
 void test_streaming_body_rate() {
     using namespace std::chrono_literals;
-    ieum::net::State<Uploads> seen;
+    cx::net::State<Uploads> seen;
     EventLoop loop;
     TcpListener listener(loop, "127.0.0.1", 0), unlimited(loop, "127.0.0.1", 0);
     loop.spawn(http::serve(loop, listener, upload_router(seen), {.body_rate_window = 300ms}, {.min_body_rate = 100}));
@@ -1585,24 +1585,24 @@ void test_streaming_body_rate() {
 // Misuse of Body from other tasks: refused with std::logic_error, never a touch of a connection that has moved on.
 struct Strays { int pieces = 0, refused = 0, failed = 0; };
 
-Task<> read_aside(http::Body body, ieum::net::State<Strays> seen) {
+Task<> read_aside(http::Body body, cx::net::State<Strays> seen) {
     try { while (co_await body.next()) ++seen->pieces; }
     catch (const std::logic_error &) { ++seen->refused; }
     catch (const std::system_error &) { ++seen->failed; }
 }
 
-Task<http::Response> leave_reading(http::Request, http::Body body, ieum::net::State<Strays> seen) {
+Task<http::Response> leave_reading(http::Request, http::Body body, cx::net::State<Strays> seen) {
     EventLoop::current().spawn(read_aside(std::move(body), seen));
     co_return http::Response::text("early");
 }
 
-Task<> await_later(Task<std::optional<std::string>> pending, ieum::net::State<Strays> seen) {
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(20));
+Task<> await_later(Task<std::optional<std::string>> pending, cx::net::State<Strays> seen) {
+    co_await cx::net::sleep_for(std::chrono::milliseconds(20));
     try { co_await std::move(pending); }
     catch (const std::logic_error &) { ++seen->refused; }
 }
 
-Task<http::Response> leave_unstarted(http::Request, http::Body body, ieum::net::State<Strays> seen) {
+Task<http::Response> leave_unstarted(http::Request, http::Body body, cx::net::State<Strays> seen) {
     EventLoop::current().spawn(await_later(body.next(), seen));
     co_return http::Response::text("early");
 }
@@ -1611,23 +1611,23 @@ Task<> take_first(http::Body &body, int &pieces) {
     if (co_await body.next()) ++pieces;
 }
 
-Task<http::Response> read_twice(http::Request, http::Body body, ieum::net::State<Strays> seen) {
+Task<http::Response> read_twice(http::Request, http::Body body, cx::net::State<Strays> seen) {
     EventLoop::current().spawn(take_first(body, seen->pieces));
     try { co_await body.next(); }
     catch (const std::logic_error &) { ++seen->refused; }
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(100));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(100));
     co_return http::Response::text("twice");
 }
 
 Task<http::Response> by_rvalue(http::Request, http::Body &&body) {
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(1));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(1));
     std::string all;
     while (auto piece = co_await body.next()) all += *piece;
     co_return http::Response::text("[" + all + "]");
 }
 
 Task<http::Response> by_rvalue_bound(http::Body &&body, std::string tag) {
-    co_await ieum::net::sleep_for(std::chrono::milliseconds(1));
+    co_await cx::net::sleep_for(std::chrono::milliseconds(1));
     std::string all;
     while (auto piece = co_await body.next()) all += *piece;
     co_return http::Response::text(tag + all);
@@ -1635,7 +1635,7 @@ Task<http::Response> by_rvalue_bound(http::Body &&body, std::string tag) {
 
 void test_streaming_body_misuse() {
     using namespace std::chrono_literals;
-    ieum::net::State<Strays> seen;
+    cx::net::State<Strays> seen;
     http::Router router;
     router.post("/leave", leave_reading, seen).post("/unstarted", leave_unstarted, seen).post("/twice", read_twice, seen)
           .post("/rvalue", by_rvalue).post("/bound", by_rvalue_bound, std::string("tag:"));
@@ -1749,7 +1749,7 @@ int main() {
     test_helpers();
     test_state_arguments();
     test_state();
-    ieum::net::block_on(check_bound_arguments());
+    cx::net::block_on(check_bound_arguments());
     test_block_on();
     test_threads();
     test_client();

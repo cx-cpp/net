@@ -1,11 +1,11 @@
-#include "ieum/net/json.hpp"
+#include "cx/net/json.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <random>
 #include <stdexcept>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #__VA_ARGS__); std::exit(1); } } while (0)
 
@@ -105,9 +105,9 @@ void test_random() {
 
 namespace shop {
 struct Item { std::string name; int count = 0; std::optional<std::string> note; };
-IEUM_JSON(Item, name, count, note)
+CX_JSON(Item, name, count, note)
 struct Order { std::uint8_t table = 0; bool paid = false; double total = 0; std::vector<Item> items; std::map<std::string, std::vector<int>> extra; Json raw; };
-IEUM_JSON(Order, table, paid, total, items, extra, raw)
+CX_JSON(Order, table, paid, total, items, extra, raw)
 } // namespace shop
 
 // The message as<T>() fails with, or "" when it does not.

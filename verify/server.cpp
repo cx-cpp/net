@@ -2,23 +2,23 @@
 // It listens on 127.0.0.1 only. usage: net_verify_server <port> <certificate dir> <public dir>
 // port: HTTP, port+1: HTTPS asking for client certificates, port+2: HTTPS whose certificate is revoked, port+3: HTTPS with kTLS,
 // port+4: HTTPS whose certificate is read again by /reload.
-#include <ieum/net.hpp>
-#include <ieum/net/compress.hpp>
-#include <ieum/net/password.hpp>
-#include <ieum/net/tls.hpp>
+#include <cx/net.hpp>
+#include <cx/net/compress.hpp>
+#include <cx/net/password.hpp>
+#include <cx/net/tls.hpp>
 #include <cstdio>
 #include <set>
 
-using namespace ieum::net;
+using namespace cx::net;
 using http::Request, http::Response;
 
 Response hello() { return Response::text("hello\n"); }
 Response whoami(Request request) { return Response::text("client=[" + request.client_name + "]\n"); }
 
 struct Line { std::string item; int count = 0; std::optional<std::string> note; };
-IEUM_JSON(Line, item, count, note)
+CX_JSON(Line, item, count, note)
 struct Order { std::string customer; std::vector<Line> lines; };
-IEUM_JSON(Order, customer, lines)
+CX_JSON(Order, customer, lines)
 
 // Reads an Order from the body and answers it back with the count added up.
 Response order(Request request) {

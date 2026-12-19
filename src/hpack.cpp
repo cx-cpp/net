@@ -2,7 +2,7 @@
 #include <array>
 #include <cstdint>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 namespace {
 // The static table, RFC 7541 appendix A; index 1 is the first entry.
@@ -191,4 +191,4 @@ void hpack_encode(std::string &out, std::string_view name, std::string_view valu
     out += value;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

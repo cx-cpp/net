@@ -1,5 +1,5 @@
 // The measured net server. server <echo|plain|router|json|file> <port> [threads] [file]
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <array>
 #include <atomic>
 #include <csignal>
@@ -12,10 +12,10 @@
 #include <unistd.h>
 #include <vector>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
-#ifdef IEUM_NET_TRACE
+#ifdef CX_NET_TRACE
 // Heap allocations of the whole process; SIGUSR1 writes the count so far.
 static std::atomic<unsigned long long> allocations{0};
 void *operator new(std::size_t size) {
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     const std::string mode = argv[1], path = argc > 4 ? argv[4] : "";
     const auto port = static_cast<std::uint16_t>(std::atoi(argv[2]));
     const auto threads = static_cast<std::size_t>(argc > 3 ? std::atoi(argv[3]) : 1);
-#ifdef IEUM_NET_TRACE
+#ifdef CX_NET_TRACE
     std::signal(SIGUSR1, report_allocations);
 #endif
     http::Options options{.port = port, .threads = threads};

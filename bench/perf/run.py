@@ -139,7 +139,7 @@ def traced(ctx, mode, conns, rate, path):
         finally: running.stop()
     text = path.read_text()
     allocs = [int(n) for n in re.findall(r"^allocs (\d+)", text, re.M)]
-    found = re.search(r"^IEUM_NET_TRACE (.*)$", text, re.M)
+    found = re.search(r"^CX_NET_TRACE (.*)$", text, re.M)
     return {"rps": result["rps"], "allocs_per_req": (allocs[1] - allocs[0]) / (result["rps"] * 4) if len(allocs) == 2 else None, "trace": json.loads(found[1]) if found else None}
 
 
@@ -151,7 +151,7 @@ def scaled(ctx, server, mode, threads):
 
 
 def build(work):
-    for name, flag in (("epoll", []), ("uring", ["-DIEUM_NET_IOURING=ON"]), ("trace", ["-DIEUM_NET_TRACE=ON"])):
+    for name, flag in (("epoll", []), ("uring", ["-DCX_NET_IOURING=ON"]), ("trace", ["-DCX_NET_TRACE=ON"])):
         for cmd in (["cmake", "-S", str(HERE), "-B", str(work / name), "-DCMAKE_BUILD_TYPE=Release", *flag], ["cmake", "--build", str(work / name), "-j6"]):
             subprocess.run(cmd, check=True, capture_output=True, timeout=900)
     if not (work / "file.bin").exists(): (work / "file.bin").write_bytes(os.urandom(1 << 20))
@@ -244,7 +244,7 @@ def report(data):
         calls = {k: v for k, v in r["calls"].items() if k != "total"}
         top = ", ".join(f"{k} {v / r['requests']:.2f}" for k, v in sorted(calls.items(), key=lambda kv: -kv[1])[:4] if v / r["requests"] >= 0.005)
         lines.append(f"| {mode} | {NAMES[server]} | {int(conns):,} | {sum(calls.values()) / r['requests']:.2f} | {top} |")
-    lines += ["", "## 루프 계측 (`IEUM_NET_TRACE` 빌드, epoll)", "", "닫힌 루프 최대 부하입니다. 시간은 `clock_gettime` 한 번의 비용(마지막 열)을 뺀 평균입니다. 재개 시간은 `co_await`가 다시 걸리기 전까지이고, 그 안의 `send` 등이 포함됩니다.", "",
+    lines += ["", "## 루프 계측 (`CX_NET_TRACE` 빌드, epoll)", "", "닫힌 루프 최대 부하입니다. 시간은 `clock_gettime` 한 번의 비용(마지막 열)을 뺀 평균입니다. 재개 시간은 `co_await`가 다시 걸리기 전까지이고, 그 안의 `send` 등이 포함됩니다.", "",
               "| 워크로드 | 요청당 할당 | epoll_wait 한 번의 이벤트 (평균) | 1개만 온 비율 | 해시 조회 (ns) | 재개 1회 (ns) | 시계 (ns) |", "|---|---|---|---|---|---|---|"]
     for key, r in data["trace"].items():
         mode, conns = key.split("|")

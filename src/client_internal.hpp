@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 // The client: pieces shared with the TLS module.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 struct Url {
     std::string host, authority, target;
@@ -90,4 +90,4 @@ template <class Stream> Task<Response> read_response(Stream &stream, bool head_r
     co_return response;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

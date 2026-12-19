@@ -3,7 +3,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 bool valid_utf8(std::string_view s) noexcept {
     for (std::size_t i = 0; i < s.size();) {
@@ -55,4 +55,4 @@ std::string base64(std::span<const unsigned char> data) {
     return out;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

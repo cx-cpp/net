@@ -11,8 +11,8 @@
 | p99·p99.9 지연의 개선 여부 | 값은 기록했지만 회차마다 수십 배 흔들려 판정에 쓰지 않았습니다 | 물리 서버에서 CPU 클럭을 고정하고 같은 측정 |
 | CPU 클럭·터보 고정, 코어 격리 | 가상 머신에 설정이 보이지 않습니다 | 물리 서버 |
 | cgroup CPU 제한(`cpu.max`, `docker --cpus`)에서 `concurrency::Pool`의 스레드 수 | 임시 폴더에 `cpu.max` 파일을 만들어 읽는 부분만 시험했습니다 | `docker run --cpus=2` 안에서 `concurrency::Pool().size()`를 출력해 2인지 확인 |
-| 실제 옛 커널(5.19 미만)과 Docker 기본 seccomp에서 epoll로 내려가는지 | `io_uring_setup`을 거부하는 seccomp 필터로 흉내 냈습니다 | 해당 커널이나 컨테이너에서 `IEUM_NET_IOURING=ON` 테스트 |
-| 커널 헤더 5.19 미만에서의 `IEUM_NET_IOURING=ON` 빌드 | 시험하지 않았습니다. 컴파일되지 않을 것으로 예상합니다 | Ubuntu 22.04에서 빌드 |
+| 실제 옛 커널(5.19 미만)과 Docker 기본 seccomp에서 epoll로 내려가는지 | `io_uring_setup`을 거부하는 seccomp 필터로 흉내 냈습니다 | 해당 커널이나 컨테이너에서 `CX_NET_IOURING=ON` 테스트 |
+| 커널 헤더 5.19 미만에서의 `CX_NET_IOURING=ON` 빌드 | 시험하지 않았습니다. 컴파일되지 않을 것으로 예상합니다 | Ubuntu 22.04에서 빌드 |
 | AddressSanitizer 헤더가 없는 툴체인에서의 빌드 | `__has_include`로 대비만 했습니다 | 해당 툴체인(일부 musl 환경)에서 빌드 |
 | 외부와의 IPv6 통신 | `::1`만 쓸 수 있습니다 | IPv6 경로가 있는 서버 |
 

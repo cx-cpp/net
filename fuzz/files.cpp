@@ -4,8 +4,8 @@
 #include "tree.hpp"
 #include <cstdint>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 namespace {
 net::Task<> check(std::shared_ptr<http::detail::BodyStream> source) {

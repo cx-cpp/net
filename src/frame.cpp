@@ -1,4 +1,4 @@
-#include "ieum/net/task.hpp"
+#include "cx/net/task.hpp"
 #include <algorithm>
 #include <new>
 #if __has_include(<sanitizer/asan_interface.h>)
@@ -9,7 +9,7 @@
 #endif
 
 // Freed coroutine frames are kept by the thread and reused, so that a request costs no heap call for them.
-namespace ieum::net::detail {
+namespace cx::net::detail {
 namespace {
 
 // Frames up to 5 KiB (a read buffer of 4 KiB fits); of each size at most 32 frames or 32 KiB.
@@ -64,4 +64,4 @@ void free_frame(void *p, std::size_t size) noexcept {
     ::operator delete(p);
 }
 
-} // namespace ieum::net::detail
+} // namespace cx::net::detail

@@ -16,12 +16,12 @@ cmake_minimum_required(VERSION 3.22)
 project(myfiles LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(IEUM_NET_TLS ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myfiles main.cpp)
-target_link_libraries(myfiles PRIVATE ieum::net ieum::net_tls)
+target_link_libraries(myfiles PRIVATE cx::net cx::net_tls)
 ```
 
 ### 첫 빌드
@@ -41,9 +41,9 @@ cmake --build build -j
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
-#include <ieum/net/password.hpp>
-#include <ieum/net/tls.hpp>
+#include <cx/net/http.hpp>
+#include <cx/net/password.hpp>
+#include <cx/net/tls.hpp>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -53,8 +53,8 @@ cmake --build build -j
 #include <optional>
 #include <string>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 namespace fs = std::filesystem;
 using http::Response;
 using net::Json;

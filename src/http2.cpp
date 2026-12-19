@@ -6,7 +6,7 @@
 #include <charconv>
 #include <cstring>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 using namespace h2;
 
@@ -650,4 +650,4 @@ Deadline H2::next_deadline() const {
     return now + std::clamp(std::min({timeouts_.body, timeouts_.body_rate_window, timeouts_.write, timeouts_.header, timeouts_.ping.count() ? timeouts_.ping : timeouts_.body}) / 4, std::chrono::milliseconds(10), std::chrono::milliseconds(1000));
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

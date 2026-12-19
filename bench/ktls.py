@@ -56,7 +56,7 @@ def main():
     work = tempfile.mkdtemp(prefix="net-ktls-", dir=BUILD)
     server = f"{work}/ktls_server"
     subprocess.run(["g++", "-std=c++20", "-O3", "-DNDEBUG", f"-I{NET / 'include'}", f"-I{NET.parent.parent / 'include'}", str(BENCH / "ktls/server.cpp"),
-                    str(BUILD / "libs/net/libieum_net_tls.a"), str(BUILD / "libs/net/libieum_net.a"), "-lssl", "-lcrypto", "-pthread", "-o", server], check=True)
+                    str(BUILD / "libs/net/libcx_net_tls.a"), str(BUILD / "libs/net/libcx_net.a"), "-lssl", "-lcrypto", "-pthread", "-o", server], check=True)
     os.chdir(work)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "2", "-subj", "/CN=localhost"], check=True, capture_output=True)
     os.mkdir("files")

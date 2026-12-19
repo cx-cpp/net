@@ -1,6 +1,6 @@
 #pragma once
-// Built with IEUM_NET_TRACE: where the loop spends its time. Without it the macros below are empty.
-#ifdef IEUM_NET_TRACE
+// Built with CX_NET_TRACE: where the loop spends its time. Without it the macros below are empty.
+#ifdef CX_NET_TRACE
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <ctime>
 #include <mutex>
 
-namespace ieum::net::detail::trace {
+namespace cx::net::detail::trace {
 
 inline std::uint64_t now() noexcept { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return static_cast<std::uint64_t>(t.tv_sec) * 1'000'000'000u + static_cast<std::uint64_t>(t.tv_nsec); }
 
@@ -38,7 +38,7 @@ struct Report {
     ~Report() {
         const std::uint64_t start = now();
         for (int i = 0; i < 100'000; ++i) (void)now();
-        std::fprintf(stderr, "IEUM_NET_TRACE {");
+        std::fprintf(stderr, "CX_NET_TRACE {");
         all.wait.print("wait"), all.batch.print("batch"), all.resume.print("resume"), all.lookup.print("lookup");
         std::fprintf(stderr, "\"clock_ns\": %llu}\n", static_cast<unsigned long long>((now() - start) / 100'000));
     }
@@ -59,13 +59,13 @@ inline void polled(std::uint64_t since, int events) noexcept {
     if (events > 0) local().wait.time(now() - since);
 }
 
-} // namespace ieum::net::detail::trace
+} // namespace cx::net::detail::trace
 
-#define IEUM_NET_STAMP(name) const std::uint64_t name = ::ieum::net::detail::trace::now()
-#define IEUM_NET_SINCE(hist, name) ::ieum::net::detail::trace::local().hist.time(::ieum::net::detail::trace::now() - name)
-#define IEUM_NET_POLLED(name, events) ::ieum::net::detail::trace::polled(name, events)
+#define CX_NET_STAMP(name) const std::uint64_t name = ::cx::net::detail::trace::now()
+#define CX_NET_SINCE(hist, name) ::cx::net::detail::trace::local().hist.time(::cx::net::detail::trace::now() - name)
+#define CX_NET_POLLED(name, events) ::cx::net::detail::trace::polled(name, events)
 #else
-#define IEUM_NET_STAMP(name)
-#define IEUM_NET_SINCE(hist, name)
-#define IEUM_NET_POLLED(name, events)
+#define CX_NET_STAMP(name)
+#define CX_NET_SINCE(hist, name)
+#define CX_NET_POLLED(name, events)
 #endif

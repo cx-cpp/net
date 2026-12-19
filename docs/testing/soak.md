@@ -111,11 +111,11 @@ CPU는 Intel i7-9750H(vCPU 6개 가상 머신), 컴파일러는 g++ 13.3이며 T
 
 ## 실행 방법
 
-TLS와 압축 모듈까지 켠 라이브러리를 먼저 빌드하세요(`-DIEUM_NET_TLS=ON -DIEUM_NET_ZLIB=ON`).
+TLS와 압축 모듈까지 켠 라이브러리를 먼저 빌드하세요(`-DCX_NET_TLS=ON -DCX_NET_ZLIB=ON`).
 
 ```sh
 g++ -std=c++20 -O2 -pthread -Ilibs/net/include -Iinclude libs/net/soak/server.cpp \
-    build/libs/net/libieum_net_zlib.a build/libs/net/libieum_net_tls.a build/libs/net/libieum_net.a \
+    build/libs/net/libcx_net_zlib.a build/libs/net/libcx_net_tls.a build/libs/net/libcx_net.a \
     -lssl -lcrypto -lz -o soak_server
 mkdir www && head -c 300000 /dev/urandom > www/big.bin && echo small > www/small.txt
 openssl req -x509 -newkey rsa:2048 -nodes -keyout www/key.pem -out www/cert.pem -days 7 \

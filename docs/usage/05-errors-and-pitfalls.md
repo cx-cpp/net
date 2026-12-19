@@ -78,6 +78,6 @@ net::Async<> greet(const std::string &name);   // 위험
 
 ## 디버깅
 
-- `-DIEUM_SANITIZE=ON` 또는 `-fsanitize=address,undefined -g`로 수명 오류를 찾습니다.
+- `-DCX_SANITIZE=ON` 또는 `-fsanitize=address,undefined -g`로 수명 오류를 찾습니다.
 - `curl -v`, `nc`로 연결을 확인합니다.
 - 서버가 연결을 닫으면 [거절 응답](04-http-server.md#오류-응답)과 [Timeouts](04-http-server.md#timeouts)를 확인합니다.

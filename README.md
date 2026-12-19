@@ -2,7 +2,7 @@
 
 ## 개요
 
-net은 C++20 표준을 기반으로 개발한 네트워크 라이브러리이며, [IEUM](../../README.ko.md)에 속합니다. TCP 통신, HTTP 서버와 클라이언트, TLS, JSON 처리를 지원합니다.
+net은 C++20 표준을 기반으로 개발한 네트워크 라이브러리이며, [CX](../../README.ko.md)에 속합니다. TCP 통신, HTTP 서버와 클라이언트, TLS, JSON 처리를 지원합니다.
 
 내부적으로 Linux의 epoll을 사용하는 이벤트 루프 구조로 다수의 연결을 처리합니다. 공개 API는 사용자가 참조와 포인터를 직접 관리하지 않도록 설계했습니다.
 
@@ -11,9 +11,9 @@ net은 C++20 표준을 기반으로 개발한 네트워크 라이브러리이며
 ## 사용 예
 
 ```cpp
-#include <ieum/net/http.hpp>
+#include <cx/net/http.hpp>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 using net::http::Request, net::http::Response;
 
 Response hello() { return Response::text("hello\n"); }
@@ -39,7 +39,7 @@ int main() {
 | TLS | TLS 1.2, TLS 1.3 서버와 클라이언트, SNI, 클라이언트 인증서(mTLS), CRL, OCSP stapling, kTLS (선택, OpenSSL 3) |
 | 비밀번호 | scrypt 해시와 확인 (TLS 모듈) |
 | 압축 | 서버의 gzip 응답, 클라이언트의 gzip·deflate 해제, WebSocket permessage-deflate (선택, zlib) |
-| JSON | 외부 의존성이 없는 `Json` 타입, 구조체 변환(`IEUM_JSON`) |
+| JSON | 외부 의존성이 없는 `Json` 타입, 구조체 변환(`CX_JSON`) |
 
 ## 요구 사항
 
@@ -76,7 +76,7 @@ int main() {
 | `offload` | 8085 | 스레드 풀에 작업 넘기기 |
 | `websocket_chat` | 8086 | WebSocket 에코, 채팅 |
 | `http_client <URL>` | | HTTP 클라이언트 |
-| `https_server cert.pem key.pem` | 8443 | HTTPS (`IEUM_NET_TLS=ON`) |
+| `https_server cert.pem key.pem` | 8443 | HTTPS (`CX_NET_TLS=ON`) |
 
 ## 구현 상태
 
@@ -91,7 +91,7 @@ int main() {
 - 블로킹 호출은 이벤트 루프를 멈춥니다. [`net::offload`](docs/usage/04-http-server.md#블로킹-작업-넘기기-netoffload)를 사용합니다.
 - `http::Body`로 본문을 받는 핸들러에는 핸들러 실행 시간 제한이 적용되지 않습니다. 대신 조각마다의 시간 제한과 [최소 전송 속도](docs/usage/04-http-server.md#크기와-시간-제한)를 적용합니다.
 - [세션](docs/usage/12-service.md#세션)과 [요청 수 제한](docs/usage/12-service.md#요청-수-제한)은 프로세스의 메모리에 둡니다. 다시 시작하면 사라지고 서버끼리 공유하지 않습니다.
-- 압축은 `IEUM_NET_ZLIB=ON`인 선택 모듈입니다. 서버는 [gzip](docs/usage/04-http-server.md#응답-압축)만 지원합니다(br, zstd 없음).
+- 압축은 `CX_NET_ZLIB=ON`인 선택 모듈입니다. 서버는 [gzip](docs/usage/04-http-server.md#응답-압축)만 지원합니다(br, zstd 없음).
 - HTTP 클라이언트는 응답 본문을 전부 메모리에 받습니다. HTTP/2는 `ClientOptions::http2`를 켜야 사용합니다. 최대 크기는 `ClientOptions::max_response_body`(기본 1 MiB)입니다.
 - 파일의 내용은 페이지 캐시에 없으면 별도 스레드에서 읽습니다. 파일 열기와 경로 확인은 루프에서 합니다.
 - 오류 응답을 보낸 직후 연결을 닫는 경우, 큰 본문을 전송 중인 클라이언트는 응답을 받지 못할 수 있습니다.

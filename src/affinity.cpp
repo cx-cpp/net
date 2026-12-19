@@ -1,11 +1,11 @@
 #include "affinity_internal.hpp"
-#include "ieum/net/event_loop.hpp"
+#include "cx/net/event_loop.hpp"
 #include <mutex>
 #include <pthread.h>
 #include <sched.h>
 #include <system_error>
 
-namespace ieum::net {
+namespace cx::net {
 
 namespace {
 std::mutex g_mutex;
@@ -30,4 +30,4 @@ void detail::unpin_helper() noexcept {
     if (g_pinned) ::pthread_setaffinity_np(::pthread_self(), sizeof g_before, &g_before);
 }
 
-} // namespace ieum::net
+} // namespace cx::net

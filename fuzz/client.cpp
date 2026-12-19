@@ -3,8 +3,8 @@
 #include "client_internal.hpp"
 #include <stdexcept>
 
-namespace net = ieum::net;
-namespace detail = ieum::net::http::detail;
+namespace net = cx::net;
+namespace detail = cx::net::http::detail;
 
 namespace {
 net::Task<> session(net::EventLoop &loop, FakeStream &fake, bool head) {

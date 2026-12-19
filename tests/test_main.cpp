@@ -1,4 +1,4 @@
-#include "ieum/net/tcp.hpp"
+#include "cx/net/tcp.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <cstdio>
@@ -19,14 +19,14 @@
 #endif
 #if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
 #include <sanitizer/lsan_interface.h>
-#define IEUM_NET_TEST_LEAKS() CHECK(__lsan_do_recoverable_leak_check() == 0)
+#define CX_NET_TEST_LEAKS() CHECK(__lsan_do_recoverable_leak_check() == 0)
 #else
-#define IEUM_NET_TEST_LEAKS()
+#define CX_NET_TEST_LEAKS()
 #endif
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::net;
+using namespace cx::net;
 
 Task<int> answer() { co_return 42; }
 Task<int> boom() { throw std::runtime_error("boom"); co_return 0; }
@@ -440,11 +440,11 @@ void test_frame_reuse() { // more frames than a thread keeps, sizes on both side
     make(here);
     std::thread([&] { check(here); make(there); }).join();
     check(there); // the thread that made them has ended
-    IEUM_NET_TEST_LEAKS(); // the frames kept for reuse must not look lost, also while the thread still runs
+    CX_NET_TEST_LEAKS(); // the frames kept for reuse must not look lost, also while the thread still runs
 }
 
 int main() {
-    if (std::getenv("IEUM_NET_EXPECT_IOURING")) CHECK(EventLoop().uses_io_uring());
+    if (std::getenv("CX_NET_EXPECT_IOURING")) CHECK(EventLoop().uses_io_uring());
     test_task();
     test_frame_reuse();
     test_echo();

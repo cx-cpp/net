@@ -1,13 +1,13 @@
 #pragma once
 #include <algorithm>
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "stream_internal.hpp"
 #include "text_internal.hpp"
 #include <array>
 #include <span>
 
 // Pieces shared by the HTTP code; Stream needs read_some, write_all and close like TcpStream.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 bool valid(const Response &r) noexcept;
 std::string serialize(const Response &r, bool keep_alive, bool head_only, bool http10 = false);
@@ -21,7 +21,7 @@ std::string upgrade_reply(const Head &head); // the 101 reply to a WebSocket han
 std::string websocket_accept(std::string_view key);
 
 enum class Inflated { ok, too_large, bad };
-// What the compression module provides; see <ieum/net/compress.hpp>.
+// What the compression module provides; see <cx/net/compress.hpp>.
 struct Codec {
     std::string (*deflate_message)(std::string_view data, int window_bits);                  // permessage-deflate, no context takeover
     Inflated (*inflate_message)(std::string_view data, std::string &out, std::size_t max);
@@ -49,7 +49,7 @@ template <class Stream> Task<bool> fill(Stream &stream, std::string &buffer, Dea
     co_return n != 0;
 }
 // A plain connection needs no buffer while it waits, so an idle one costs less.
-inline Task<bool> fill(TcpStream &stream, std::string &buffer, Deadline deadline) { return ieum::net::detail::StreamAccess::append(stream, buffer, deadline); }
+inline Task<bool> fill(TcpStream &stream, std::string &buffer, Deadline deadline) { return cx::net::detail::StreamAccess::append(stream, buffer, deadline); }
 
 // The waiting a streamed body may still use up: received bytes earn it back at Limits::min_body_rate, up to Timeouts::body_rate_window.
 struct BodyPace {
@@ -63,4 +63,4 @@ struct BodyPace {
     }
 };
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

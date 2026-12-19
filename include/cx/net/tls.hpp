@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -9,7 +9,7 @@
 struct ssl_st;
 struct ssl_ctx_st;
 
-namespace ieum::net {
+namespace cx::net {
 
 namespace detail {
 struct OcspStaple;
@@ -127,4 +127,4 @@ inline const bool https_enabled = (enable_https(), true); // including this head
 } // namespace detail
 } // namespace http
 
-} // namespace ieum::net
+} // namespace cx::net

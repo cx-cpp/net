@@ -16,7 +16,7 @@ KEYS = ("p50_ns", "p99_ns", "p999_ns", "max_ns")
 def measure(work, name, rate):
     port = free_port()
     env = dict(os.environ, GOMAXPROCS="1")
-    if name == SPIN: env.update(IEUM_NET_SPIN_US="2000", IEUM_NET_CPU=SERVER_CPU)
+    if name == SPIN: env.update(CX_NET_SPIN_US="2000", CX_NET_CPU=SERVER_CPU)
     binary = work / HTTP["net" if name == SPIN else name]
     server = subprocess.Popen(["taskset", "-c", SERVER_CPU, str(binary), str(port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

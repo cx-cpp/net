@@ -2,7 +2,7 @@
 #include "text_internal.hpp"
 #include <utility>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 constexpr std::size_t max_part_header = 8 * 1024;
@@ -202,4 +202,4 @@ Task<std::optional<Part>> Multipart::next() {
     co_return std::nullopt;
 }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

@@ -13,7 +13,7 @@
 #include <thread>
 #include <unistd.h>
 
-namespace ieum::net::detail {
+namespace cx::net::detail {
 
 namespace {
 
@@ -102,4 +102,4 @@ Task<> warm_file(int fd, off_t at, std::size_t count) {
     });
 }
 
-} // namespace ieum::net::detail
+} // namespace cx::net::detail

@@ -1,11 +1,11 @@
 #pragma once
-// Link ieum::net and ieum::concurrency. Lets an net coroutine wait for pool work without blocking its event loop.
-#include "ieum/concurrency/pool.hpp"
-#include "ieum/net/event_loop.hpp"
+// Link cx::net and cx::concurrency. Lets an net coroutine wait for pool work without blocking its event loop.
+#include "cx/concurrency/pool.hpp"
+#include "cx/net/event_loop.hpp"
 #include <exception>
 #include <optional>
 
-namespace ieum::net {
+namespace cx::net {
 
 // co_await offload(pool, work): work runs on a worker, the coroutine continues on its own loop with the result or exception.
 // work must own what it uses: if the loop is destroyed, the coroutine is gone while the job may still run.
@@ -30,4 +30,4 @@ Task<R> offload(concurrency::Pool pool, F work) {
     if constexpr (!std::is_void_v<R>) co_return std::move(*state->value);
 }
 
-} // namespace ieum::net
+} // namespace cx::net

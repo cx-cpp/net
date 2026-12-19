@@ -1,7 +1,7 @@
-#include "ieum/net/tcp.hpp"
+#include "cx/net/tcp.hpp"
 #include "stream_internal.hpp"
 #include "worker_internal.hpp"
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
 #include "uring_internal.hpp"
 #endif
 #include <arpa/inet.h>
@@ -19,7 +19,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace ieum::net {
+namespace cx::net {
 
 namespace {
 [[noreturn]] void fail(const char *what) { throw std::system_error(errno, std::system_category(), what); }
@@ -30,7 +30,7 @@ bool retryable_accept_error(int e) noexcept { return e == EINTR || e == ECONNABO
 // Every write is a whole piece of a message, so Nagle's algorithm would only hold the last part back until the peer's delayed ACK.
 void no_delay(int fd) noexcept { const int yes = 1; (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes); }
 constexpr std::string_view unix_prefix = "unix:";
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
 // Larger writes are sent at once, not through the ring: the buffer then does not live until the next poll. With many held at
 // a time, glibc gave their memory back and faulted it in again for every batch, three times slower with 64 KiB responses.
 constexpr std::size_t ring_send_limit = 4 * 1024;
@@ -72,7 +72,7 @@ Task<TcpStream> connect_unix(EventLoop &loop, std::string host, Deadline deadlin
 } // namespace
 
 Task<std::size_t> TcpStream::read_some(std::span<std::byte> buffer, Deadline deadline) {
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
     while (loop_->uses_io_uring()) {
         detail::RingOp op{*loop_, fd_, EventLoop::Event::read, buffer.data(), buffer.size(), deadline, 0, drained_};
         const int n = co_await op;
@@ -100,7 +100,7 @@ namespace {
     if (n > 0) to.append(chunk, static_cast<std::size_t>(n));
     return n;
 }
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
 // io_uring takes the buffer when the read starts, so here it lives as long as the wait.
 Task<bool> append_through_ring(TcpStream &stream, std::string &to, Deadline deadline) {
     std::array<std::byte, 4096> chunk;
@@ -112,7 +112,7 @@ Task<bool> append_through_ring(TcpStream &stream, std::string &to, Deadline dead
 } // namespace
 
 Task<bool> detail::StreamAccess::append(TcpStream &stream, std::string &to, Deadline deadline) {
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
     if (stream.loop_->uses_io_uring()) co_return co_await append_through_ring(stream, to, deadline);
 #endif
     while (true) { // as read_some() does
@@ -127,7 +127,7 @@ Task<bool> detail::StreamAccess::append(TcpStream &stream, std::string &to, Dead
 }
 
 Task<> TcpStream::write_all(std::span<const std::byte> data, Deadline deadline) {
-#ifdef IEUM_NET_IOURING
+#ifdef CX_NET_IOURING
     while (loop_->uses_io_uring() && !data.empty() && data.size() < ring_send_limit) {
         detail::RingOp op{*loop_, fd_, EventLoop::Event::write, const_cast<std::byte *>(data.data()), data.size(), deadline, MSG_NOSIGNAL | (hold_ ? MSG_MORE : 0)};
         const int n = co_await op;
@@ -263,4 +263,4 @@ Task<TcpStream> TcpListener::accept() {
     }
 }
 
-} // namespace ieum::net
+} // namespace cx::net

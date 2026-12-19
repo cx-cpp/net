@@ -127,9 +127,9 @@ clang과 libFuzzer가 필요합니다.
 
 ```sh
 sudo apt-get install -y clang libclang-rt-18-dev
-cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DIEUM_FUZZ=ON -DIEUM_BUILD_TESTS=OFF -DIEUM_BUILD_EXAMPLES=OFF
+cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCX_FUZZ=ON -DCX_BUILD_TESTS=OFF -DCX_BUILD_EXAMPLES=OFF
 cmake --build build-fuzz -j
-# TLS 대상(tls, fetch)은 -DIEUM_NET_TLS=ON, threads 대상은 -DIEUM_FUZZ_THREADS=ON을 추가해 따로 빌드합니다.
+# TLS 대상(tls, fetch)은 -DCX_NET_TLS=ON, threads 대상은 -DCX_FUZZ_THREADS=ON을 추가해 따로 빌드합니다.
 python3 libs/net/fuzz/seeds.py corpus
 build-fuzz/libs/net/net_fuzz_server -max_total_time=3600 -timeout=10 -dict=libs/net/fuzz/http.dict corpus/server
 ```

@@ -1,5 +1,5 @@
-#include "ieum/net/password.hpp"
-#include "ieum/net/tls.hpp"
+#include "cx/net/password.hpp"
+#include "cx/net/tls.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <csignal>
@@ -21,7 +21,7 @@
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::net;
+using namespace cx::net;
 using namespace std::chrono_literals;
 
 // Writes a throwaway self-signed certificate and key into dir.
@@ -91,7 +91,7 @@ Task<http::Response> upload(http::Request, http::Body body) {
 Task<http::Response> handle(const http::Request &r) {
     if (r.target == "/slow") {
         try { co_await sleep_for(400ms); }
-        catch (const ieum::net::Cancelled &) { late_finished += r.header("host") == "x"; throw; } // the request is still there
+        catch (const cx::net::Cancelled &) { late_finished += r.header("host") == "x"; throw; } // the request is still there
     }
     co_return http::Response{.body = r.method + " " + r.target + " " + std::to_string(r.body.size())};
 }
@@ -467,7 +467,7 @@ void test_monitor(const std::filesystem::path &dir) {
     }(loop, listener.port(), (dir / "cert.pem").string()));
     loop.run();
     CHECK(entries->size() == 2 && (*entries)[0].major_version == 1 && (*entries)[1].major_version == 2 && (*entries)[1].path == "/a");
-    CHECK(metrics.text().find("ieum_net_requests_total{status=\"200\"} 2\n") != std::string::npos);
+    CHECK(metrics.text().find("cx_net_requests_total{status=\"200\"} 2\n") != std::string::npos);
 }
 
 void test_passwords() {

@@ -13,7 +13,7 @@
 #include <type_traits>
 
 // The HTTP/1.1 server side of a connection, shared by the plain and TLS servers.
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 // Returns false when the body could not be completed; the connection must then be closed.
 template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r, bool keep_alive, bool head_only, bool chunked, bool http10, std::chrono::milliseconds limit) {
@@ -30,7 +30,7 @@ template <class Stream> Task<bool> send_stream(Stream &stream, const Response &r
             stream.hold(false); // the held head leaves with the start of the file
             for (std::uint64_t left = *source.length; left;) {
                 const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(left, file_piece));
-                co_await ieum::net::detail::warm_file(source.file, ::lseek(source.file, 0, SEEK_CUR), n);
+                co_await cx::net::detail::warm_file(source.file, ::lseek(source.file, 0, SEEK_CUR), n);
                 bool whole;
                 if constexpr (std::is_same_v<Stream, TcpStream>) whole = co_await send_file(stream, source.file, n, Clock::now() + limit);
                 else whole = co_await stream.send_file(source.file, n, Clock::now() + limit);
@@ -255,4 +255,4 @@ template <class Stream> Task<> exchange(Stream &stream, const Handler &handler, 
     }
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

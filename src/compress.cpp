@@ -1,4 +1,4 @@
-#include "ieum/net/compress.hpp"
+#include "cx/net/compress.hpp"
 #include "http_internal.hpp"
 #include <memory>
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <zlib.h>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 
@@ -210,4 +210,4 @@ constexpr detail::Codec zlib_codec{&deflate_message, &inflate_message, &inflate_
 
 void detail::enable_compression() { set_codec(&zlib_codec); }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

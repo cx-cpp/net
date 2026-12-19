@@ -6,7 +6,7 @@
 #include <charconv>
 #include <cstring>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 namespace {
 using namespace h2;
@@ -248,4 +248,4 @@ Task<Tunnel> open_tunnel(std::unique_ptr<Connection> connection, Url url, std::v
     co_return tunnel;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

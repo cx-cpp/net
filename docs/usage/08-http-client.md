@@ -1,14 +1,14 @@
 # 8. HTTP 클라이언트
 
-HTTP 클라이언트는 서버에 요청을 보내고 응답을 수신합니다. `http://`와 `https://` 주소를 지원합니다. 헤더는 `<ieum/net/http.hpp>`입니다.
+HTTP 클라이언트는 서버에 요청을 보내고 응답을 수신합니다. `http://`와 `https://` 주소를 지원합니다. 헤더는 `<cx/net/http.hpp>`입니다.
 
 ## 최소 예제
 
 ```cpp
-#include <ieum/net.hpp>
+#include <cx/net.hpp>
 #include <cstdio>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 int main() {
     auto response = net::block_on(net::http::get("http://127.0.0.1:8080/"));
@@ -109,14 +109,14 @@ auto response = co_await net::http::get("http://example.com/", {.max_redirects =
 - `Content-Length`, chunked, 연결 종료로 끝나는 본문을 처리합니다.
 - 본문은 최대 `max_response_body`(기본 1 MiB)입니다. 넘으면 `std::runtime_error`를 던집니다. 본문은 전부 메모리에 담습니다.
 - `HEAD` 응답과 204, 304 응답은 본문을 읽지 않습니다.
-- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<ieum/net/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
+- [압축 모듈](01-install.md)이 없으면 압축을 요청하거나 해제하지 않습니다. `<cx/net/compress.hpp>`를 포함하면 `Accept-Encoding: gzip, deflate`를 보내고 본문을 풀어서 돌려줍니다. 이때 `Content-Encoding`과 `Content-Length` 헤더는 지웁니다. `max_response_body`는 푼 뒤의 크기에도 적용합니다. `Accept-Encoding`이나 `Range` 헤더를 직접 넣으면 받은 그대로 돌려줍니다.
 
 ## https
 
-TLS 모듈을 빌드하고(`IEUM_NET_TLS=ON`) `ieum::net_tls`를 링크합니다. 소스에서 `<ieum/net/tls.hpp>`를 포함하면 `https://` URL을 사용할 수 있습니다.
+TLS 모듈을 빌드하고(`CX_NET_TLS=ON`) `cx::net_tls`를 링크합니다. 소스에서 `<cx/net/tls.hpp>`를 포함하면 `https://` URL을 사용할 수 있습니다.
 
 ```cpp
-#include <ieum/net/tls.hpp>
+#include <cx/net/tls.hpp>
 
 auto response = net::block_on(net::http::get("https://example.com/"));
 ```

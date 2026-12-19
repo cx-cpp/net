@@ -1,13 +1,13 @@
 // HTTP on 9100, HTTPS on 9101 and UDP echo on 9102. Needs the compression module. usage: soak_server <dir of files, with cert.pem and key.pem>
-#include <ieum/net.hpp>
-#include <ieum/net/compress.hpp>
-#include <ieum/net/udp.hpp>
-#include <ieum/net/password.hpp>
-#include <ieum/net/tls.hpp>
+#include <cx/net.hpp>
+#include <cx/net/compress.hpp>
+#include <cx/net/udp.hpp>
+#include <cx/net/password.hpp>
+#include <cx/net/tls.hpp>
 #include <cstdio>
 #include <thread>
 
-using namespace ieum::net;
+using namespace cx::net;
 using http::Request, http::Response;
 
 constexpr int port = 9100, tls_port = 9101, udp_port = 9102;

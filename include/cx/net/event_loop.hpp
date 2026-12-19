@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/net/task.hpp"
+#include "cx/net/task.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -13,14 +13,14 @@
 #include <unordered_set>
 #include <vector>
 
-namespace ieum::net {
+namespace cx::net {
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
 inline constexpr Deadline no_deadline = Deadline::max();
 
 namespace detail {
-class Ring;    // io_uring, in a library built with IEUM_NET_IOURING
+class Ring;    // io_uring, in a library built with CX_NET_IOURING
 struct RingOp; // one recv or send of it
 } // namespace detail
 
@@ -158,7 +158,7 @@ public:
     void run();              // returns on stop() or when nothing is waiting
     void stop() noexcept;
     void forget(int fd) noexcept; // call before closing a watched fd
-    // Whether TCP reads and writes go through io_uring: the library was built with IEUM_NET_IOURING and the kernel allows it.
+    // Whether TCP reads and writes go through io_uring: the library was built with CX_NET_IOURING and the kernel allows it.
     bool uses_io_uring() const noexcept { return ring_ != nullptr; }
 
 private:
@@ -230,7 +230,7 @@ void pin_thread(int cpu);
 
 inline EventLoop::Remote EventLoop::remote() noexcept { return Remote{inbox_}; }
 
-// Waits without blocking other tasks, on the loop running this thread: co_await ieum::net::sleep_for(200ms).
+// Waits without blocking other tasks, on the loop running this thread: co_await cx::net::sleep_for(200ms).
 inline EventLoop::SleepAwaiter sleep_for(std::chrono::milliseconds duration) { return EventLoop::current().sleep_for(duration); }
 
 // Suspends the coroutine, calls start(done) and resumes it on this loop once done() is called, from any thread.
@@ -249,7 +249,7 @@ inline Task<> block_on_task(Task<> task, EventLoop &loop, std::optional<char> &,
 } // namespace detail
 
 // Runs a task on a fresh loop until it finishes and returns its result (or rethrows its exception). Blocks the calling thread:
-// handy in main() and scripts, e.g. auto response = ieum::net::block_on(ieum::net::http::get(url)).
+// handy in main() and scripts, e.g. auto response = cx::net::block_on(cx::net::http::get(url)).
 template <class T> T block_on(Task<T> task) {
     EventLoop loop;
     std::optional<std::conditional_t<std::is_void_v<T>, char, T>> value;
@@ -260,4 +260,4 @@ template <class T> T block_on(Task<T> task) {
     if constexpr (!std::is_void_v<T>) return std::move(*value);
 }
 
-} // namespace ieum::net
+} // namespace cx::net

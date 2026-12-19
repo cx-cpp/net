@@ -9,9 +9,9 @@ HTTP/2는 **기본으로 켜져 있습니다.** 파일, 스트리밍 응답, `ht
 브라우저는 HTTPS에서만 HTTP/2를 사용합니다. `Options`에 인증서와 키 파일을 지정하면 `http::run`이 HTTPS 서버를 실행합니다.
 
 ```cpp
-#include <ieum/net/tls.hpp>
+#include <cx/net/tls.hpp>
 
-namespace http = ieum::net::http;
+namespace http = cx::net::http;
 
 http::Response hello() { return http::Response::text("hello\n"); }
 
@@ -22,7 +22,7 @@ int main() {
 }
 ```
 
-- `-DIEUM_NET_TLS=ON`으로 빌드하고 `ieum::net_tls`를 링크하세요.
+- `-DCX_NET_TLS=ON`으로 빌드하고 `cx::net_tls`를 링크하세요.
 - HTTP/2를 쓸지는 TLS 연결을 맺을 때 클라이언트와 자동으로 정합니다(ALPN). HTTP/2를 지원하지 않는 클라이언트는 HTTP/1.1을 사용합니다.
 - `http::serve_tls`에서도 같습니다.
 

@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <sys/socket.h>
 
-namespace ieum::net::http {
+namespace cx::net::http {
 
 namespace {
 bool sendable(int code) noexcept { return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999); }
@@ -420,4 +420,4 @@ std::size_t Group::post_all(int opcode, const std::string &data) {
 std::size_t Group::post(const std::string &text) { return post_all(detail::ws_text, text); }
 std::size_t Group::post_binary(const std::string &data) { return post_all(detail::ws_binary, data); }
 
-} // namespace ieum::net::http
+} // namespace cx::net::http

@@ -1,12 +1,12 @@
 #pragma once
-#include "ieum/net/event_loop.hpp"
+#include "cx/net/event_loop.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <utility>
 
-namespace ieum::net {
+namespace cx::net {
 
 // Non-blocking connected socket; do not move or destroy it while an operation is pending.
 namespace detail { struct StreamAccess; } // reads for the library's own buffers
@@ -70,4 +70,4 @@ private:
 Task<TcpStream> connect(EventLoop &loop, std::string host, std::uint16_t port, Deadline deadline = no_deadline);
 inline Task<TcpStream> connect(std::string host, std::uint16_t port, Deadline deadline = no_deadline) { return connect(EventLoop::current(), std::move(host), port, deadline); } // on the loop running this thread
 
-} // namespace ieum::net
+} // namespace cx::net

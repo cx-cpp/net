@@ -16,11 +16,11 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net)
+target_link_libraries(myserver PRIVATE cx::net)
 ```
 
 ### 첫 빌드
@@ -40,11 +40,11 @@ cmake --build build -j
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/tcp.hpp>
+#include <cx/net/tcp.hpp>
 #include <array>
 #include <string>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 net::Async<> session(net::TcpStream stream) {
     std::array<char, 1024> chunk;
@@ -99,9 +99,9 @@ hello
 UDP는 연결 없이 데이터그램(한 덩어리의 메시지)을 주고받습니다. 도착이 보장되지 않는 대신 가볍습니다. 받은 것을 그대로 돌려주는 서버입니다. `main.cpp`를 아래 코드로 바꾸고 `cmake --build build -j`로 다시 빌드한 뒤 `./build/myserver`를 실행하세요.
 
 ```cpp
-#include <ieum/net/udp.hpp>
+#include <cx/net/udp.hpp>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 
 net::Async<> echo(net::UdpSocket &socket) {
     while (true) {

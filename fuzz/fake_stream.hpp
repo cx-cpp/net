@@ -1,5 +1,5 @@
 #pragma once
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -20,9 +20,9 @@ struct FakeStream {
         piece = data[0] & 0x7f ? data[0] & 0x7f : 4096;
         quiet = data[0] & 0x80 ? 2 : 0;
     }
-    ieum::net::Task<std::size_t> read_some(std::span<std::byte> buffer, ieum::net::Deadline deadline = ieum::net::no_deadline) {
-        co_await ieum::net::sleep_for(std::chrono::milliseconds(0)); // as a socket does, let the writer and the handlers run
-        if (input.empty() && quiet && deadline != ieum::net::no_deadline) {
+    cx::net::Task<std::size_t> read_some(std::span<std::byte> buffer, cx::net::Deadline deadline = cx::net::no_deadline) {
+        co_await cx::net::sleep_for(std::chrono::milliseconds(0)); // as a socket does, let the writer and the handlers run
+        if (input.empty() && quiet && deadline != cx::net::no_deadline) {
             --quiet;
             throw std::system_error(std::make_error_code(std::errc::timed_out), "fuzz");
         }
@@ -31,7 +31,7 @@ struct FakeStream {
         input.remove_prefix(n);
         co_return n;
     }
-    ieum::net::Task<> write_all(std::span<const std::byte> data, ieum::net::Deadline = ieum::net::no_deadline) {
+    cx::net::Task<> write_all(std::span<const std::byte> data, cx::net::Deadline = cx::net::no_deadline) {
         sent.append(reinterpret_cast<const char *>(data.data()), data.size());
         co_return;
     }

@@ -1,5 +1,5 @@
 #include "../src/hpack.hpp"
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <cstdio>
@@ -14,7 +14,7 @@
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
-using namespace ieum::net;
+using namespace cx::net;
 using namespace std::chrono_literals;
 using http::Request, http::Response;
 
@@ -383,8 +383,8 @@ void test_streamed_body_rate() {
 }
 
 Task<Response> wait_long(Request, State<Uploads> seen) {
-    try { co_await ieum::net::sleep_for(std::chrono::seconds(30)); }
-    catch (const ieum::net::Cancelled &) { ++seen->failed; throw; }
+    try { co_await cx::net::sleep_for(std::chrono::seconds(30)); }
+    catch (const cx::net::Cancelled &) { ++seen->failed; throw; }
     co_return Response::text("done");
 }
 

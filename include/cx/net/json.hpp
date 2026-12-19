@@ -12,36 +12,36 @@
 #include <variant>
 #include <vector>
 
-// IEUM_JSON(User, name, age) after a struct, in its namespace, lets it go to and from JSON: Json(user), json.as<User>(),
+// CX_JSON(User, name, age) after a struct, in its namespace, lets it go to and from JSON: Json(user), json.as<User>(),
 // Request::json<User>() and Response::json(user). Every listed member must be there, except a std::optional one; others are ignored.
 // Members may be bool, numbers, std::string, Json, std::vector, std::optional, std::map<std::string, T> and other such structs.
-#define IEUM_JSON(NetType, ...)                                                                                                   \
-    inline void ieum_to_json(::ieum::net::Json &json, const NetType &value) {                                                        \
-        json = ::ieum::net::Json::object();                                                                                       \
-        IEUM_JSON_EACH(IEUM_JSON_WRITE, __VA_ARGS__)                                                                               \
+#define CX_JSON(NetType, ...)                                                                                                   \
+    inline void cx_to_json(::cx::net::Json &json, const NetType &value) {                                                        \
+        json = ::cx::net::Json::object();                                                                                       \
+        CX_JSON_EACH(CX_JSON_WRITE, __VA_ARGS__)                                                                               \
     }                                                                                                                              \
-    inline void ieum_from_json(const ::ieum::net::Json &json, NetType &value, const std::string &path) {                              \
-        json.expect(::ieum::net::Json::Type::object, path);                                                                       \
-        IEUM_JSON_EACH(IEUM_JSON_READ, __VA_ARGS__)                                                                                \
+    inline void cx_from_json(const ::cx::net::Json &json, NetType &value, const std::string &path) {                              \
+        json.expect(::cx::net::Json::Type::object, path);                                                                       \
+        CX_JSON_EACH(CX_JSON_READ, __VA_ARGS__)                                                                                \
     }
-#define IEUM_JSON_WRITE(member) json.write_member(#member, value.member);
-#define IEUM_JSON_READ(member) json.read_member(#member, value.member, path);
-#define IEUM_JSON_EACH(macro, ...) __VA_OPT__(IEUM_JSON_EXPAND(IEUM_JSON_STEP(macro, __VA_ARGS__)))
-#define IEUM_JSON_STEP(macro, first, ...) macro(first) __VA_OPT__(IEUM_JSON_AGAIN IEUM_JSON_PARENS(macro, __VA_ARGS__))
-#define IEUM_JSON_AGAIN() IEUM_JSON_STEP
-#define IEUM_JSON_PARENS ()
-#define IEUM_JSON_EXPAND(...) IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(IEUM_JSON_EXPAND2(__VA_ARGS__))))
-#define IEUM_JSON_EXPAND2(...) IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(IEUM_JSON_EXPAND1(__VA_ARGS__))))
-#define IEUM_JSON_EXPAND1(...) __VA_ARGS__
+#define CX_JSON_WRITE(member) json.write_member(#member, value.member);
+#define CX_JSON_READ(member) json.read_member(#member, value.member, path);
+#define CX_JSON_EACH(macro, ...) __VA_OPT__(CX_JSON_EXPAND(CX_JSON_STEP(macro, __VA_ARGS__)))
+#define CX_JSON_STEP(macro, first, ...) macro(first) __VA_OPT__(CX_JSON_AGAIN CX_JSON_PARENS(macro, __VA_ARGS__))
+#define CX_JSON_AGAIN() CX_JSON_STEP
+#define CX_JSON_PARENS ()
+#define CX_JSON_EXPAND(...) CX_JSON_EXPAND2(CX_JSON_EXPAND2(CX_JSON_EXPAND2(CX_JSON_EXPAND2(__VA_ARGS__))))
+#define CX_JSON_EXPAND2(...) CX_JSON_EXPAND1(CX_JSON_EXPAND1(CX_JSON_EXPAND1(CX_JSON_EXPAND1(__VA_ARGS__))))
+#define CX_JSON_EXPAND1(...) __VA_ARGS__
 
-namespace ieum::net {
+namespace cx::net {
 
 class Json;
 
 namespace detail {
 template <class T> concept JsonStruct = requires(Json &json, const Json &from, T &value, const std::string &path) {
-    ieum_to_json(json, std::as_const(value));
-    ieum_from_json(from, value, path);
+    cx_to_json(json, std::as_const(value));
+    cx_from_json(from, value, path);
 };
 template <class T> inline constexpr bool is_vector = false;
 template <class T, class A> inline constexpr bool is_vector<std::vector<T, A>> = true;
@@ -75,9 +75,9 @@ public:
     // An array or object as it is, moved in rather than rebuilt member by member as the template below would.
     Json(Array items) : value_(std::move(items)) {}
     Json(Object members) : value_(std::move(members)) {}
-    // A struct named in IEUM_JSON, or a std::vector, std::optional or std::map<std::string, T> of anything a Json is built from.
+    // A struct named in CX_JSON, or a std::vector, std::optional or std::map<std::string, T> of anything a Json is built from.
     template <detail::JsonConvertible T> Json(const T &value) {
-        if constexpr (detail::JsonStruct<T>) ieum_to_json(*this, value);
+        if constexpr (detail::JsonStruct<T>) cx_to_json(*this, value);
         else if constexpr (detail::is_optional<T>) { if (value) *this = Json(*value); }
         else if constexpr (detail::is_vector<T>) {
             Array items;
@@ -116,7 +116,7 @@ public:
     const Array &items() const noexcept;                // empty unless this is an array
     const Object &members() const noexcept;             // empty unless this is an object
 
-    // The value as a T: anything listed at IEUM_JSON. Throws std::invalid_argument naming the place, e.g. "net: JSON .items[2].name:
+    // The value as a T: anything listed at CX_JSON. Throws std::invalid_argument naming the place, e.g. "net: JSON .items[2].name:
     // expected a string", for a missing member, another type or a number that does not fit.
     template <class T> T as() const {
         T value{};
@@ -128,7 +128,7 @@ public:
 
     friend bool operator==(const Json &a, const Json &b) { return a.value_ == b.value_; }
 
-    // Used by IEUM_JSON.
+    // Used by CX_JSON.
     void expect(Type wanted, const std::string &path) const { if (type() != wanted) mismatch(path, wanted); }
     template <class T> void write_member(const char *name, const T &value) {
         if constexpr (detail::is_optional<T>) { if (!value) return; }
@@ -180,8 +180,8 @@ private:
             value.clear();
             for (const auto &[key, item] : members()) item.read_into(value[key], path + "." + key);
         } else {
-            static_assert(detail::JsonStruct<T>, "net: describe the type with IEUM_JSON(Type, members...)");
-            ieum_from_json(*this, value, path);
+            static_assert(detail::JsonStruct<T>, "net: describe the type with CX_JSON(Type, members...)");
+            cx_from_json(*this, value, path);
         }
     }
 
@@ -192,4 +192,4 @@ inline Json::Json(std::initializer_list<std::pair<std::string, Json>> members) :
     for (const auto &member : members) std::get<Object>(value_).insert_or_assign(member.first, member.second);
 }
 
-} // namespace ieum::net
+} // namespace cx::net

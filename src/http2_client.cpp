@@ -4,7 +4,7 @@
 #include <charconv>
 #include <sys/socket.h>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 using namespace h2;
 
@@ -382,4 +382,4 @@ Task<Response> H2Client::send(std::string method, Url url, const std::string &bo
     co_return std::move(stream->response);
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

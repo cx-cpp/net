@@ -7,8 +7,8 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 namespace {
 net::Task<> serve(net::TcpStream stream, const http::Handler &handler) {

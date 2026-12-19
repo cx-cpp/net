@@ -1,11 +1,11 @@
 #pragma once
-#include "ieum/net/tcp.hpp"
+#include "cx/net/tcp.hpp"
 #include <cerrno>
 #include <csignal>
 #include <sys/sendfile.h>
 #include <system_error>
 
-namespace ieum::net::http::detail {
+namespace cx::net::http::detail {
 
 // Holds SIGPIPE back for calls that cannot pass MSG_NOSIGNAL; one that they raised is taken off the thread. errno is kept.
 class QuietPipe {
@@ -55,4 +55,4 @@ inline Task<bool> send_file(TcpStream &stream, int file, std::size_t count, Dead
     co_return true;
 }
 
-} // namespace ieum::net::http::detail
+} // namespace cx::net::http::detail

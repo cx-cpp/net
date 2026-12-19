@@ -1,5 +1,5 @@
 // What a service needs around its routes: wildcards, cookies, middleware, CORS, uploads, body limits and shutdown.
-#include "ieum/net/http.hpp"
+#include "cx/net/http.hpp"
 #include "../src/multipart_internal.hpp"
 #include <atomic>
 #include <csignal>
@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include <vector>
 
-using namespace ieum::net;
+using namespace cx::net;
 using namespace std::chrono_literals;
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stdout, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
@@ -485,10 +485,10 @@ Task<> monitor_checks(EventLoop &loop, std::uint16_t port, bool http2, Entries e
     const std::string text = (co_await client.get(base + "/metrics")).body;
     co_await expect("GET", "/metrics", 200);
     const auto has = [&](const std::string &line) { return text.find(line + "\n") != std::string::npos; };
-    CHECK(has("ieum_net_requests_total{status=\"404\"} 1") && has("ieum_net_requests_total{status=\"503\"} 1") && has("ieum_net_requests_total{status=\"500\"} 1"));
-    CHECK(has("ieum_net_request_duration_seconds_count " + std::to_string(at - 1))); // without the scrape itself
-    CHECK(has("ieum_net_request_duration_seconds_bucket{le=\"+Inf\"} " + std::to_string(at - 1)));
-    CHECK(text.find("\nieum_net_connections ") != std::string::npos && !has("ieum_net_connections 0") && has("ieum_net_connections_rejected_total 0"));
+    CHECK(has("cx_net_requests_total{status=\"404\"} 1") && has("cx_net_requests_total{status=\"503\"} 1") && has("cx_net_requests_total{status=\"500\"} 1"));
+    CHECK(has("cx_net_request_duration_seconds_count " + std::to_string(at - 1))); // without the scrape itself
+    CHECK(has("cx_net_request_duration_seconds_bucket{le=\"+Inf\"} " + std::to_string(at - 1)));
+    CHECK(text.find("\ncx_net_connections ") != std::string::npos && !has("cx_net_connections 0") && has("cx_net_connections_rejected_total 0"));
     co_await sleep_for(400ms); // for the handler behind /stuck to end
     loop.stop();
 }
@@ -497,11 +497,11 @@ Task<> rejected_checks(EventLoop &loop, std::uint16_t port, http::Metrics metric
     TcpStream held = co_await connect("127.0.0.1", port);
     co_await sleep_for(20ms);
     CHECK((co_await raw(port, "")).starts_with("HTTP/1.1 503"));
-    CHECK(metrics.text().find("ieum_net_connections_rejected_total 1\n") != std::string::npos);
-    CHECK(metrics.text().find("ieum_net_connections 1\n") != std::string::npos);
+    CHECK(metrics.text().find("cx_net_connections_rejected_total 1\n") != std::string::npos);
+    CHECK(metrics.text().find("cx_net_connections 1\n") != std::string::npos);
     held.close();
     co_await sleep_for(50ms);
-    CHECK(metrics.text().find("ieum_net_connections 0\n") != std::string::npos);
+    CHECK(metrics.text().find("cx_net_connections 0\n") != std::string::npos);
     loop.stop();
 }
 

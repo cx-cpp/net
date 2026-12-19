@@ -1,12 +1,12 @@
 // The unpacking of compressed data from a peer, and the reading of its WebSocket offers.
-#include "ieum/net/compress.hpp"
+#include "cx/net/compress.hpp"
 #include "http_internal.hpp"
 #include "websocket_internal.hpp"
 #include <cstdint>
 #include <cstdlib>
 
-using namespace ieum::net;
-namespace ws = ieum::net::http::detail;
+using namespace cx::net;
+namespace ws = cx::net::http::detail;
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t size) {
     if (!size) return 0;

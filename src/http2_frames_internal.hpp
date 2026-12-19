@@ -4,7 +4,7 @@
 #include <string_view>
 
 // The wire format of HTTP/2 (RFC 9113), shared by the server and the client.
-namespace ieum::net::http::detail::h2 {
+namespace cx::net::http::detail::h2 {
 
 enum Type { data_frame = 0, headers_frame = 1, priority_frame = 2, rst_frame = 3, settings_frame = 4, push_frame = 5, ping_frame = 6, goaway_frame = 7, window_frame = 8, continuation_frame = 9 };
 enum Flag { end_stream = 1, ack = 1, end_headers = 4, padded = 8, with_priority = 0x20 };
@@ -39,4 +39,4 @@ inline bool unpad(int flags, std::string_view &payload) {
     return true;
 }
 
-} // namespace ieum::net::http::detail::h2
+} // namespace cx::net::http::detail::h2

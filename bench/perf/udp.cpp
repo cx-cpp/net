@@ -1,5 +1,5 @@
 // UDP echo servers and their load: udp <net|ref> <port>, or udp load <port> [sockets] [bytes] [seconds]
-#include "ieum/net/udp.hpp"
+#include "cx/net/udp.hpp"
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <vector>
 
-namespace net = ieum::net;
+namespace net = cx::net;
 using Clock = std::chrono::steady_clock;
 
 static net::Task<> echo(net::UdpSocket &socket) {

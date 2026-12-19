@@ -26,13 +26,13 @@ cmake_minimum_required(VERSION 3.22)
 project(myserver LANGUAGES CXX)
 
 include(FetchContent)
-FetchContent_Declare(ieum GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
-set(IEUM_NET_TLS ON)
-set(IEUM_NET_ZLIB ON)
-FetchContent_MakeAvailable(ieum)
+FetchContent_Declare(cx GIT_REPOSITORY https://github.com/ieum-cpp/ieum.git GIT_TAG v0.4.0)
+set(CX_NET_TLS ON)
+set(CX_NET_ZLIB ON)
+FetchContent_MakeAvailable(cx)
 
 add_executable(myserver main.cpp)
-target_link_libraries(myserver PRIVATE ieum::net ieum::net_tls ieum::net_zlib)
+target_link_libraries(myserver PRIVATE cx::net cx::net_tls cx::net_zlib)
 ```
 
 ### 첫 빌드
@@ -59,9 +59,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 `main.cpp`의 내용을 아래 코드로 바꾸세요.
 
 ```cpp
-#include <ieum/net/http.hpp>
-#include <ieum/net/tls.hpp>
-#include <ieum/net/compress.hpp>   // 큰 텍스트·JSON 응답을 gzip으로 보냅니다
+#include <cx/net/http.hpp>
+#include <cx/net/tls.hpp>
+#include <cx/net/compress.hpp>   // 큰 텍스트·JSON 응답을 gzip으로 보냅니다
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -70,8 +70,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30
 #include <string>
 #include <vector>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 using http::Request, http::Response;
 
 // ---- REST API ----
@@ -79,11 +79,11 @@ struct Todo {
     std::int64_t id = 0;
     std::string title;
 };
-IEUM_JSON(Todo, id, title)
+CX_JSON(Todo, id, title)
 struct NewTodo {
     std::string title;
 };
-IEUM_JSON(NewTodo, title)
+CX_JSON(NewTodo, title)
 
 struct App {
     std::map<std::int64_t, Todo> todos;

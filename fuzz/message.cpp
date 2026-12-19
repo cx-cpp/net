@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
-namespace detail = ieum::net::http::detail;
+namespace detail = cx::net::http::detail;
 
 namespace {
 void check_head(std::string_view head, std::size_t lines) {
@@ -25,10 +25,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         return std::string(field);
     };
     const std::string url = next(), method = next();
-    ieum::net::http::ClientOptions options;
+    cx::net::http::ClientOptions options;
     const std::string name = next(), value = next(); // in this order
     options.headers.push_back({name, value});
-    const ieum::net::http::Response response{.headers = {{name, value}}};
+    const cx::net::http::Response response{.headers = {{name, value}}};
     if (detail::valid(response)) { // status, ours, length, blank, then Connection: close, or keep-alive for HTTP/1.0
         for (const bool keep_alive : {false, true})
             for (const bool http10 : {false, true}) check_head(detail::serialize_head(response, keep_alive, 0, false, 0, http10), 4 + (!keep_alive || http10));

@@ -1,11 +1,11 @@
 // Compression beside small requests: zip <port> <bytes>. "/" is small, "/big" is <bytes> of text, gzipped for those who accept it.
-#include "ieum/net/compress.hpp"
+#include "cx/net/compress.hpp"
 #include <cstdlib>
 #include <random>
 #include <string>
 
-namespace net = ieum::net;
-namespace http = ieum::net::http;
+namespace net = cx::net;
+namespace http = cx::net::http;
 
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
