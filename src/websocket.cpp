@@ -369,16 +369,37 @@ std::vector<WebSocket> Group::members() const {
     return state_->members;
 }
 
-std::size_t Group::post(const std::string &text) {
+// One call and one copy of the message for each other thread, however many members it has.
+std::size_t Group::post_all(int opcode, const std::string &data) {
+    struct Batch {
+        const EventLoop *loop;
+        EventLoop::Remote remote;
+        std::vector<std::shared_ptr<detail::WsState>> states;
+    };
+    std::vector<Batch> batches;
     std::size_t count = 0;
-    for (auto &member : members()) count += member.post(text);
+    for (auto &member : members()) {
+        auto &state = member.state_;
+        if (state->on_owner_thread()) { count += state->enqueue(opcode, data); continue; }
+        if (state->ended) continue;
+        auto batch = std::ranges::find(batches, &state->loop, &Batch::loop);
+        if (batch == batches.end()) batch = batches.insert(batch, {&state->loop, state->remote, {}});
+        batch->states.push_back(std::move(state));
+    }
+    if (batches.empty()) return count;
+    const auto shared = std::make_shared<const std::string>(data);
+    for (auto &batch : batches) {
+        const std::size_t size = batch.states.size();
+        const bool handed = batch.remote.call([states = std::move(batch.states), shared, opcode] {
+            for (const auto &state : states)
+                if (state->on_owner_thread()) state->enqueue(opcode, *shared);
+        });
+        if (handed) count += size;
+    }
     return count;
 }
 
-std::size_t Group::post_binary(const std::string &data) {
-    std::size_t count = 0;
-    for (auto &member : members()) count += member.post_binary(data);
-    return count;
-}
+std::size_t Group::post(const std::string &text) { return post_all(detail::ws_text, text); }
+std::size_t Group::post_binary(const std::string &data) { return post_all(detail::ws_binary, data); }
 
 } // namespace ieum::itda::http

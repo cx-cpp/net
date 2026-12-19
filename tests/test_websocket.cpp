@@ -526,6 +526,37 @@ void test_threads() {
     b.join();
 }
 
+// Several members on each of two loops: every one gets every message of a Group, in order.
+void test_group_across_threads() {
+    http::Group room;
+    http::Router router;
+    router.websocket("/join/:name", join, room);
+    EventLoop first, second;
+    TcpListener one(first, "127.0.0.1", 0), two(second, "127.0.0.1", 0);
+    first.spawn(http::serve(first, one, router));
+    second.spawn(http::serve(second, two, router));
+    std::thread a([&] { first.run(); }), b([&] { second.run(); });
+    {
+        std::vector<std::unique_ptr<Client>> clients;
+        for (int i = 0; i < 6; ++i) {
+            clients.push_back(open(i % 2 ? two.port() : one.port(), "/join/m"));
+            CHECK(clients.back()->frame().second == "joined " + std::to_string(i + 1));
+        }
+        for (int i = 0; i < 100; ++i) CHECK(room.post(std::to_string(i)) == 6);
+        CHECK(room.post_binary("bytes") == 6);
+        for (auto &client : clients) {
+            for (int i = 0; i < 100; ++i) CHECK(client->frame().second == std::to_string(i));
+            CHECK(client->frame() == std::pair(binary, std::string("bytes")));
+        }
+    }
+    std::this_thread::sleep_for(50ms);
+    CHECK(room.post("nobody") == 0);
+    first.stop();
+    second.stop();
+    a.join();
+    b.join();
+}
+
 void test_keepalive() {
     State<Seen> seen;
     with_server(seen, {.handler = 20ms, .ping = 100ms}, [](std::uint16_t port) {
@@ -666,6 +697,7 @@ int main() {
     test_unread_messages();
     test_origin();
     test_threads();
+    test_group_across_threads();
     test_keepalive();
     test_destroy_loop_with_open_connections();
     test_client(false);

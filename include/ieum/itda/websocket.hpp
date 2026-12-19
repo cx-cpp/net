@@ -39,6 +39,7 @@ public:
     friend bool operator==(const WebSocket &, const WebSocket &) = default; // the same connection
 
 private:
+    friend class Group;
     std::shared_ptr<detail::WsState> state_;
 };
 
@@ -55,6 +56,7 @@ public:
     std::size_t size() const { return members().size(); }
 
 private:
+    std::size_t post_all(int opcode, const std::string &data);
     std::shared_ptr<detail::GroupState> state_;
 };
 
