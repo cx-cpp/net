@@ -24,6 +24,7 @@ struct WsState {
     std::thread::id owner = std::this_thread::get_id();
     EventLoop::Remote remote = loop.remote(); // how other threads reach the connection
     std::atomic<int> ended{0};                // the close code once nothing more can be sent, for other threads
+    std::atomic<std::size_t> posted{0};       // bytes other threads have posted that have not arrived yet
 
     struct Message { std::string data; bool binary; };
     std::deque<Message> inbox{};
@@ -46,6 +47,7 @@ struct WsState {
     bool open() const noexcept { return !dead && !close_sent; }
     void push(int opcode, std::string_view payload);
     bool enqueue(int opcode, std::string_view data);       // a message from the application
+    void arrived(int opcode, std::string_view data);       // one posted from another thread, after reserve()
     void close(int status, std::string_view reason = {});  // starts the closing handshake
     void finish(int status);                               // close() by the application: unread messages are dropped
     void fail() noexcept;                                  // the connection broke: stop reading and writing

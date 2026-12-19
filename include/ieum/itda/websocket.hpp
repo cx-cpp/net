@@ -27,7 +27,8 @@ public:
     // Waits until the message is written; false when the connection has ended.
     Task<bool> send(std::string text);
     Task<bool> send_binary(std::string data);
-    // Queues the message and returns at once, for sending to many. A peer that lets Limits::max_send_queue pile up is disconnected.
+    // Queues the message and returns at once, for sending to many. Disconnects when Limits::max_send_queue piles up, because the
+    // peer does not read or, for a connection of another thread, because that thread does not keep up.
     bool post(std::string text);
     bool post_binary(std::string data);
 

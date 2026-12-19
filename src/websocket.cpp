@@ -42,10 +42,23 @@ Task<bool> send_message(std::shared_ptr<detail::WsState> state, int opcode, std:
     co_return *written;
 }
 
+constexpr std::size_t posted_cost(std::size_t size) noexcept { return size + 64; } // empty messages take memory too
+
+// Called by another thread before it hands over a message. A loop that does not keep up must not collect them without
+// bound: past max_queue the connection is ended, like one whose peer does not read.
+bool reserve(const std::shared_ptr<detail::WsState> &state, std::size_t size) {
+    const std::size_t cost = posted_cost(size), before = state->posted.fetch_add(cost);
+    if (before == 0 || before + cost <= state->max_queue) return true; // one large message on its own is fine
+    state->posted.fetch_sub(cost);
+    int open = 0;
+    if (state->ended.compare_exchange_strong(open, 1006)) state->remote.call([state] { state->fail(); });
+    return false;
+}
+
 bool post_message(const std::shared_ptr<detail::WsState> &state, int opcode, std::string data) {
     if (state->on_owner_thread()) return state->enqueue(opcode, data);
-    if (state->ended) return false;
-    return state->remote.call([state, opcode, data = std::move(data)] { state->enqueue(opcode, data); });
+    if (state->ended || !reserve(state, data.size())) return false;
+    return state->remote.call([state, opcode, data = std::move(data)] { state->arrived(opcode, data); });
 }
 
 void close_on_owner(detail::WsState &state, int code, std::string_view reason) {
@@ -124,6 +137,11 @@ bool WsState::enqueue(int opcode, std::string_view data) {
     if (waiting > 0 && waiting + data.size() > max_queue) { fail(); return false; } // one large message on its own is fine
     push(opcode, data);
     return true;
+}
+
+void WsState::arrived(int opcode, std::string_view data) {
+    posted.fetch_sub(posted_cost(data.size()));
+    enqueue(opcode, data);
 }
 
 void WsState::close(int status, std::string_view reason) {
@@ -381,7 +399,7 @@ std::size_t Group::post_all(int opcode, const std::string &data) {
     for (auto &member : members()) {
         auto &state = member.state_;
         if (state->on_owner_thread()) { count += state->enqueue(opcode, data); continue; }
-        if (state->ended) continue;
+        if (state->ended || !reserve(state, data.size())) continue;
         auto batch = std::ranges::find(batches, &state->loop, &Batch::loop);
         if (batch == batches.end()) batch = batches.insert(batch, {&state->loop, state->remote, {}});
         batch->states.push_back(std::move(state));
@@ -392,7 +410,7 @@ std::size_t Group::post_all(int opcode, const std::string &data) {
         const std::size_t size = batch.states.size();
         const bool handed = batch.remote.call([states = std::move(batch.states), shared, opcode] {
             for (const auto &state : states)
-                if (state->on_owner_thread()) state->enqueue(opcode, *shared);
+                if (state->on_owner_thread()) state->arrived(opcode, *shared);
         });
         if (handed) count += size;
     }
