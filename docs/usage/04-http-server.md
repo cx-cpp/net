@@ -270,7 +270,7 @@ router.files("/assets", "dist", "public, max-age=31536000");   // 세 번째 인
 
 ## 블로킹 작업 넘기기: `net::offload`
 
-블로킹 호출은 이벤트 루프를 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 [concurrency](../../../concurrency/README.md)의 스레드 풀에서 실행합니다. `<cx/net/offload.hpp>`를 포함하고 `cx::net`, `cx::concurrency`를 링크합니다.
+블로킹 호출은 이벤트 루프를 멈춥니다. `co_await net::offload(pool, 작업)`은 작업을 [concurrency](https://github.com/cx-cpp/concurrency/blob/main/README.md)의 스레드 풀에서 실행합니다. `<cx/net/offload.hpp>`를 포함하고 `cx::net`, `cx::concurrency`를 링크합니다.
 
 ```cpp
 std::string read_slowly();
